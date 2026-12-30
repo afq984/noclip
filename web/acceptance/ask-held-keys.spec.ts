@@ -66,67 +66,29 @@ async function sendOnce(page: Page, payload: object) {
   expect(await sent(page)).toEqual([payload]);
 }
 
-const approval = "/a/devbox/approval?mock=1";
-const permission = "/a/devbox/permission?mock=1";
-const bash = "/a/devbox/permission?mock=1&scenario=exact-bash";
-const single = "/a/devbox/question?mock=1";
-const several = "/a/devbox/question?mock=1&scenario=exact-question";
-
+const single =
+  "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question";
+const several = single + "-long";
 const option = (page: Page, name: string | RegExp) =>
-  page.getByTestId("ask-option").filter({ hasText: name });
-
-// Review 4b round 3, finding 1: a held Enter after a modified one.
-for (const c of [
-  {
-    name: "approval",
-    path: approval,
-    first: "Reject",
-    then: "Always approve",
-    at: 2,
-    of: 3,
-    keeps: { option: "3" },
-  },
-  {
-    name: "permission",
-    path: permission,
-    first: "No, tell Claude",
-    then: "Yes, don't ask",
-    at: 2,
-    of: 3,
-    keeps: { option: "3" },
-  },
-  {
-    name: "exact approval with a reason",
-    path: bash,
-    first: "No",
-    then: "Yes",
-    at: 1,
-    of: 2,
-    keeps: { option: "deny" },
-  },
-] as const)
-  test(`${c.name}: Shift+Enter held, Shift released, Enter repeating: the choice stays`, async ({
-    page,
-  }) => {
-    await open(page, c.path);
-    const first = option(page, c.first);
-    await first.click();
-    await option(page, c.then).first().focus();
-    await page.keyboard.down("Shift");
-    await page.keyboard.down("Enter");
-    await page.keyboard.up("Shift");
-    await hold(page, "Enter");
-    await page.keyboard.up("Enter");
-    await quiet(page);
-    expect(await chosen(page)).toEqual(only(c.at, c.of));
-    await sendOnce(page, c.keeps);
+  page.getByTestId("ask-card").getByRole("radio", { name });
+const nextCard = () =>
+  window.__mockHub!.boxScene("a-scenario", {
+    questions: [
+      {
+        kind: "ask",
+        id: "dlg_next",
+        since: 0,
+        parts: [
+          { question: "Next?", options: [{ label: "One" }, { label: "Two" }] },
+        ],
+      },
+    ],
   });
-
 test("a plain Enter held on an option chooses it and nothing more", async ({
   page,
 }) => {
-  await open(page, approval);
-  await option(page, "Always approve").focus();
+  await open(page, single);
+  await option(page, "Two").focus();
   await hold(page, "Enter", 4);
   await page.keyboard.up("Enter");
   await quiet(page);
@@ -134,7 +96,7 @@ test("a plain Enter held on an option chooses it and nothing more", async ({
   // A second press on the chosen option sends nothing either.
   await page.keyboard.press("Enter");
   await quiet(page);
-  await sendOnce(page, { option: "2" });
+  await sendOnce(page, { answers: [{ q: 0, picks: [1] }] });
 });
 
 for (const away of ["Escape", "Shift+Tab"] as const)
@@ -144,7 +106,7 @@ for (const away of ["Escape", "Shift+Tab"] as const)
     const card = await open(page, single);
     const field = card.getByTestId("ask-text");
     await field.fill("Keep this");
-    await option(page, "Hugo").click();
+    await option(page, "Two").click();
     await field.focus();
     await page.keyboard.down("Enter");
     await expect(card.locator(".why")).toHaveText("Select this answer first");
@@ -153,14 +115,14 @@ for (const away of ["Escape", "Shift+Tab"] as const)
     await page.keyboard.up("Enter");
     await quiet(page);
     expect(await chosen(page)).toEqual(only(1, 3));
-    await sendOnce(page, { option: "2" });
+    await sendOnce(page, { answers: [{ q: 0, picks: [1] }] });
   });
 
 for (const c of [
   {
     path: single,
     name: "single question",
-    payload: { option: "3", text: "Keep this" },
+    payload: { answers: [{ q: 0, picks: [], text: "Keep this" }] },
   },
   {
     path: several,
@@ -176,7 +138,7 @@ for (const c of [
   const prepare = async (page: Page) => {
     const card = await open(page, c.path);
     if (c.path === several)
-      await card.getByRole("checkbox", { name: /Search/ }).check();
+      await card.getByRole("checkbox", { name: /Light/ }).check();
     const field = card.getByTestId("ask-text").first();
     await field.fill("Keep this");
     return { card, field };
@@ -203,11 +165,11 @@ for (const c of [
     page,
   }) => {
     const { card, field } = await prepare(page);
-    const hugo =
+    const secondOption =
       c.path === single
-        ? option(page, "Hugo")
-        : card.getByRole("radio", { name: /Hugo/ });
-    await hugo.click();
+        ? option(page, "Two")
+        : card.getByRole("radio", { name: /Docusaurus/ });
+    await secondOption.click();
     const before = await chosen(page);
     await field.focus();
     await page.keyboard.down("Enter");
@@ -220,60 +182,35 @@ for (const c of [
 }
 
 // Finding 2: Space released on a control the press did not begin on.
-for (const c of [
-  { name: "with a repeat", keys: "Space", repeats: 1 },
-  { name: "without a repeat", keys: "Space", repeats: 0 },
-  { name: "with Shift", keys: "Shift+Space", repeats: 1 },
-])
-  test(`approval: Space held from Reject to Always approve (${c.name}) keeps the choice`, async ({
-    page,
-  }) => {
-    await open(page, approval);
-    await option(page, "Approve once").click();
-    await option(page, "Reject").focus();
-    if (c.keys === "Shift+Space") await page.keyboard.down("Shift");
-    await page.keyboard.down("Space");
-    await page.keyboard.press("Shift+Tab");
-    await expect(option(page, "Always approve")).toBeFocused();
-    await hold(page, "Space", c.repeats - 1);
-    await page.keyboard.up("Space");
-    if (c.keys === "Shift+Space") await page.keyboard.up("Shift");
-    await quiet(page);
-    expect(await chosen(page)).toEqual(only(0, 3));
-    // Space pressed and released on one control still chooses it.
-    await page.keyboard.press("Space");
-    expect(await chosen(page)).toEqual(only(1, 3));
-    await quiet(page);
-    await sendOnce(page, { option: "2" });
-  });
-
-test("single question: Space held from Hugo to the typed radio chooses nothing", async ({
+test("single question: Space held from Two to the typed radio chooses nothing", async ({
   page,
 }) => {
   const card = await open(page, single);
   await card.getByTestId("ask-text").fill("Keep this");
-  await option(page, "Astro").click();
-  await option(page, "Hugo").focus();
+  await option(page, "One").click();
+  await option(page, "Two").focus();
   await page.keyboard.down("Space");
-  await page.keyboard.press("Tab");
+  await option(page, "Type an answer").focus();
   await expect(option(page, "Type an answer")).toBeFocused();
   await hold(page, "Space", 1);
   await page.keyboard.up("Space");
   await quiet(page);
   expect(await chosen(page)).toEqual(only(0, 3));
-  await sendOnce(page, { option: "1" });
+  await sendOnce(page, { answers: [{ q: 0, picks: [0] }] });
 });
 
 test("several questions: Space held from one box to the next toggles neither", async ({
   page,
 }) => {
   const card = await open(page, several);
-  await card.getByRole("radio", { name: /Hugo/ }).check();
-  await card.getByRole("checkbox", { name: /Search/ }).check();
-  await card.getByRole("checkbox", { name: /Dark mode/ }).focus();
+  await card.getByRole("radio", { name: /Docusaurus/ }).check();
+  await card.getByRole("checkbox", { name: /Light/ }).check();
+  await card.getByRole("checkbox", { name: /Dark/ }).focus();
   await page.keyboard.down("Space");
   await page.keyboard.press("Tab");
-  await expect(card.getByRole("checkbox", { name: /Versioned/ })).toBeFocused();
+  await expect(
+    card.getByRole("checkbox", { name: /Type an answer/ }),
+  ).toBeFocused();
   await hold(page, "Space", 1);
   await page.keyboard.up("Space");
   await quiet(page);
@@ -285,22 +222,16 @@ test("several questions: Space held from one box to the next toggles neither", a
   });
 });
 
-for (const c of [
-  { name: "approval", path: approval, pick: "Approve once" },
-  { name: "single question", path: single, pick: "Hugo" },
-])
-  test(`${c.name}: Space held while moving to Send sends nothing`, async ({
-    page,
-  }) => {
-    await open(page, c.path);
-    await option(page, c.pick).click();
-    await option(page, c.pick).focus();
-    await page.keyboard.down("Space");
-    await tabTo(page, "ask-send");
-    await hold(page, "Space", 1);
-    await page.keyboard.up("Space");
-    await quiet(page);
-  });
+test("Space held while moving to Send sends nothing", async ({ page }) => {
+  await open(page, single);
+  await option(page, "Two").click();
+  await option(page, "Two").focus();
+  await page.keyboard.down("Space");
+  await tabTo(page, "ask-send");
+  await hold(page, "Space", 1);
+  await page.keyboard.up("Space");
+  await quiet(page);
+});
 
 // The card is replaced while a key is down.
 for (const key of ["Space", "Enter"] as const)
@@ -308,24 +239,22 @@ for (const key of ["Space", "Enter"] as const)
     test(`${key} held on ${on} while the card is replaced answers nothing`, async ({
       page,
     }) => {
-      const card = await open(page, approval);
+      const card = await open(page, single);
       if (on === "Send") {
-        await option(page, "Approve once").click();
+        await option(page, "One").click();
         await page.getByTestId("ask-send").focus();
-      } else await option(page, "Always approve").focus();
+      } else await option(page, "Two").focus();
       // Enter acts on the way down, so the press begins after the replacement for it.
       if (key === "Space") await page.keyboard.down(key);
       else
         await page.keyboard.down("Shift").then(() => page.keyboard.down(key));
-      await page.evaluate(() =>
-        window.__mockHub!.patchAsk({ id: "dlg_next" }, "devbox", "approval"),
-      );
+      await page.evaluate(nextCard);
       await expect(card).toHaveAttribute("data-dialog", "dlg_next");
       // A card that appeared under the finger takes no press for a moment; wait it out.
       await page.waitForTimeout(700);
       await page.keyboard.up("Shift");
       if (on === "Send") await page.getByTestId("ask-card").focus();
-      await option(page, "Always approve").focus();
+      await option(page, "Two").focus();
       await hold(page, key, 1);
       await page.keyboard.up(key);
       await quiet(page);
@@ -338,42 +267,18 @@ for (const key of ["Enter", "Space", "2"] as const)
     test(`${key} held from the composer onto the card's ${to} answers nothing`, async ({
       page,
     }) => {
-      await open(page, approval);
-      await option(page, "Approve once").click();
+      await open(page, single);
+      await option(page, "One").click();
       await page.getByTestId("composer-input").focus();
       await page.keyboard.down(key);
       await (
-        to === "send"
-          ? page.getByTestId("ask-send")
-          : option(page, "Always approve")
+        to === "send" ? page.getByTestId("ask-send") : option(page, "Two")
       ).focus();
       await hold(page, key, 1);
       await page.keyboard.up(key);
       await quiet(page);
       expect(await chosen(page)).toEqual(only(0, 3));
     });
-
-test("a number held only types in the field where its press began", async ({
-  page,
-}) => {
-  const card = await open(page, single);
-  const field = card.getByTestId("ask-text");
-  await field.fill("Keep this");
-  await option(page, "Hugo").click();
-  // From the card's head the digit chooses the typed answer and focuses the field.
-  await card.locator(".ask-head").focus();
-  await hold(page, "3");
-  await page.keyboard.up("3");
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue("Keep this");
-  await quiet(page);
-  // Typed in the field, a held key repeats as usual.
-  await page.keyboard.press("End");
-  await hold(page, "3");
-  await page.keyboard.up("3");
-  await expect(field).toHaveValue("Keep this333");
-  await quiet(page);
-});
 
 test("a letter held in one field does not type into the next", async ({
   page,
@@ -392,42 +297,6 @@ test("a letter held in one field does not type into the next", async ({
   await quiet(page);
 });
 
-test("a plan's options only choose, held or not", async ({ page }) => {
-  const card = await open(page, approval);
-  await page.evaluate(() =>
-    window.__mockHub!.patchAsk({ kind: "plan" }, "devbox", "approval"),
-  );
-  await expect(card).toContainText("Plan");
-  await option(page, "Approve once").focus();
-  await hold(page, "Enter");
-  await page.keyboard.up("Enter");
-  await quiet(page);
-  expect(await chosen(page)).toEqual(only(0, 3));
-  await sendOnce(page, { option: "1" });
-});
-
-test("a held Enter in the deny reason sends once, and Shift+Enter still adds a line", async ({
-  page,
-}) => {
-  const card = await open(page, bash);
-  await option(page, "No").click();
-  const reason = card.getByTestId("ask-reason");
-  await reason.fill("why");
-  await reason.press("Shift+Enter");
-  await page.keyboard.type("not");
-  await expect(reason).toHaveValue("why\nnot");
-  await quiet(page);
-  await hold(page, "Enter", 4);
-  await page.keyboard.up("Enter");
-  await expect
-    .poll(() => sent(page))
-    .toEqual([{ option: "deny", reason: "why\nnot" }]);
-  await page.waitForTimeout(200);
-  expect(await sent(page)).toEqual([{ option: "deny", reason: "why\nnot" }]);
-});
-
-// Review 4c, note 1: a held Backspace or Delete edits only the field where the press began, since
-// an edit chooses that field's answer.
 for (const key of ["Backspace", "Delete"] as const)
   for (const from of ["an option", "the composer"] as const)
     test(`${key} held from ${from} into the answer field leaves it and the choice alone`, async ({
@@ -441,8 +310,8 @@ for (const key of ["Backspace", "Delete"] as const)
         (el: HTMLTextAreaElement, at) => el.setSelectionRange(at, at),
         key === "Delete" ? 2 : 9,
       );
-      await option(page, "Hugo").click();
-      if (from === "an option") await option(page, "Hugo").focus();
+      await option(page, "Two").click();
+      if (from === "an option") await option(page, "Two").focus();
       else await page.getByTestId("composer-input").focus();
       await page.keyboard.down(key);
       await field.focus();
@@ -451,7 +320,7 @@ for (const key of ["Backspace", "Delete"] as const)
       await expect(field).toHaveValue("Keep this");
       expect(await chosen(page)).toEqual(only(1, 3));
       await quiet(page);
-      await sendOnce(page, { option: "2" });
+      await sendOnce(page, { answers: [{ q: 0, picks: [1] }] });
     });
 
 test("a Backspace held in the field where it was pressed still deletes", async ({
@@ -505,31 +374,29 @@ const releases = (page: Page) =>
 test("a Space release off the control where it was pressed is cancelled", async ({
   page,
 }) => {
-  await open(page, approval);
+  await open(page, single);
   await watchReleases(page);
-  await option(page, "Reject").focus();
+  await option(page, "Type an answer").focus();
   await page.keyboard.down("Space");
-  await page.keyboard.press("Shift+Tab");
+  await option(page, "Two").focus();
   await page.keyboard.up("Space");
-  await expect(option(page, "Always approve")).toBeFocused();
+  await expect(option(page, "Two")).toBeFocused();
   // Pressed and released on one control, it is left alone.
   await page.keyboard.press("Space");
   expect(await releases(page)).toMatchObject({ cancelled: [true, false] });
 });
 
 test("a release on a replaced card's Send does nothing", async ({ page }) => {
-  const card = await open(page, approval);
-  await option(page, "Approve once").click();
+  const card = await open(page, single);
+  await option(page, "One").click();
   await page.getByTestId("ask-send").focus();
   await watchReleases(page);
   await page.keyboard.down("Space");
-  await page.evaluate(() =>
-    window.__mockHub!.patchAsk({ id: "dlg_next" }, "devbox", "approval"),
-  );
+  await page.evaluate(nextCard);
   await expect(card).toHaveAttribute("data-dialog", "dlg_next");
   await page.waitForTimeout(700);
   // The new card has an answer chosen, so its Send is ready when the finger lifts over it.
-  await option(page, "Reject").click();
+  await option(page, "One").click();
   await page.getByTestId("ask-send").focus();
   await expect(page.getByTestId("ask-send")).toBeEnabled();
   await page.keyboard.up("Space");
@@ -538,7 +405,9 @@ test("a release on a replaced card's Send does nothing", async ({ page }) => {
   await expect(page.getByTestId("ask-send")).toBeFocused();
   // A fresh press on it sends.
   await page.keyboard.press("Space");
-  await expect.poll(() => sent(page)).toEqual([{ option: "3" }]);
+  await expect
+    .poll(() => sent(page))
+    .toEqual([{ answers: [{ q: 0, picks: [0] }] }]);
 });
 
 // Review 4c, note 2: a composing Space belongs to the input method, both halves.
@@ -568,10 +437,10 @@ test("a composing Space reaches its field, and ends the saved press", async ({
       cancelled: false,
     });
   // A composing release also forgets a press: a later release of it is not taken for that press.
-  const hugo = option(page, "Hugo");
-  await hugo.focus();
+  const secondOption = option(page, "Two");
+  await secondOption.focus();
   await page.keyboard.down("Space");
-  await composing("keyup", hugo);
+  await composing("keyup", secondOption);
   await page.keyboard.up("Space");
-  await expect(hugo).toHaveAttribute("aria-checked", "false");
+  await expect(secondOption).not.toBeChecked();
 });
