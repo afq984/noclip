@@ -510,7 +510,7 @@ export class HubBoxSheet extends SheetElement {
           ${ticked.length ? boxWarnings.create(names(ticked), others) : boxWarnings.choose(others)}
         </p>
         <p>
-          ${named.length > 1 ? "They replace any matching logins in the box." : "It replaces any login for this harness in the box."}
+          ${named.length > 1 ? "They replace those in the box, if there are any." : "It replaces the one in the box, if there is one."}
           ${ticked.length ? `This helps only if ${new Intl.ListFormat("en").format(names(ticked))} still ${ticked.length > 1 ? "work" : "works"} on Host.` : "Only copy logins that still work on Host."}
         </p>
         ${

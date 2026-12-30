@@ -75,7 +75,7 @@ test("the box's sheet copies its login, and closing it doesn't end the copy", as
     "Your Claude Code login is copied in. Your agents on Host may get logged out.",
   );
   await expect(sheet(page)).toContainText(
-    "It replaces any login for this harness in the box. This helps only if Claude Code still works on Host.",
+    "It replaces the one in the box, if there is one. This helps only if Claude Code still works on Host.",
   );
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(0);
   expect(await page.evaluate(() => window.__copies.length)).toBe(0);
@@ -385,12 +385,12 @@ test("what came of an added harness's first login is said under the box", async 
   await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   await expect(title).toHaveText("Copy login into box work?");
   await expect(sheet(page)).toContainText(
-    "It replaces any login for this harness in the box.",
+    "It replaces the one in the box, if there is one.",
   );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
   await expect(title).toHaveText("Copy logins into box work?");
   await expect(sheet(page)).toContainText(
-    "They replace any matching logins in the box.",
+    "They replace those in the box, if there are any.",
   );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).uncheck();
   await page.evaluate(() =>
@@ -442,7 +442,7 @@ test("a first copy from a conversation warns about a login made inside the box",
     .getByRole("button", { name: "Copy login…" })
     .click();
   await expect(sheet(page)).toContainText(
-    "It replaces any login for this harness in the box.",
+    "It replaces the one in the box, if there is one.",
   );
 });
 
@@ -466,6 +466,6 @@ test("without a copy record after reload the sheet makes no claim about an earli
     "Copy login into box work?",
   );
   await expect(sheet(page)).toContainText(
-    "It replaces any login for this harness in the box.",
+    "It replaces the one in the box, if there is one.",
   );
 });
