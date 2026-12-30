@@ -2305,7 +2305,11 @@ export class HubStore extends HubState {
   // send them once, without blocking a different draft or another agent.
   private submitting = new Set<string>();
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
-    const key = JSON.stringify([this.draftKey, text]);
+    // A /clear moves the draft to a new conversation while the save is pending.
+    const box = this.agent?.box;
+    const key = JSON.stringify(
+      box ? [box.box, box.agent, text] : [this.draftKey, text],
+    );
     if (this.submitting.has(key)) return;
     this.submitting.add(key);
     try {
