@@ -385,6 +385,7 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await page.goto("/");
   await pair(page);
   await page.goto("/a/box:host/a-live");
+  await page.clock.install();
   await input(page).fill("run it");
   await page.getByTestId("composer-send").click();
   await expect.poll(() => hub.sent.length).toBe(1);
@@ -403,8 +404,12 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await expect(page.getByTestId("send-refusal")).toContainText(
     "May not have arrived: this device was paired again.",
   );
+  // This turn is still open. Stop is offered again after its usual 30 seconds.
+  await page.clock.runFor(31_000);
   await expect(stop).toHaveAttribute("aria-disabled", "false");
   expect(hub.sent.length).toBe(2);
+  await stop.click();
+  await expect.poll(() => hub.sent.length).toBe(3);
 });
 
 const blocked =

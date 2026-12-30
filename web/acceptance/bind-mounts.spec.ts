@@ -788,7 +788,9 @@ for (const size of sizes) {
         "Has login keys: ~/src/x/.ssh",
       );
       await expect(sheet).toContainText("Restart required");
-      await expect(page.getByTestId("needs-you")).not.toContainText("mount");
+      await expect(
+        page.getByTestId("needs-you").getByText(/mount/i),
+      ).toHaveCount(0);
     });
 
     test("New agent says what's mounted in the box", async ({ page }) => {
