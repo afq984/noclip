@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"context"
+	"errors"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
@@ -17,9 +18,11 @@ func (m *Manager) ListFolder(ctx context.Context, box string, q folder.Query) (f
 	}
 	got, err := folder.List.At(ctx, open.place(), q)
 	switch {
+	case ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, errStale)):
+		return folder.Page{}, ErrNotOpen // the box stopped meanwhile
 	case err != nil:
 		return folder.Page{}, err
-	case !got.Sound():
+	case !got.Sound(q):
 		return folder.Page{}, ops.ErrAnswer
 	case got.Why != "":
 		return folder.Page{}, &FolderError{Why: got.Why, Folder: got.Page.Folder}

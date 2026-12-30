@@ -105,6 +105,11 @@ func (x *connection) boxFolderRequest(id, op, box string, req map[string]json.Ra
 		case isFolder:
 			x.reply(id, folderRefused(refused), 0)
 		case errors.Is(err, boxes.ErrNotOpen):
+			// It may have stopped since it was asked.
+			if now, ok := x.s.State.ListedBox(box); ok && boxState(now) != "running" {
+				unavailable(boxState(now))
+				return
+			}
 			unavailable("recovering")
 		case errors.Is(err, client.ErrNoAttach): // a box from an older hub
 			unavailable("restart")
