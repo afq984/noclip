@@ -2,8 +2,10 @@ package agy
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -267,4 +269,63 @@ func TestReaderTimeout(t *testing.T) {
 	if _, err := r.Entry(t.Context(), u.Gen, u.Entries[0].ID); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
+}
+
+// A message that the hub wrote and can't link yet is the first row after it that has its words.
+func TestSentRow(t *testing.T) {
+	s, db := database(t, "schema", "steps")
+	r, now := reader(s)
+	words := func(idx int64) [32]byte {
+		return sha256.Sum256([]byte(readStep(t, s, idx).decode(true).Events[0].User.Text))
+	}
+	again := func(idx int) { // the first row's words once more
+		t.Helper()
+		execSQL(t, db, `INSERT INTO steps(idx,step_type,status,metadata,step_payload)
+			SELECT ?,step_type,status,metadata,step_payload FROM steps WHERE idx=0`, idx)
+	}
+	appendRows(t, db, 26, 160)
+	have := map[int64]conv.Entry{}
+	is := func(idx int64, line string) {
+		t.Helper()
+		*now = now.Add(time.Minute)
+		for _, e := range refresh(t, r).Entries {
+			have[e.ID] = e
+		}
+		e := have[(idx+1)*spacing].Events[0]
+		sum := sha256.Sum256([]byte(line))
+		if line == "" && (e.User.From == nil || len(e.User.Sends) > 0) ||
+			line != "" && (e.User.From != nil || !reflect.DeepEqual(e.User.Sends, []string{line}) || e.UID != fmt.Sprintf("%x:0", sum[:8])) {
+			t.Fatalf("row %d: %+v %+v", idx, e, e.User)
+		}
+	}
+	again(161)
+	is(161, "")
+	r.Sent = []Sent{{id(1), 161, words(0)}, {id(2), 160, sha256.Sum256([]byte("others"))}}
+	is(161, "") // it was there before the one, and has other words than the other
+	r.Sent = []Sent{{id(1), 160, words(0)}}
+	is(161, id(1))
+	again(162) // as in a terminal
+	is(162, "")
+	is(161, id(1))
+	r.Sent = append(r.Sent, Sent{id(2), 161, words(0)}) // or the same again
+	is(162, id(2))
+	is(161, id(1))
+	// Once the row isn't on the newest page any more, the next with the words isn't the message's. A
+	// reader that begins there takes it for the last one's.
+	appendRows(t, db, 163, 300)
+	again(301)
+	is(301, "")
+	r, now = reader(s)
+	r.Sent = []Sent{{id(1), 160, words(0)}, {id(2), 161, words(0)}}
+	is(301, id(2))
+	l, err := s.Resolve(t.Context(), id(1), "step-1", "")
+	if err != nil || l.Idx != 0 {
+		t.Fatal(l, err)
+	}
+	// Now the hub knows better.
+	l.Idx = 301
+	r.Links = map[int64]Link{301: l}
+	is(301, id(1))
+	r.Sent, r.Links = nil, nil
+	is(301, "")
 }

@@ -51,8 +51,9 @@ gets the error, not a result. Should a later version of Antigravity word it othe
 the error would still be on the page.
 
 **Who sent a message.** Antigravity's file doesn't say, so the page takes it from the hub, which finds each message's row
-by what the turn did. Where that isn't sure, the row says "sender unknown", as for a message typed in the program's own
-terminal.
+by what the turn did. That takes until the first word or call of the answer. Until then the first row with the words of
+the message counts as it, so the page has the message once and as its sender's. Where the hub can't tell, the row says
+"sender unknown", as for a message typed in the program's own terminal.
 
 **Updates and going back.** An agent runs on through both, also in the middle of an answer or with a question open. A
 version that doesn't offer Antigravity still shows its agents and can stop them, but it writes to none and resumes none:

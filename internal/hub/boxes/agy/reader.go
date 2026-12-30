@@ -21,13 +21,15 @@ const (
 
 // Reader follows one process's conversation, including after exit. One
 // goroutine drives it. On restart make a new Reader with the saved links.
-// The caller supplies Links and Refused before reading, and owns the wake-up timer.
+// The caller supplies Links, Sent and Refused before reading, and owns the wake-up timer.
 type Reader struct {
 	stream
 	retryUntil      time.Time
 	failed          error
 	Links           map[int64]Link
-	Refused         map[string]Refused // by the call that asked
+	Sent            []Sent              // in the order written
+	guessed         map[[2]string]int64 // by the trajectory and the line of one of Sent, its row
+	Refused         map[string]Refused  // by the call that asked
 	source          Source
 	gen, trajectory string
 	now             func() time.Time
@@ -44,7 +46,7 @@ type watch struct {
 }
 
 func NewReader(s Source) *Reader {
-	return &Reader{source: s, stream: newStream(), now: time.Now, timeout: readFor, watch: map[int64]watch{}}
+	return &Reader{source: s, stream: newStream(), now: time.Now, timeout: readFor, watch: map[int64]watch{}, guessed: map[[2]string]int64{}}
 }
 
 // NextRead returns zero if nothing needs another look. A result asks
@@ -107,6 +109,7 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 			return p, ErrReplaced
 		}
 		p.trajectory, p.top = b.trajectory, b.top
+		r.guess(b)
 		visible := false
 		for _, raw := range b.rows {
 			if err := ctx.Err(); err != nil {

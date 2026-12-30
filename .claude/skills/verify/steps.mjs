@@ -253,7 +253,9 @@ export const steps = [
     await page.reload();
     await until("after a reload the conversation isn't as it was", inOrder("Ask it", "Command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
       "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Break off.", "Stopped by an error", "Say shrew.", "Done: Say shrew."));
-    if (/unknown|USER_REQUEST|Started by/.test(await words())) throw Error(`something of its file isn't understood: ${await words()}`);
+    const shown = (await words()).split("\n").filter(Boolean);
+    const odd = shown.findIndex((line) => /unknown|USER_REQUEST|Started by/.test(line));
+    if (odd >= 0) throw Error(`something of its file isn't understood: ${JSON.stringify(shown.slice(Math.max(0, odd - 1), odd + 2))}`);
   }]] : []),
   ["subagents and a command are listed until they end, and a subagent's conversation opens", async ({ page, url, out }) => {
     // One subagent in the background and one the agent waits for. The times are one after the

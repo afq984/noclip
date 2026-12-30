@@ -203,20 +203,51 @@ func (m *Manager) agyRefused(ctx context.Context, k viewKey) (map[string]agy.Ref
 	return all, rows.Err()
 }
 
-// agyLinks are the rows of a session that the hub knows, by their steps.
-func (m *Manager) agyLinks(ctx context.Context, box, session string) (map[int64]agy.Link, error) {
-	rows, err := m.store.DB.QueryContext(ctx, "SELECT idx,trajectory,turn,key,line FROM agy_prompts WHERE box=? AND session=? AND idx IS NOT NULL", box, session)
+// notLinked are the messages of an agent's run whose rows are still to be found, as unlinked has them.
+const notLinked = `SELECT r.line_id,a.above,a.words FROM box_drivers d JOIN box_starts s USING(box,job) CROSS JOIN agy_prompts a ON a.box=s.box AND a.hub_id IN
+		(SELECT p.hub_id FROM box_inputs i CROSS JOIN box_requests q USING(box,source,request_key) CROSS JOIN agy_prompts p USING(box,hub_id)
+		WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND p.answer IS NULL ORDER BY i.input_id DESC LIMIT 2)
+	CROSS JOIN box_requests r ON r.box=a.box AND r.hub_id=a.hub_id
+	WHERE d.box=? AND d.agent=? AND s.session=? AND a.line IS NULL AND a.above IS NOT NULL AND a.words IS NOT NULL ORDER BY a.hub_id`
+
+// agyLinks are the rows of an agent's session that the hub knows, by their steps, and what may have
+// led to others.
+func (m *Manager) agyLinks(ctx context.Context, k viewKey, session string) (map[int64]agy.Link, []agy.Sent, error) {
+	// First, as what is found meanwhile is then in both.
+	sent, err := m.agySent(ctx, k, session)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	rows, err := m.store.DB.QueryContext(ctx, "SELECT idx,trajectory,turn,key,line FROM agy_prompts WHERE box=? AND session=? AND idx IS NOT NULL", k.box, session)
+	if err != nil {
+		return nil, nil, err
 	}
 	defer rows.Close()
 	links := make(map[int64]agy.Link)
 	for rows.Next() {
 		var l agy.Link
 		if err := rows.Scan(&l.Idx, &l.Trajectory, &l.Turn, &l.Key, &l.Line); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		links[l.Idx] = l
 	}
-	return links, rows.Err()
+	return links, sent, rows.Err()
+}
+
+func (m *Manager) agySent(ctx context.Context, k viewKey, session string) (sent []agy.Sent, err error) {
+	rows, err := m.store.DB.QueryContext(ctx, notLinked, k.box, k.agent, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s agy.Sent
+		var words []byte
+		if err := rows.Scan(&s.Line, &s.Above, &words); err != nil {
+			return nil, err
+		}
+		copy(s.Words[:], words)
+		sent = append(sent, s)
+	}
+	return sent, rows.Err()
 }

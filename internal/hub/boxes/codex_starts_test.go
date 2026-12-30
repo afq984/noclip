@@ -171,7 +171,7 @@ func TestStartsStayIndexed(t *testing.T) {
 		"a start":  selectStart + " WHERE box=? AND source=? AND request_key=?",
 		"a driver": "SELECT s.folder FROM box_drivers d JOIN " + starts + " s USING(box,job) WHERE d.box=? AND d.agent=?",
 		"agents":   "SELECT s.folder FROM " + starts + " s JOIN box_processes p USING(box,instance,process) WHERE s.box=? AND s.instance=?",
-		"a pick":   pickedSince, "a pick that waits": pickBefore,
+		"a pick":   pickedSince, "a pick that waits": pickBefore, "not linked": notLinked,
 	} {
 		plan := queryPlan(t, f.db.DB, query)
 		if len(plan) < 2 || strings.Contains(strings.Join(plan, "\n"), "SCAN") {

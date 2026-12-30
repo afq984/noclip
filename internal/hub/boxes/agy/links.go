@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,49 @@ import (
 type Link struct {
 	Idx                         int64
 	Trajectory, Turn, Key, Line string
+}
+
+// Sent is a message that the hub wrote and has no Link for yet: its row is above the step Above and
+// has the words with this SHA-256.
+type Sent struct {
+	Line  string
+	Above int64
+	Words [sha256.Size]byte
+}
+
+// guess takes the first such row for the message's. A terminal may have written the same words, so
+// that holds only until the hub has a Link.
+func (r *Reader) guess(b batch) {
+	for _, m := range r.Sent {
+		for _, raw := range slices.Backward(b.rows) {
+			if raw.kind != 14 || raw.idx <= m.Above {
+				continue
+			}
+			u := raw.decode(r.source.Running).Events[0].User
+			if u == nil || sha256.Sum256([]byte(u.Text)) != m.Words {
+				continue
+			}
+			row := [2]string{b.trajectory, m.Line}
+			if at, ok := r.guessed[row]; !ok || raw.idx < at {
+				r.guessed[row] = raw.idx
+			}
+			break
+		}
+	}
+}
+
+// lineOf is the line that wrote a prompt, or "".
+func (r *Reader) lineOf(idx int64, s step, trajectory string) string {
+	l := r.Links[idx]
+	if l.Idx == idx && l.Trajectory == trajectory && s.key != "" && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
+		return l.Line
+	}
+	for _, m := range slices.Backward(r.Sent) { // the same words twice: a row is the last one's that it can be
+		if at, ok := r.guessed[[2]string{trajectory, m.Line}]; ok && at == idx {
+			return m.Line
+		}
+	}
+	return ""
 }
 
 // Evidence is what a process told of its work: the ID of a message or of a call, for Resolve, and
@@ -198,7 +242,7 @@ func ReadRefused(payload []byte) (call string, r Refused) {
 }
 
 // shown gives each reader an independent copy, with the same UID scheme
-// as the hub's promptUID. Only a linked prompt has a send ID. A call that noclip refused says so:
+// as the hub's promptUID. Only a prompt of the hub's has a send ID. A call that noclip refused says so:
 // its own words are that the user did.
 func (r *Reader) shown(s step, trajectory string) conv.Entry {
 	e := s.Entry
@@ -212,10 +256,8 @@ func (r *Reader) shown(s step, trajectory string) conv.Entry {
 		}
 	}
 	if u := e.Events[0].User; u != nil {
-		idx := e.ID/spacing - 1
-		l := r.Links[idx]
-		if l.Idx == idx && l.Trajectory == trajectory && s.key != "" && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
-			u.From, u.Sends, name = nil, []string{l.Line}, l.Line
+		if line := r.lineOf(e.ID/spacing-1, s, trajectory); line != "" {
+			u.From, u.Sends, name = nil, []string{line}, line
 		} else {
 			u.From = &transcript.From{}
 		}
