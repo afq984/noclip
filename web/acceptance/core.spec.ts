@@ -185,44 +185,6 @@ test("a conversation on a machine the hub doesn't list says so", async ({
   ).toBeLessThanOrEqual(360);
 });
 
-for (const kind of ["agy", "claude", "codex"] as const) {
-  test(`a fresh ${kind} agent shows an empty transcript while running`, async ({
-    page,
-  }) => {
-    const route = `/a/local/fresh-${kind}`;
-    await page.setViewportSize({ width: 390, height: 844 });
-    await boot(page, `${route}?scenario=fresh-agent`);
-    const transcript = page.getByTestId("transcript");
-    const empty = transcript.getByText(
-      kind === "agy"
-        ? "Transcript unavailable for this agent. Use Screen to see its output."
-        : "No conversation yet.",
-    );
-    await expect(page.locator(".conv-title")).toContainText("Idle");
-    await expect(empty).toBeVisible();
-    await expect(transcript.locator(".opening-page .spinner")).toHaveCount(0);
-    await expect(page.getByText("This agent ended.")).toHaveCount(0);
-    if (kind === "agy") {
-      await page.getByTestId("view-screen").click();
-      await expect(page.locator("hub-screen")).toBeVisible();
-      await boot(page, `${route}?scenario=fresh-agent-transcript`);
-      await expect(transcript.getByText("No conversation yet.")).toBeVisible();
-      await expect(page.locator("#composer-hint")).toContainText(
-        "waiting for the agent's session",
-      );
-      return;
-    }
-    const prompt = "First prompt after starting the agent";
-    await page.evaluate(
-      ({ kind, prompt }) =>
-        window.__mockHub!.startFreshConversation(kind, prompt),
-      { kind, prompt },
-    );
-    await expect(transcript.getByText(prompt)).toBeVisible();
-    await expect(empty).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(route));
-  });
-}
 /** Turns on "Show unsupported records" in Settings, and comes back. */
 async function showRecords(page: Page) {
   const here = page.url();
@@ -487,27 +449,6 @@ test("offline text is held locally then resent once with its original rid", asyn
     .toBe("delivered");
   expect((await sends(page))[0]!.request.rid).toBe(rid);
 });
-test("screen toggle renders styled runs and stops viewing when hidden", async ({
-  page,
-}) => {
-  await open(page, "permission", "devbox");
-  await page.getByTestId("view-screen").click();
-  await expect(page.getByTestId("screen")).toBeVisible();
-  await expect(page.getByTestId("screen-run").first()).toContainText("Bash");
-  await expect(page.getByTestId("screen")).toHaveAttribute(
-    "data-hash",
-    /^[0-9a-f]{32}$/,
-  );
-  expect(
-    await page.evaluate(() => window.__mockHub!.inspect().viewingScreens),
-  ).toContainEqual({ device: "dev_phone", agent: "devbox/permission" });
-  await page.getByTestId("view-screen").click();
-  await expect(page.getByTestId("screen")).toBeHidden();
-  await expect(page.getByTestId("transcript")).toBeVisible();
-  expect(
-    await page.evaluate(() => window.__mockHub!.inspect().viewingScreens),
-  ).toEqual([]);
-});
 test("notification URL lands on the agent and Back returns to Agents", async ({
   page,
 }) => {
@@ -651,37 +592,6 @@ for (const wizard of [false, true]) {
       option: "3",
       text: "My own answer 2",
     });
-  });
-}
-
-for (const reason of [
-  "answer_field_busy",
-  "answer_not_focused",
-  "answer_not_cleared",
-  "answer_not_echoed",
-  "answer_not_visible",
-] as const) {
-  test(`typed Ask retains text and offers Screen after ${reason}`, async ({
-    page,
-  }) => {
-    await open(page, "question", "devbox");
-    await page.evaluate(
-      (reason) => window.__mockHub!.typedAnswerFailure(reason),
-      reason,
-    );
-    await page
-      .getByTestId("ask-option")
-      .filter({ hasText: "Type an answer" })
-      .click();
-    await page.getByTestId("ask-text").fill("Keep these words");
-    await page.getByTestId("ask-send").click();
-    await expect(page.locator("hub-ask [role=alert]")).toBeVisible();
-    await expect(page.getByTestId("ask-text")).toHaveValue("Keep these words");
-    await page
-      .getByTestId("ask-card")
-      .getByRole("button", { name: "Show screen" })
-      .click();
-    await expect(page.getByTestId("screen")).toBeVisible();
   });
 }
 

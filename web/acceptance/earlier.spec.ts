@@ -229,55 +229,6 @@ test("a page sent anew that doesn't join replaces everything", async ({
   await expect.poll(() => count(page)).toBe("21");
 });
 
-test("the end is still followed after Screen, when a word comes at once", async ({
-  page,
-}) => {
-  await open(page, terminal);
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      const { model } = document.querySelector("hub-transcript")!;
-      const { m, key } = model.page!;
-      model.setView(view);
-      window.__mockHub!.append(m, key, `Seen under ${view}`);
-    }, view);
-  const gap = () =>
-    log(page).evaluate(
-      (log) => log.scrollHeight - log.clientHeight - log.scrollTop,
-    );
-  await expect.poll(gap).toBeLessThanOrEqual(1);
-  await view("screen");
-  await expect(log(page)).toBeHidden();
-  await page.waitForTimeout(100);
-  // Back, and a word before the first frame.
-  await view("transcript");
-  await expect(page.getByText("Seen under transcript")).toBeInViewport();
-  await page.waitForTimeout(100);
-  expect(await gap()).toBeLessThanOrEqual(1);
-});
-
-test("the reader's place holds over Screen, when a word comes at once", async ({
-  page,
-}) => {
-  await open(page, terminal);
-  await log(page).evaluate(
-    (log) => (log.scrollTop = log.scrollHeight - log.clientHeight - 300),
-  );
-  await page.waitForTimeout(100);
-  const before = (await top(page))!;
-  for (const view of ["screen", "transcript"] as const) {
-    await page.evaluate((view) => {
-      const { model } = document.querySelector("hub-transcript")!;
-      const { m, key } = model.page!;
-      model.setView(view);
-      window.__mockHub!.append(m, key, `Seen under ${view}`);
-    }, view);
-    await page.waitForTimeout(100);
-  }
-  await expect
-    .poll(() => offsetOf(page, before.words))
-    .toBeCloseTo(before.offset, -0.5);
-});
-
 test("Back from another Host conversation keeps the reader's place", async ({
   page,
 }) => {

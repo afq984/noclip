@@ -25,10 +25,6 @@ async function open(page: Page, term: string) {
   );
 }
 const reply = { timeout: 10_000 };
-const screens = (page: Page) =>
-  page.evaluate(() =>
-    window.__mockHub!.inspect().viewingScreens.map((v) => v.agent),
-  );
 async function answerAstro(page: Page) {
   const card = page.getByTestId("ask-card");
   await expect(card).not.toContainText("From the screen");
@@ -99,8 +95,6 @@ for (const size of sizes)
       const where = page.locator(".conv-header .where");
       await expect(where).toContainText("Box api");
       await expect(where).not.toContainText("Local");
-      await expect(page.getByTestId("view-screen")).toBeHidden();
-      await expect(page.getByTestId("view-screen-desktop")).toBeHidden();
       await open(page, "data-etl");
       await expect(page.locator(".conv-header .where")).toContainText(
         "Box data (Recovering)",
@@ -272,47 +266,6 @@ for (const size of sizes)
       await expect(row(page, "web-docs")).toContainText(
         "earlier turn's outcome stays unknown",
       );
-    });
-
-    test("box agents stay on the transcript; Local keeps Screen", async ({
-      page,
-    }) => {
-      await boot(page, "/a/local/web-claude");
-      await page.keyboard.press("Control+.");
-      await expect(page.getByTestId("transcript")).toBeVisible();
-      await expect(page.locator("hub-screen")).toHaveCount(0);
-      await expect(page).not.toHaveURL(/view=screen/);
-      expect(await screens(page)).toEqual([]);
-      await boot(page, "/a/local/web-claude", "&view=screen");
-      await expect(page).not.toHaveURL(/view=screen/);
-      await expect(page.getByTestId("transcript")).toBeVisible();
-      await expect(page.locator("hub-screen")).toHaveCount(0);
-      expect(await screens(page)).toEqual([]);
-      // History arriving at a Screen URL for a box agent.
-      await page.evaluate(() => {
-        history.pushState(
-          null,
-          "",
-          "/a/local/web-docs?mock=1&scenario=boxes&view=screen",
-        );
-        dispatchEvent(new PopStateEvent("popstate"));
-      });
-      await expect(page.getByTestId("conversation")).toHaveAttribute(
-        "data-agent",
-        "local/web-docs",
-      );
-      await expect(page).not.toHaveURL(/view=screen/);
-      await expect(page.locator("hub-screen")).toHaveCount(0);
-      expect(await screens(page)).toEqual([]);
-      if (phone) await page.getByTestId("back-agents").click();
-      await page
-        .getByTestId("machine-group")
-        .locator('[data-agent="local/claude"]')
-        .click();
-      await page.keyboard.press("Control+.");
-      await expect(page.locator("hub-screen")).toBeVisible();
-      await expect(page).toHaveURL(/view=screen/);
-      await expect.poll(() => screens(page)).toEqual(["local/claude"]);
     });
 
     test("the selected row is the one the agent was opened from", async ({

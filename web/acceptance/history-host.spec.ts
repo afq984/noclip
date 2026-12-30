@@ -87,7 +87,6 @@ for (const [device, viewport] of [
       await expect(page.locator(".conv-title .name")).toHaveText(
         "From a terminal",
       );
-      await expect(page.getByRole("button", { name: "Screen" })).toHaveCount(0);
       await expect(page.locator(".away-note")).toHaveCount(0);
       await expect(page.getByText(/unreachable|connected/)).toHaveCount(0);
       await expect(page.getByText("Read only")).toBeVisible();
@@ -216,14 +215,12 @@ test("an old conversation that's open says nothing when the link drops", async (
   await expect(page.getByText(/unreachable|saved copy/)).toHaveCount(0);
 });
 
-test("an agent that ends while its screen is up offers Agents and History", async ({
+test("an agent that ends while its conversation is open offers Agents and History", async ({
   page,
 }) => {
   await page.goto("/a/local/claude?mock=1");
-  await page.getByRole("button", { name: "Screen" }).first().click();
-  await expect(page.locator("hub-screen")).toBeVisible();
+  await expect(page.getByTestId("transcript")).toBeVisible();
   await page.evaluate(() => window.__mockHub!.removeAgent("local", "claude"));
-  await expect(page.locator("hub-screen")).toHaveCount(0);
   const pane = page.getByTestId("conversation");
   await expect(pane).toContainText("This agent isn't here any more.");
   await expect(pane.getByRole("button", { name: "Agents" })).toBeVisible();

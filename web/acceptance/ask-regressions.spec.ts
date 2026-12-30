@@ -1,7 +1,6 @@
 import { test, expect, type Page } from "../shared/browser-test.ts";
 import agents from "../shared/fixtures/agents.json" with { type: "json" };
-import screens from "../shared/fixtures/screens.json" with { type: "json" };
-import type { Ask, Frame } from "../shared/protocol.ts";
+import type { Ask } from "../shared/protocol.ts";
 const open = async (page: Page, path = "/a/devbox/permission") => {
   await page.goto(`${path}?mock=1`);
   await expect(page.getByTestId("app-ready")).toBeAttached();
@@ -11,12 +10,6 @@ const sends = (page: Page) =>
 const card = (page: Page) => page.getByTestId("ask-card");
 const toggle = (page: Page) => page.getByTestId("ask-toggle");
 const notice = (page: Page) => page.getByTestId("input-refusal");
-async function screen(page: Page, desktop = false) {
-  await page
-    .getByTestId(desktop ? "view-screen-desktop" : "view-screen")
-    .click();
-  await page.getByTestId("screen-keys").click();
-}
 async function storedInputs(page: Page) {
   return page.evaluate(async () => {
     const request = indexedDB.open("hub-lit-v1", 1);
@@ -152,7 +145,6 @@ test("arrows act and wrap only from a focused option radio", async ({
   await expect(options.first()).toBeFocused();
   for (const control of [
     page.getByTestId("ask-send"),
-    page.getByRole("button", { name: "Show screen" }),
     page.getByRole("button", { name: "Send Escape: cancel the prompt" }),
     page.getByTestId("ask-text"),
   ]) {
@@ -287,20 +279,6 @@ test("Stop is inert again when a new working period appears without navigation",
   await expect.poll(async () => (await sends(page)).length).toBe(1);
 });
 
-test("composer behind a dialog queues text even with Keys open", async ({
-  page,
-}) => {
-  await open(page);
-  await screen(page);
-  await page.getByTestId("composer-input").fill("Queue these words");
-  await page.getByTestId("composer-send").click();
-  await expect.poll(async () => (await sends(page)).length).toBe(1);
-  const row = (await sends(page))[0]!;
-  expect(row.request.kind).toBe("text");
-  expect(row.request.aim).toHaveProperty("dialog", "dlg_permission");
-  expect(row.state.state).toBe("queued");
-});
-
 test("pasting line breaks selects the typed row and sends a single-line answer", async ({
   page,
   context,
@@ -383,183 +361,3 @@ test("Stop refusals replace, clear on next input/status, dismiss and never persi
   await expect(notice(page)).toHaveCount(0);
   expect(await storedInputs(page)).toEqual([]);
 });
-
-test("key-pad refusals appear above the pad, never in the transcript, and are per agent", async ({
-  page,
-}) => {
-  await open(page, "/a/local/live");
-  await page.waitForTimeout(650);
-  await page.evaluate(() => window.__mockHub!.inputFailure("input_busy"));
-  await page.getByTestId("stop").click();
-  await expect(notice(page)).toContainText("Stop wasn't sent.");
-  await screen(page);
-  await page
-    .locator("#keypad")
-    .getByRole("button", { name: "Tab", exact: true })
-    .click();
-  await expect(notice(page)).toHaveCount(1);
-  await expect(notice(page)).toContainText("Tab wasn't sent.");
-  await expect(notice(page)).not.toContainText(/text is kept/i);
-  expect((await notice(page).boundingBox())!.y).toBeLessThan(
-    (await page.locator("#keypad").boundingBox())!.y,
-  );
-  await expect(
-    page.locator("hub-transcript [data-testid=input-refusal]"),
-  ).toHaveCount(0);
-  await page.getByTestId("back-agents").click();
-  await page
-    .locator('[data-testid=machine-group] [data-agent="local/claude"]')
-    .click();
-  await expect(notice(page)).toHaveCount(0);
-  await screen(page);
-  await page
-    .locator("#keypad")
-    .getByRole("button", { name: "Esc", exact: true })
-    .click();
-  await expect(notice(page)).toContainText("Esc wasn't sent.");
-  await page.getByTestId("back-agents").click();
-  await page
-    .locator('[data-testid=machine-group] [data-agent="local/live"]')
-    .click();
-  await screen(page);
-  await expect(notice(page)).toContainText("Tab wasn't sent.");
-  await expect.poll(() => storedInputs(page)).toEqual([]);
-});
-
-for (const touch of [true, false])
-  test(`Screen zoom steps strictly and Fit picks the largest fitting size, ${touch ? "touch" : "mouse"}`, async ({
-    newPage,
-  }) => {
-    const page = await newPage({
-      viewport: touch
-        ? { width: 390, height: 844 }
-        : { width: 1440, height: 900 },
-      hasTouch: touch,
-    });
-    const frames = structuredClone(screens) as unknown as Frame[];
-    // Wide enough that some sizes fit and some don't, at both widths.
-    for (const f of frames) f.lines = [[["X".repeat(touch ? 34 : 110), 0]]];
-    await page.route("**/fixtures/screens.json", (r) =>
-      r.fulfill({ json: frames }),
-    );
-    await open(page);
-    await page
-      .getByTestId(touch ? "view-screen" : "view-screen-desktop")
-      .click();
-    const term = page.getByTestId("screen");
-    await expect(term).toBeVisible();
-    const smaller = page.getByRole("button", { name: "Smaller terminal text" });
-    const larger = page.getByRole("button", { name: "Larger terminal text" });
-    const state = () =>
-      term.evaluate((el) => {
-        const p = el.parentElement!,
-          s = getComputedStyle(p);
-        return {
-          size: parseFloat(getComputedStyle(el).fontSize),
-          fits:
-            el.getBoundingClientRect().width <=
-            p.clientWidth -
-              parseFloat(s.paddingLeft) -
-              parseFloat(s.paddingRight) +
-              0.5,
-        };
-      });
-    for (let i = 0; i < 6; i++) await smaller.click();
-    const up = [await state()];
-    for (let i = 0; i < 5; i++) {
-      await larger.click();
-      up.push(await state());
-    }
-    const sizes = up.map((s) => s.size);
-    expect(sizes).toEqual([11, 12, 13, 14, 16, 18]);
-    const down = [sizes.at(-1)!];
-    for (let i = 0; i < 5; i++) {
-      await smaller.click();
-      down.push((await state()).size);
-    }
-    expect(down).toEqual([...sizes].reverse());
-    const fitting = up.filter((s) => s.fits).map((s) => s.size);
-    expect(fitting.length).toBeGreaterThan(0);
-    expect(fitting.length).toBeLessThan(6);
-    await page.getByRole("button", { name: "Fit", exact: true }).click();
-    expect((await state()).size).toBe(Math.max(...fitting));
-  });
-
-for (const width of [390, 900])
-  test(`Screen fits token zoom and preserves inverse video at ${width}`, async ({
-    page,
-  }) => {
-    const frames = structuredClone(screens) as unknown as Frame[];
-    for (const f of frames) {
-      f.lines = [[["X".repeat(60), 0]], [["inverse", 1]], [["custom", 2]]];
-      f.styles = [{}, { r: 1, d: 1, fg: 2, bg: 3 }, { fg: 196 }];
-    }
-    await page.route("**/fixtures/screens.json", (r) =>
-      r.fulfill({ json: frames }),
-    );
-    await page.setViewportSize({ width, height: 900 });
-    await open(page);
-    await page
-      .getByTestId(width >= 900 ? "view-screen-desktop" : "view-screen")
-      .click();
-    const term = page.getByTestId("screen");
-    await expect(term).toBeVisible();
-    // Phones open at --text-sm, 12px on T3 Code's scale.
-    if (width === 390) await expect(term).toHaveCSS("font-size", "12px");
-    await page.getByRole("button", { name: "Fit", exact: true }).click();
-    const fits = () =>
-      term.evaluate((el) => {
-        const p = el.parentElement!,
-          s = getComputedStyle(p);
-        return (
-          el.getBoundingClientRect().width <=
-          p.clientWidth -
-            parseFloat(s.paddingLeft) -
-            parseFloat(s.paddingRight) +
-            0.5
-        );
-      });
-    if ((await term.evaluate((e) => getComputedStyle(e).fontSize)) !== "11px") {
-      expect(await fits()).toBe(true);
-      await page.getByRole("button", { name: "Larger terminal text" }).click();
-      expect(await fits()).toBe(false);
-    }
-    const inverse = page
-      .getByTestId("screen-run")
-      .filter({ hasText: "inverse" });
-    // Inverse video is the selected background with accent text, whatever the tokens' values.
-    const token = (property: string, value: string) =>
-      page.evaluate(
-        ([property, value]) => {
-          const probe = document.createElement("span");
-          probe.style.setProperty(property!, value!);
-          document.body.append(probe);
-          const computed = getComputedStyle(probe).getPropertyValue(property!);
-          probe.remove();
-          return computed;
-        },
-        [property, value],
-      );
-    await expect(inverse).toHaveCSS(
-      "background-color",
-      await token("background-color", "var(--bg-selected)"),
-    );
-    await expect(inverse).toHaveCSS(
-      "color",
-      await token("color", "var(--accent-text)"),
-    );
-    // And it stands apart: a real fill, and a colour other than ordinary text.
-    const look = await inverse.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return { backgroundColor: style.backgroundColor, color: style.color };
-    });
-    expect(look.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-    expect(look.backgroundColor).not.toBe(
-      await token("background-color", "var(--bg-content)"),
-    );
-    expect(look.color).not.toBe(await token("color", "var(--text)"));
-    await expect(inverse).toHaveCSS("font-weight", "600");
-    await expect(
-      page.getByTestId("screen-run").filter({ hasText: "custom" }),
-    ).toHaveCSS("color", await token("color", "var(--text)"));
-  });

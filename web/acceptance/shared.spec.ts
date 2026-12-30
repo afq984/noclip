@@ -94,42 +94,6 @@ test("Show more fetches clipped output and updates its event immediately", async
   await expect(event.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
-test("a hidden tab unsubscribes screen streaming and restores it on return", async ({
-  page,
-}) => {
-  await page.goto("/a/devbox/permission?mock=1");
-  await page.getByTestId("view-screen").click();
-  const screens = () =>
-    page.evaluate(() => window.__mockHub!.inspect().viewingScreens);
-  await expect.poll(screens).toHaveLength(1);
-  // Chromium's headless visibility is deterministic through the same Page Visibility API.
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "hidden",
-    });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(screens).toEqual([]);
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: false,
-    });
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "visible",
-    });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(screens).toHaveLength(1);
-  await expect(page.getByTestId("screen")).toBeVisible();
-});
-
 test("Ask is a named group with subject, question, live feedback and T3-sized options", async ({
   page,
 }) => {

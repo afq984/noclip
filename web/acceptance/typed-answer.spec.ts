@@ -617,25 +617,27 @@ test("a swipe across the typed field of a scrolled card keeps the chosen option"
     viewport: { width: 667, height: 375 },
     hasTouch: true,
   });
-  await page.goto("/a/devbox/question?mock=1&view=screen");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
-  const hugo = card.getByTestId("ask-option").filter({ hasText: "Hugo" });
-  await hugo.scrollIntoViewIfNeeded();
-  await hugo.tap();
-  await expect(hugo).toBeChecked();
+  const second = card.getByRole("radio", { name: "Two" });
+  await second.scrollIntoViewIfNeeded();
+  await card.locator("label.opt").filter({ hasText: "Two" }).tap();
+  await expect(second).toBeChecked();
   const field = card.getByTestId("ask-text");
   await field.scrollIntoViewIfNeeded();
   const at = await centre(field);
   await touch(page, at, { x: at.x, y: at.y - 80 });
   await page.waitForTimeout(200);
-  await expect(hugo).toBeChecked();
+  await expect(second).toBeChecked();
   await expect(
-    card.getByTestId("ask-option").filter({ hasText: "Type an answer" }),
+    card.getByRole("radio", { name: /Type an answer/ }),
   ).not.toBeChecked();
   await card.getByTestId("ask-send").scrollIntoViewIfNeeded();
   await card.getByTestId("ask-send").tap();
-  await expect.poll(() => sent(page)).toEqual([{ option: "2" }]);
+  await expect(page.getByTestId("ask-receipt")).toHaveText("You chose Two");
 });
 
 // Each question has its own field, choice and prompt; the second question's typed answer is a

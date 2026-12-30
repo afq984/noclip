@@ -59,25 +59,6 @@ async function working(newPage: (o: object) => Promise<Page>, target: string) {
   return page;
 }
 
-test("quick keys on the pad go, also near the edge two keys share", async ({
-  newPage,
-}) => {
-  const page = await open(newPage, "/a/devbox/permission?mock=1&view=screen");
-  await page.getByTestId("screen-keys").click();
-  const pad = page.getByRole("group", { name: "Keys", exact: true });
-  const edge = async (name: string, down: number) => {
-    const box = (await pad
-      .getByRole("button", { name, exact: true })
-      .boundingBox())!;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 + down };
-  };
-  const up = await edge("↑", 9);
-  const under = await edge("↓", -9);
-  expect(under.y - up.y).toBeLessThan(32);
-  for (let i = 0; i < 6; i++) await tapAt(page, i * 100, i % 2 ? under : up);
-  await expect.poll(async () => (await sends(page)).length).toBe(6);
-});
-
 test("Stop pressed again and again after Dismiss gets through", async ({
   newPage,
 }) => {

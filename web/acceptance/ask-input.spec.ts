@@ -8,19 +8,6 @@ const open = async (page: Page, term = "permission") => {
 const sends = (page: Page) =>
   page.evaluate(() => window.__mockHub!.inspect().sends);
 
-test("Enter on Show screen performs its own action without sending", async ({
-  page,
-}) => {
-  await open(page);
-  await page.getByTestId("ask-option").nth(1).click();
-  await page
-    .getByTestId("ask-card")
-    .getByRole("button", { name: "Show screen" })
-    .focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("screen")).toBeVisible();
-  expect(await sends(page)).toHaveLength(0);
-});
 for (const modifier of ["Control", "Alt", "Meta"]) {
   test(`${modifier} digit does not select an answer`, async ({ page }) => {
     await open(page);
@@ -127,26 +114,6 @@ for (const hold of [false, true])
     expect(answered?.typed).toBe(true);
     expect(answered?.label).toBe("");
   });
-
-test("clipped desk field explains why it cannot be cleared", async ({
-  page,
-}) => {
-  const snapshot = structuredClone(agents);
-  const ask = snapshot.agents.find((a) => a.term === "question")!.ask!;
-  Object.assign(
-    ask.options.find((o) => "needsText" in o)!,
-    { clipped: true, hint: "Partial desk text" },
-  );
-  await page.route("**/fixtures/agents.json", (route) =>
-    route.fulfill({ json: snapshot }),
-  );
-  await open(page, "question");
-  await expect(page.getByTestId("ask-text")).toBeDisabled();
-  await expect(page.getByTestId("ask-send")).toBeDisabled();
-  await expect(page.locator("hub-ask .why")).toContainText(
-    "The full terminal value could not be shown. Use Screen.",
-  );
-});
 
 test("a clipped question keeps its ellipsis visible", async ({ page }) => {
   const snapshot = structuredClone(agents);

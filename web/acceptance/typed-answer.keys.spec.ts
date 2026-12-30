@@ -55,26 +55,24 @@ const keycaps: Record<Kind, Record<string, string>> = {
   reason: {},
 };
 const targets: Record<Kind, readonly string[]> = {
-  single: ["head", ...radios.single, "field0", "screen", "escape", "send"],
+  single: ["head", ...radios.single, "field0", "escape", "send"],
   several: [
     "head",
     ...radios.several,
     "field0",
     ...boxes,
     "field1",
-    "screen",
     "escape",
     "release",
     "send",
   ],
-  approval: ["head", ...radios.approval, "screen", "escape", "send"],
+  approval: ["head", ...radios.approval, "escape", "send"],
   // "Show all" is there for this card's long command.
   reason: [
     "head",
     "showall",
     ...radios.reason,
     "reason",
-    "screen",
     "escape",
     "release",
     "send",
@@ -250,8 +248,6 @@ const locate = (page: Page, kind: Kind, target: string): Locator => {
   const card = page.getByTestId("ask-card");
   const block = (n: number) => card.locator(".qblock").nth(n);
   if (target === "head") return card.locator(".ask-head");
-  if (target === "screen")
-    return card.getByRole("button", { name: "Show screen" });
   if (target === "escape")
     return card.getByRole("button", { name: /^Send Escape/ });
   if (target === "release") return card.getByTestId("ask-release");

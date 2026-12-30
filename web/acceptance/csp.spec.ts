@@ -22,19 +22,6 @@ test("the virtual transcript spacer reserves height under the hub policy", async
     .toBeGreaterThan(0);
 });
 
-test("terminal zoom changes rendered font size under the hub policy", async ({
-  page,
-}) => {
-  await page.goto("/a/devbox/permission?mock=1&view=screen");
-  await expect(page.getByTestId("screen-run").first()).toContainText("Bash");
-  const screen = page.getByTestId("screen");
-  const fontSize = () =>
-    screen.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-  const initial = await fontSize();
-  await page.getByRole("button", { name: "Larger terminal text" }).click();
-  await expect.poll(fontSize).toBeGreaterThan(initial);
-});
-
 test("Markdown table alignment applies on the first render under the hub policy", async ({
   page,
 }) => {

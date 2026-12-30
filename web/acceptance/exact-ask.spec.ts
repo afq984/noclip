@@ -140,22 +140,6 @@ test("held Ask releases to a fresh screen prompt and locks while unknown", async
   ).toBeVisible();
 });
 
-test("an Unknown prompt disables dialog keys in Screen", async ({ page }) => {
-  await open(page, "bash");
-  await page.evaluate(() => window.__mockHub!.patchAsk({ state: "unknown" }));
-  await expect(page.getByTestId("ask-card")).toContainText(
-    "This prompt may already be answered.",
-  );
-  await page.getByRole("button", { name: "Show screen" }).click();
-  await page.getByTestId("screen-keys").click();
-  const keys = page.getByRole("group", { name: "Keys", exact: true });
-  for (const name of ["1", "2", "3", "Enter", "↑", "↓"]) {
-    await expect(
-      keys.getByRole("button", { name, exact: true }),
-    ).toBeDisabled();
-  }
-});
-
 test("an unknown harness can send typed answers", async ({ page }) => {
   await page.goto("/a/devbox/question?mock=1&scenario=unknown-harness");
   await expect(page.getByTestId("app-ready")).toBeAttached();

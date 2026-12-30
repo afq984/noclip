@@ -167,65 +167,6 @@ test("collapsed status: waiting, held, changed", async ({ page }) => {
   await expect(card(page).getByRole("alert")).toBeAttached();
 });
 
-test("unparsable card offers Screen, Esc and Keys; collapse uses dialog title", async ({
-  page,
-}) => {
-  await open(page);
-  await page.evaluate(() =>
-    window.__mockHub!.patchAsk({
-      parsed: false,
-      title: "A terminal-only prompt",
-    }),
-  );
-  await expect(card(page)).toContainText("Can't show this prompt as buttons.");
-  await toggle(page).click();
-  await expect(toggle(page)).toContainText("A terminal-only prompt");
-  await toggle(page).click();
-  await card(page)
-    .getByRole("button", { name: "Keys: open the key pad on the screen" })
-    .click();
-  await expect(page.getByTestId("screen")).toBeVisible();
-  await expect(
-    page.getByRole("group", { name: "Keys", exact: true }),
-  ).toBeVisible();
-});
-
-test("Keys belongs to Screen footer; closes on leaving and navigation; raw Type without dialog", async ({
-  page,
-}) => {
-  await open(page, "/a/local/claude");
-  await expect(
-    page.locator("#composer").getByRole("button", { name: /Keys/ }),
-  ).toHaveCount(0);
-  await page.getByTestId("view-screen").click();
-  await page.getByTestId("screen-keys").click();
-  await expect(page.getByTestId("screen-keys")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByTestId("composer-send")).toHaveText("Type");
-  await page.getByTestId("composer-input").fill("raw words");
-  await page.getByTestId("composer-send").click();
-  await expect
-    .poll(async () => (await sends(page))[0]?.request.kind)
-    .toBe("raw");
-  await page.getByTestId("view-screen").click();
-  await expect(page.locator("#keypad")).toHaveCount(0);
-  await page.getByTestId("view-screen").click();
-  await expect(page.getByTestId("screen-keys")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
-  await page.getByTestId("back-agents").click();
-  await page
-    .locator('[data-testid=machine-group] [data-agent="devbox/permission"]')
-    .click();
-  await page.getByTestId("view-screen").click();
-  await page.getByTestId("screen-keys").click();
-  await expect(card(page)).toBeHidden();
-  await expect(page.getByTestId("composer-send")).toHaveText("Queue");
-});
-
 test("Stop is online-working only, inert 600 ms, sends Esc and waits for ack", async ({
   page,
 }) => {
@@ -326,9 +267,6 @@ test("every visible interactive target is at least 44px across touch screens", a
   await check("question typed");
   await toggle(page).click();
   await check("question collapsed");
-  await page.getByTestId("view-screen").click();
-  await page.getByTestId("screen-keys").click();
-  await check("Screen with keys");
 });
 
 test("wizard successor keeps collapse across an update with no card", async ({

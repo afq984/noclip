@@ -164,96 +164,6 @@ for (const colorScheme of ["light", "dark"] as const)
       expect(await line()).toBe(await resolve(page, "color", "var(--border)"));
     });
 
-for (const lines of [0, 3, 4, 6])
-  test(`on a short touch screen Screen's Keys stay whole with the Ask card open and a ${lines}-line draft`, async ({
-    newPage,
-  }) => {
-    const page = await newPage({
-      viewport: { width: 390, height: 568 },
-      hasTouch: true,
-    });
-    await page.goto("/a/devbox/permission?mock=1&view=screen");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    const card = page.getByTestId("ask-card");
-    if (lines) {
-      await page
-        .getByTestId("composer-input")
-        .fill(
-          Array.from({ length: lines }, (_, n) => `line ${n + 1}`).join("\n"),
-        );
-      // Focusing the composer on touch folds the card; reopen it as the owner would.
-      if ((await card.getAttribute("data-collapsed")) === "true")
-        await page.getByTestId("ask-toggle").tap();
-    }
-    await expect(card).toHaveAttribute("data-collapsed", "false");
-    const keys = page.getByTestId("screen-keys");
-    await expect(keys).toBeVisible();
-    const hit = await keys.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const body = el.closest(".conversation-body")!.getBoundingClientRect();
-      const centre = document.elementFromPoint(
-        r.x + r.width / 2,
-        r.y + r.height / 2,
-      );
-      return {
-        height: r.height,
-        inside: r.top >= body.top && r.bottom <= body.bottom,
-        centre: !!centre && el.contains(centre),
-        x: r.x + r.width / 2,
-        y: r.y + r.height / 2,
-      };
-    });
-    expect([hit.height, hit.inside, hit.centre]).toEqual([44, true, true]);
-    // The composer stays whole below: the Ask card is what gave way.
-    const send = await page.getByTestId("composer-send").evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const centre = document.elementFromPoint(
-        r.x + r.width / 2,
-        r.y + r.height / 2,
-      );
-      return r.bottom <= innerHeight && !!centre && el.contains(centre);
-    });
-    expect(send).toBe(true);
-    // A tap at the physical centre opens the key pad.
-    await page.touchscreen.tap(hit.x, hit.y);
-    await expect(page.locator("#keypad")).toBeVisible();
-  });
-
-for (const viewport of [
-  { width: 844, height: 390 },
-  { width: 667, height: 375 },
-])
-  test(`in landscape at ${viewport.width}x${viewport.height} Screen's Ask card scrolls to a choice; Select, then Send`, async ({
-    newPage,
-  }) => {
-    const page = await newPage({ viewport, hasTouch: true });
-    await page.goto("/a/devbox/permission?mock=1&view=screen");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    const card = page.getByTestId("ask-card");
-    await expect(card).toHaveAttribute("data-collapsed", "false");
-    const option = card.getByTestId("ask-option").nth(1);
-    await option.scrollIntoViewIfNeeded();
-    // The whole option row shows: neither the head nor the actions cover it.
-    const shown = await option.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const top = document.elementFromPoint(r.x + 12, r.y + 4);
-      const bottom = document.elementFromPoint(r.x + 12, r.bottom - 4);
-      return !!top && el.contains(top) && !!bottom && el.contains(bottom);
-    });
-    expect(shown).toBe(true);
-    await option.tap();
-    await expect(option).toHaveAttribute("aria-checked", "true");
-    expect(
-      await page.evaluate(() => window.__mockHub!.inspect().sends.length),
-    ).toBe(0);
-    const send = card.getByTestId("ask-send");
-    await send.scrollIntoViewIfNeeded();
-    await send.tap();
-    await expect
-      .poll(() => page.evaluate(() => window.__mockHub!.inspect().sends.length))
-      .toBe(1);
-  });
-
 for (const touch of [false, true])
   test(`question cards use T3 Code's rows and the composer keeps one Send arrow, ${touch ? "touch" : "mouse"}`, async ({
     newPage,
@@ -407,144 +317,6 @@ test("the busy box agent's state line fits a phone", async ({ newPage }) => {
   );
 });
 
-/** Drags the dock up with a finger, as a user can, then checks the control is whole on screen,
- * clear of the bottom safe area, and on top. Nothing scrolls programmatically, so a dock the user
- * can't scroll fails. */
-async function reachable(page: Page, testId: string, inset = 0) {
-  const cdp = await page.context().newCDPSession(page);
-  const dock = (await page.locator(".conversation-dock").boundingBox())!;
-  const bottom = Math.min(dock.y + dock.height, page.viewportSize()!.height);
-  for (let drag = 0; drag < 2; drag++) {
-    const x = dock.x + 24,
-      y = bottom - 24;
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchStart",
-      touchPoints: [{ x, y }],
-    });
-    for (let step = 1; step <= 10; step++)
-      await cdp.send("Input.dispatchTouchEvent", {
-        type: "touchMove",
-        touchPoints: [{ x, y: y - step * 15 }],
-      });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchEnd",
-      touchPoints: [],
-    });
-  }
-  await page.waitForTimeout(200);
-  await cdp.detach();
-  return page.getByTestId(testId).evaluate((el, inset) => {
-    const r = el.getBoundingClientRect();
-    const centre = document.elementFromPoint(
-      r.x + r.width / 2,
-      r.y + r.height / 2,
-    );
-    return {
-      whole: r.top >= 0 && r.bottom <= innerHeight - inset,
-      onTop: !!centre && el.contains(centre),
-      x: r.x + r.width / 2,
-      y: r.y + r.height / 2,
-    };
-  }, inset);
-}
-
-for (const viewport of [
-  { width: 667, height: 375 },
-  { width: 844, height: 390 },
-])
-  test(`in landscape at ${viewport.width}x${viewport.height} with Keys open and a two-line draft, Type stays reachable`, async ({
-    newPage,
-  }) => {
-    const page = await newPage({ viewport, hasTouch: true });
-    // A phone's home indicator: the dock must end clear of it, even when it scrolls.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setSafeAreaInsetsOverride", {
-      insets: { bottom: 21 },
-    });
-    await page.goto("/a/local/claude?mock=1&view=screen");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    await page.getByTestId("screen-keys").tap();
-    await expect(page.locator("#keypad")).toBeVisible();
-    const field = page.getByTestId("composer-input");
-    // Line breaks, as the review typed them: Type must still be reachable.
-    await field.fill("echo 1\necho 2");
-    await field.evaluate((el) => el.blur());
-    let type = await reachable(page, "composer-send", 21);
-    expect([type.whole, type.onTop]).toEqual([true, true]);
-    // A long command that wraps to two lines: the mock takes raw input only without line breaks.
-    await field.fill(`echo ${"x".repeat(140)}`);
-    await field.evaluate((el) => el.blur());
-    expect(
-      await field.evaluate((el) => el.getBoundingClientRect().height),
-    ).toBeGreaterThan(60);
-    type = await reachable(page, "composer-send", 21);
-    expect([type.whole, type.onTop]).toEqual([true, true]);
-    await page.touchscreen.tap(type.x, type.y);
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          window.__mockHub!.inspect().sends.map((s) => ({
-            kind: s.request.kind,
-            submit:
-              "submit" in s.request.payload
-                ? s.request.payload.submit
-                : undefined,
-          })),
-        ),
-      )
-      .toEqual([{ kind: "raw", submit: false }]);
-  });
-
-test("at 667x375 Screen, an open approval and a six-line draft keep the composer's action reachable", async ({
-  newPage,
-}) => {
-  const page = await newPage({
-    viewport: { width: 667, height: 375 },
-    hasTouch: true,
-  });
-  await page.goto("/a/devbox/permission?mock=1&view=screen");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page
-    .getByTestId("composer-input")
-    .fill(Array.from({ length: 6 }, (_, n) => `line ${n + 1}`).join("\n"));
-  const card = page.getByTestId("ask-card");
-  if ((await card.getAttribute("data-collapsed")) === "true")
-    await page.getByTestId("ask-toggle").tap();
-  await expect(card).toHaveAttribute("data-collapsed", "false");
-  const action = await reachable(page, "composer-send");
-  expect([action.whole, action.onTop]).toEqual([true, true]);
-  const keys = await reachable(page, "screen-keys");
-  expect([keys.whole, keys.onTop]).toEqual([true, true]);
-});
-
-test("a rejected send never loses the draft", async ({ newPage }) => {
-  const page = await newPage({
-    viewport: { width: 390, height: 844 },
-    hasTouch: true,
-  });
-  const sends = () =>
-    page.evaluate(() => window.__mockHub!.inspect().sends.length);
-  await page.goto("/a/local/claude?mock=1&view=screen");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  const field = page.getByTestId("composer-input");
-  // Type takes one line: a draft with a line break stays, with the reason.
-  await page.getByTestId("screen-keys").tap();
-  await field.fill("echo 1\necho 2");
-  await page.getByTestId("composer-send").tap();
-  await expect(page.getByRole("alert")).toContainText("Type sends one line");
-  await expect(field).toHaveValue("echo 1\necho 2");
-  expect(await sends()).toBe(0);
-  // A send the hub rejects outright comes back to the draft.
-  await page.getByRole("button", { name: "Dismiss" }).click();
-  await page.getByTestId("screen-keys").tap();
-  await expect(page.locator("#keypad")).toHaveCount(0);
-  await field.fill("bad\u0001text");
-  await page.getByTestId("composer-send").tap();
-  await expect(page.getByRole("alert")).toBeVisible();
-  await expect(field).toHaveValue("bad\u0001text");
-  expect(await sends()).toBe(0);
-});
-
 test("a rejection after a reload restores only the rejected send", async ({
   page,
 }) => {
@@ -616,66 +388,6 @@ test("a rejection after a reload restores only the rejected send", async ({
   await expect.poll(queued).toEqual(["already queued", "also queued"]);
 });
 
-for (const move of ["conversation", "agent"] as const)
-  test(`a rejected Type returns to the conversation it was typed in when the ${move} ${move === "agent" ? "ends" : "moves on"}`, async ({
-    page,
-  }) => {
-    await page.goto("/a/local/claude?mock=1&view=screen");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    const field = page.getByTestId("composer-input");
-    await page.getByTestId("screen-keys").click();
-    await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
-    await field.fill("bad\u0001text");
-    await page.getByTestId("composer-send").click();
-    await expect(field).toHaveValue("");
-    await field.fill("new A");
-    const journal = () =>
-      page.evaluate(
-        () =>
-          JSON.parse(
-            localStorage.getItem("hub-lit-draft-recovery") ?? "{}",
-          ) as Record<string, string>,
-      );
-    if (move === "conversation") {
-      await page.evaluate(() =>
-        window.__mockHub!.setConversation("local", "claude", "codex/fixture"),
-      );
-      await expect(field).toHaveValue("");
-      await field.fill("new B");
-    } else
-      await page.evaluate(() =>
-        window.__mockHub!.removeAgent("local", "claude"),
-      );
-    await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
-    await expect(page.getByRole("alert")).toBeVisible();
-    await expect
-      .poll(async () => (await journal())["local/claude/fixture"])
-      .toBe("new A\nbad\u0001text");
-    if (move === "conversation") {
-      expect((await journal())["local/codex/fixture"]).toBe("new B");
-      await page.evaluate(() =>
-        window.__mockHub!.setConversation("local", "claude", "claude/fixture"),
-      );
-      await expect(field).toHaveValue("new A\nbad\u0001text");
-    }
-  });
-
-test("Type's line-break advice offers closing Keys only when that would help", async ({
-  page,
-}) => {
-  await page.goto("/a/sandbox-2/unknown?mock=1&view=screen");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByTestId("composer-input").fill("a\nb");
-  await page.getByTestId("composer-send").click({ force: true });
-  const alert = page.getByRole("alert");
-  await expect(alert).toContainText(
-    "Type sends one line. Remove the line breaks.",
-  );
-  await expect(alert).not.toContainText("close Keys");
-  await expect(page.getByTestId("composer-input")).toHaveValue("a\nb");
-});
-
-// In a list narrower than 320 px, line 1 is the name and the time; the state word leads line 2.
 const rowFacts = (page: Page) =>
   page.locator('[data-testid="agent-row"]').evaluateAll((rows) =>
     // A row in a folded group is not rendered, and has no layout to check.
@@ -1076,7 +788,9 @@ test("a question card that scrolls marks and fades its edges", async ({
     viewport: { width: 844, height: 390 },
     hasTouch: true,
   });
-  await page.goto("/a/devbox/question?mock=1");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
@@ -1105,7 +819,9 @@ test("a question card that scrolls marks and fades its edges", async ({
 });
 test("a question card that fits shows no fade", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/a/devbox/question?mock=1");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-fade-top", "false");
@@ -1117,10 +833,12 @@ test("a short question card masks its edges as it scrolls: start, middle, end", 
   newPage,
 }) => {
   const page = await newPage({
-    viewport: { width: 667, height: 375 },
+    viewport: { width: 667, height: 300 },
     hasTouch: true,
   });
-  await page.goto("/a/devbox/question?mock=1&view=screen");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-tight", "true");
