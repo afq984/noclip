@@ -79,12 +79,14 @@ test.describe("at a desk", () => {
     await expect(field(page)).toHaveValue("");
   });
 
-  test("a card to answer keeps the keys", async ({ page }) => {
-    await open(page, "/?mock=1");
-    await row(page, "devbox/permission").click();
+  test("a click focuses the box agent’s field even with a question open", async ({
+    page,
+  }) => {
+    await open(page, "/?mock=1&scenario=box-agent-question");
+    await row(page, "box:b-scenario/a-scenario").click();
     await expect(page.getByTestId("conversation")).toBeVisible();
     await expect(page.getByTestId("ask-card")).toBeVisible();
-    await expect(field(page)).not.toBeFocused();
+    await expect(field(page)).toBeFocused();
   });
 
   test("an address opened by itself takes no focus", async ({ page }) => {

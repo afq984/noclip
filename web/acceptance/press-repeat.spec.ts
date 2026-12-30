@@ -59,71 +59,38 @@ async function working(newPage: (o: object) => Promise<Page>, target: string) {
   return page;
 }
 
-test("Stop pressed again and again after Dismiss gets through", async ({
+test(`a double tap on Cancel cancels one of two held messages`, async ({
   newPage,
 }) => {
-  const page = await open(newPage, "/a/devbox/permission?mock=1");
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("devbox", "permission", "working"),
-  );
-  await expect(page.getByTestId("stop")).toBeVisible();
-  // Stop takes no press for the first 600 ms of work.
-  await page.waitForTimeout(650);
-  await page.evaluate(() => window.__mockHub!.inputFailure("input_busy"));
-  await page.getByTestId("stop").tap();
-  const notice = page.getByTestId("input-refusal");
-  await expect(notice).toBeVisible();
-  await page.evaluate(() => window.__mockHub!.inputFailure());
-  const before = (await sends(page)).length;
-  const dismiss = (await notice
-    .getByRole("button", { name: "Dismiss" })
-    .boundingBox())!;
-  await tapAt(page, 0, {
-    x: dismiss.x + dismiss.width / 2,
-    y: dismiss.y + dismiss.height / 2,
-  });
-  await expect(notice).toHaveCount(0);
-  const stop = await middle(page, "stop");
-  // The first two are the rest of a double tap on Dismiss.
-  for (const ms of [200, 400]) await tapAt(page, ms, stop);
-  await page.waitForTimeout(100);
-  expect((await sends(page)).length).toBe(before);
-  await tapAt(page, 600, stop);
-  await expect.poll(async () => (await sends(page)).length).toBe(before + 1);
-});
-
-for (const [kind, path] of [
-  ["messages", "/a/devbox/permission?mock=1"],
-] as const)
-  test(`a double tap on Cancel cancels one of two held ${kind}`, async ({
+  const page = await open(
     newPage,
-  }) => {
-    const page = await open(newPage, path);
-    // Tall enough that the transcript is shorter than the screen: a row that goes brings the
-    // next one up under the finger.
-    await page.setViewportSize({ width: size.width, height: 2400 });
-    const cancel = page
-      .getByTestId("transcript")
-      .getByRole("button", { name: "Cancel", exact: true });
-    await expect(page.getByTestId("composer-input")).toBeVisible();
-    await page.evaluate(() => window.__mockHub!.online(false));
-    const before = await cancel.count();
-    for (const text of ["first held", "second held"]) {
-      await page.getByTestId("composer-input").fill(text);
-      await page.getByTestId("composer-send").click();
-    }
-    await expect(cancel).toHaveCount(before + 2);
-    const box = (await cancel.nth(before).boundingBox())!;
-    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await tapAt(page, 0, at);
-    await expect(cancel).toHaveCount(before + 1);
-    // The other row's button is where the first one's was.
-    const next = (await cancel.nth(before).boundingBox())!;
-    expect(Math.abs(next.y - box.y)).toBeLessThan(box.height / 2);
-    await tapAt(page, 200, at);
-    await page.waitForTimeout(150);
-    await expect(cancel).toHaveCount(before + 1);
-  });
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  // Tall enough that the transcript is shorter than the screen: a row that goes brings the
+  // next one up under the finger.
+  await page.setViewportSize({ width: size.width, height: 2400 });
+  const cancel = page
+    .getByTestId("transcript")
+    .getByRole("button", { name: "Cancel", exact: true });
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  const before = await cancel.count();
+  for (const text of ["first held", "second held"]) {
+    await page.getByTestId("composer-input").fill(text);
+    await page.getByTestId("composer-send").click();
+  }
+  await expect(cancel).toHaveCount(before + 2);
+  const box = (await cancel.nth(before).boundingBox())!;
+  const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await tapAt(page, 0, at);
+  await expect(cancel).toHaveCount(before + 1);
+  // The other row's button is where the first one's was.
+  const next = (await cancel.nth(before).boundingBox())!;
+  expect(Math.abs(next.y - box.y)).toBeLessThan(box.height / 2);
+  await tapAt(page, 200, at);
+  await page.waitForTimeout(150);
+  await expect(cancel).toHaveCount(before + 1);
+});
 
 for (const target of ["composer-stop", "composer-send"])
   test(`a click just beside ${target}, then on it, counts with a mouse`, async ({
@@ -150,45 +117,3 @@ for (const target of ["composer-stop", "composer-send"])
       target === "composer-stop" ? "interrupt" : "text",
     ]);
   });
-
-// A hand moves a mouse by a few pixels between the clicks of a double click.
-test("a double click on Dismiss does not reach Stop as it moves under the mouse", async ({
-  newPage,
-}) => {
-  const page = await open(newPage, "/a/devbox/permission?mock=1");
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("devbox", "permission", "working"),
-  );
-  await expect(page.getByTestId("stop")).toBeVisible();
-  // Stop takes no press for the first 600 ms of work.
-  await page.waitForTimeout(650);
-  await page.evaluate(() => window.__mockHub!.inputFailure("input_busy"));
-  await page.getByTestId("stop").click();
-  const notice = page.getByTestId("input-refusal");
-  await expect(notice).toBeVisible();
-  await page.evaluate(() => window.__mockHub!.inputFailure());
-  const before = (await sends(page)).length;
-  const dismiss = (await notice
-    .getByRole("button", { name: "Dismiss" })
-    .boundingBox())!;
-  const at = {
-    x: dismiss.x + dismiss.width / 2,
-    y: dismiss.y + dismiss.height / 2,
-  };
-  await clickAt(page, 0, at);
-  await expect(notice).toHaveCount(0);
-  const second = { x: at.x + 3, y: at.y + 3 };
-  expect(
-    await page.evaluate(
-      (at) =>
-        document
-          .elementFromPoint(at.x, at.y)
-          ?.closest("[data-once]")
-          ?.getAttribute("data-testid"),
-      second,
-    ),
-  ).toBe("stop");
-  await clickAt(page, 200, second);
-  await page.waitForTimeout(100);
-  expect((await sends(page)).length).toBe(before);
-});

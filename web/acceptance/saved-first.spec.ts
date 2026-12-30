@@ -245,7 +245,7 @@ test("a Start and a Resume whose writes have no answer go on too", async ({
 
 for (const [whose, url] of [
   ["a box", "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working"],
-  ["a terminal", "/a/local/live?mock=1"],
+  ["a Host", "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed"],
 ] as const)
   test(`a message to ${whose} agent stays in its field until it's saved`, async ({
     page,
@@ -316,7 +316,7 @@ const messageFields = [
     "a box agent",
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
   ],
-  ["a terminal agent", "/a/local/live?mock=1"],
+  ["a Host agent", "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed"],
 ] as const;
 for (const [whose, url] of messageFields)
   for (const [how, spoil] of [
@@ -352,7 +352,7 @@ for (const [whose, url] of messageFields)
 test("online, a message the store refuses is sent, and its field cleared", async ({
   page,
 }) => {
-  await page.goto("/a/local/live?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const field = page.getByTestId("composer-input");
   await field.fill("Precious words");

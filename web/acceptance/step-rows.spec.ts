@@ -316,10 +316,12 @@ for (const size of sizes) {
     newPage,
   }) => {
     const page = await opened(newPage, size);
-    await page.goto("/a/sandbox-2/unknown?mock=1");
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-later",
+    );
     const message = page
       .locator("hub-transcript [role=status]")
-      .filter({ hasText: "sandbox-2 isn't connected" });
+      .filter({ hasText: "can't show conversations with Codex" });
     await expect(message).toBeVisible();
     const said = (await message.boundingBox())!;
     const field = (await page.locator(".composer").boundingBox())!;

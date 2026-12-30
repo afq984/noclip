@@ -117,7 +117,7 @@ test("the empty pane says nothing before the list has arrived", async ({
 
 test("with agents, the empty screen is as before", async ({ page }) => {
   await page.setViewportSize(desk);
-  await page.goto("/?mock=1&scenario=box-host");
+  await page.goto("/?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await expect(page.getByText("Pick an agent")).toBeVisible();
   await expect(page.locator(".empty-first")).toHaveCount(0);
@@ -133,7 +133,7 @@ for (const [what, query, how] of [
 ] as const)
   test(what, async ({ page }) => {
     await page.setViewportSize(desk);
-    await emptyHub(page, "up");
+    await emptyHub(page);
     await page.goto(`/?mock=1${query}`);
     await expect(page.getByTestId("app-ready")).toBeVisible();
     await expect(page.locator("hub-agents .list-none")).toBeVisible();
@@ -152,8 +152,7 @@ for (const [what, query, how] of [
 
 /** The mock hub's clock, which ages are told by. */
 const hubNow = 1794016800000;
-/** The mock's hub with no agents, and `local` in the state named. */
-async function emptyHub(page: Page, state: "up" | "down", keep = false) {
+async function emptyHub(page: Page) {
   await page.route("**/fixtures/agents.json", async (route) => {
     const response = await route.fetch();
     const json = await response.json();
@@ -161,74 +160,37 @@ async function emptyHub(page: Page, state: "up" | "down", keep = false) {
       response,
       json: {
         ...json,
-        agents: keep ? json.agents : [],
-        machines: json.machines.map((machine: { m: string }) =>
-          machine.m === "local" ? { ...machine, state } : machine,
-        ),
-        history: keep
-          ? json.history
-          : [
-              {
-                m: "local",
-                key: "codex/old",
-                kind: "codex",
-                term: "t1",
-                title: "Fix the sendq retry",
-                cwd: "~/s",
-                firstSeenAt: hubNow - 4 * 86_400_000,
-                lastSeenAt: hubNow - 3 * 86_400_000,
-                live: false,
-                open: false,
-              },
-              {
-                m: "local",
-                key: "claude/older",
-                kind: "claude",
-                term: "t2",
-                label: "Docs site",
-                cwd: "~/src/a-folder-with-a-very-long-name/and-another-below-it/site",
-                firstSeenAt: hubNow - 9 * 86_400_000,
-                lastSeenAt: hubNow - 8 * 86_400_000,
-                live: false,
-                open: false,
-              },
-            ],
+        agents: [],
+        history: [
+          {
+            m: "local",
+            key: "codex/old",
+            kind: "codex",
+            term: "t1",
+            title: "Fix the sendq retry",
+            cwd: "~/s",
+            firstSeenAt: hubNow - 4 * 86_400_000,
+            lastSeenAt: hubNow - 3 * 86_400_000,
+            live: false,
+            open: false,
+          },
+          {
+            m: "local",
+            key: "claude/older",
+            kind: "claude",
+            term: "t2",
+            label: "Docs site",
+            cwd: "~/src/a-folder-with-a-very-long-name/and-another-below-it/site",
+            firstSeenAt: hubNow - 9 * 86_400_000,
+            lastSeenAt: hubNow - 8 * 86_400_000,
+            live: false,
+            open: false,
+          },
+        ],
       },
     });
   });
 }
-
-test("a machine that isn't there and lists nothing has no heading", async ({
-  page,
-}) => {
-  await page.setViewportSize(phone);
-  await emptyHub(page, "down");
-  await page.goto("/?mock=1&scenario=box-host");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(
-    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
-  ).toHaveCount(0);
-  await expect(page.getByText(/unreachable|not connected/i)).toHaveCount(0);
-  // It comes back with its heading once it's there.
-  await page.evaluate(() => window.__mockHub!.setMachine("local", "up"));
-  await expect(
-    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
-  ).toBeVisible();
-});
-
-test("a machine of another version keeps its heading, with no agents", async ({
-  page,
-}) => {
-  await emptyHub(page, "up");
-  await page.goto("/?mock=1");
-  await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.evaluate(() =>
-    window.__mockHub!.setMachine("local", "incompatible" as "down"),
-  );
-  await expect(
-    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
-  ).toContainText("version doesn't match");
-});
 
 test("an empty host that can start no agent says so", async ({ page }) => {
   await page.setViewportSize(phone);
@@ -254,16 +216,6 @@ test("an empty host that can start no agent says so", async ({ page }) => {
   await expect(page.locator(".list-how")).toHaveCount(0);
 });
 
-test("a machine that isn't there but has agents listed says so", async ({
-  page,
-}) => {
-  await emptyHub(page, "down", true);
-  await page.goto("/?mock=1");
-  await expect(
-    page.locator('[data-testid="machine-heading"][data-machine="local"]'),
-  ).toContainText("not connected");
-});
-
 for (const [what, viewport] of [
   ["a desk", desk],
   ["a phone", phone],
@@ -272,7 +224,7 @@ for (const [what, viewport] of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    await emptyHub(page, "down");
+    await emptyHub(page);
     await page.goto("/history?mock=1&scenario=box-host");
     const rows = page.locator(".history-row");
     await expect(rows).toHaveCount(2);
@@ -330,18 +282,14 @@ for (const [what, viewport, touch] of [
     });
   });
 
-/** The list with its first agent changed. */
 async function listOf(page: Page, change: object) {
-  await page.route("**/fixtures/agents.json", async (route) => {
-    const response = await route.fetch();
-    const list = await response.json();
-    Object.assign(list.agents[0], change);
-    await route.fulfill({ response, json: list });
-  });
-  await page.goto("/?mock=1");
+  await page.goto("/?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(
+    (change) => window.__mockHub!.boxScene("a-2-idle", change),
+    change,
+  );
 }
-
 for (const [completionSeq, words] of [
   [0, ""],
   [3, "No recent output"],
@@ -353,7 +301,6 @@ for (const [completionSeq, words] of [
       label: "quiet",
       status: "working",
       line2: undefined,
-      ask: undefined,
       completionSeq,
     });
     const row = page.getByTestId("agent-row").filter({ hasText: "quiet" });
@@ -374,26 +321,17 @@ test("a long name is cut to fit its row", async ({ page }) => {
 });
 
 test("“Needs you” is there only while something does", async ({ page }) => {
-  await page.goto("/?mock=1");
+  await page.goto("/?mock=1&scenario=box-agent-question");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const heading = page.getByTestId("needs-you").getByRole("heading");
   await expect(heading).toContainText("Needs you");
   await expect(heading).toHaveClass(/group-h--attention/);
-  // Agents that ask for nothing: with none at all, the heading isn't there.
-  await page.route("**/fixtures/agents.json", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...json,
-        agents: json.agents.filter(
-          (a: { status: string }) => a.status === "idle",
-        ),
-      },
-    });
-  });
-  await page.reload();
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "working",
+      questions: [],
+    }),
+  );
   await expect(page.getByTestId("agent-row").first()).toBeVisible();
   await expect(heading).toHaveCount(0);
 });

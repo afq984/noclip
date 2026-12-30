@@ -4,7 +4,6 @@ import type { Page } from "@playwright/test";
 /** 60 turns, each a prompt, three calls with their results, and an answer. */
 const rows = 60 * 8;
 type Hub = {
-  boxed: boolean;
   gen: number;
   /** How many rows an opening page has, and an earlier one. */
   size: number;
@@ -30,148 +29,140 @@ type Hub = {
 declare const hub: Hub;
 
 /** Shows a long conversation, and stands in for the hub from then on. As a box's hub does, it
- * numbers the IDs anew in each `gen` and sends `uid`s, and replaces the page at every opening. A
- * terminal agent's keeps its IDs, has no `uid`, and adds to the page. */
-async function open(page: Page, boxed = true) {
-  await page.goto("/a/local/claude?mock=1");
+ * numbers the IDs anew in each generation and sends stable uids. */
+async function open(page: Page) {
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
-  await page.evaluate(
-    ({ boxed, rows }) => {
-      const model = document.querySelector("hub-transcript")!
-        .model as unknown as {
-        opened: { m: string; key: string };
-        send(message: Record<string, string>): void;
-        receive(message: object): void;
-      };
-      const { m, key } = model.opened;
-      const row = (i: number) => {
-        const turn = Math.floor(i / 8);
-        const k = i % 8;
-        const callId = `c${turn}-${k >> 1}`;
-        if (!k) return { kind: "user", source: "prompt", text: `Part ${turn}` };
-        if (k === 7)
-          return { kind: "text", text: `About part ${turn}. `.repeat(12) };
-        if (k % 2)
-          return {
-            kind: "call",
-            callId,
-            name: "Bash",
-            tool: "exec",
-            title: `Run ${turn}`,
-            command: { text: "go test ./..." },
-          };
+  await page.evaluate((rows) => {
+    const model = document.querySelector("hub-transcript")!
+      .model as unknown as {
+      opened: { m: string; key: string };
+      send(message: Record<string, string>): void;
+      receive(message: object): void;
+    };
+    const { m, key } = model.opened;
+    const row = (i: number) => {
+      const turn = Math.floor(i / 8);
+      const k = i % 8;
+      const callId = `c${turn}-${k >> 1}`;
+      if (!k) return { kind: "user", source: "prompt", text: `Part ${turn}` };
+      if (k === 7)
+        return { kind: "text", text: `About part ${turn}. `.repeat(12) };
+      if (k % 2)
         return {
-          kind: "result",
-          callId: `c${turn}-${(k >> 1) - 1}`,
-          status: "ok",
-          text: `ok ${turn}`,
-          lines: 1,
+          kind: "call",
+          callId,
+          name: "Bash",
+          tool: "exec",
+          title: `Run ${turn}`,
+          command: { text: "go test ./..." },
         };
+      return {
+        kind: "result",
+        callId: `c${turn}-${(k >> 1) - 1}`,
+        status: "ok",
+        text: `ok ${turn}`,
+        lines: 1,
       };
-      const renumbered = () => (hub.boxed ? (hub.gen - 1) * 3500 : 0);
-      const at = (i: number) => (i + 1) * 500 + renumbered();
-      const reply = (from: number, to: number, more: object) =>
-        model.receive({
-          t: "conv.page",
-          m,
-          key,
-          stream: { key, gen: hub.boxed ? `g${hub.gen}` : "g", pv: "p2" },
-          liveness: { state: "live" },
-          events: Array.from({ length: to - from }, (_, j) => from + j)
-            .filter((i) => !hub.gone || i < hub.gone[0] || i >= hub.gone[1])
-            .map((i) => ({
-              id: `${at(i)}:0`,
-              ...(hub.boxed ? { uid: `u${i}` } : {}),
-              ...row(i),
-            })),
-          start: `k:g:${at(from)}`,
-          cursor: "live:0",
-          fromStart: from === 0,
-          more: false,
-          ...more,
-        });
-      type Events = { id: string; uid?: string }[];
-      const change = (make: (events: Events) => Events) => {
-        const page = (model as unknown as { page: { events: Events } }).page;
-        model.receive({
-          ...page,
-          t: "conv.page",
-          events: make([...page.events]),
-          reset: { reason: "replaced" },
-        });
-      };
-      const state = {
-        boxed,
-        gen: 1,
-        size: rows,
-        asked: 0,
-        opened: 0,
-        opening: false,
-        early: 0,
-        times: [] as number[],
-        refuse: false,
-        held: undefined as (() => void)[] | undefined,
-        whole: () => reply(0, rows, { reset: { reason: "replaced" } }),
-        cut: (from: number, to: number) =>
-          change((events) =>
-            events.filter((event) => {
-              const row = Number(event.uid!.slice(1));
-              return row < from || row >= to;
-            }),
-          ),
-        without: (gone: number) =>
-          change((events) =>
-            events.filter((event) => event.uid !== `u${gone}`),
-          ),
-        insert: (before: number) =>
-          change((events) => {
-            const i = events.findIndex((event) => event.uid === `u${before}`);
-            const id = `${Number(events[i]!.id.split(":")[0]) - 1}:0`;
-            const call = { callId: "late", name: "Bash", tool: "exec" };
-            events.splice(i, 0, {
-              id,
-              uid: "late",
-              kind: "call",
-              ...call,
-              title: "Late",
-              command: { text: "true" },
-            } as (typeof events)[number]);
-            return events;
+    };
+    const renumbered = () => (hub.gen - 1) * 3500;
+    const at = (i: number) => (i + 1) * 500 + renumbered();
+    const reply = (from: number, to: number, more: object) =>
+      model.receive({
+        t: "conv.page",
+        m,
+        key,
+        stream: { key, gen: `g${hub.gen}`, pv: "p2" },
+        liveness: { state: "live" },
+        events: Array.from({ length: to - from }, (_, j) => from + j)
+          .filter((i) => !hub.gone || i < hub.gone[0] || i >= hub.gone[1])
+          .map((i) => ({
+            id: `${at(i)}:0`,
+            uid: `u${i}`,
+            ...row(i),
+          })),
+        start: `k:g:${at(from)}`,
+        cursor: "live:0",
+        fromStart: from === 0,
+        more: false,
+        ...more,
+      });
+    type Events = { id: string; uid?: string }[];
+    const change = (make: (events: Events) => Events) => {
+      const page = (model as unknown as { page: { events: Events } }).page;
+      model.receive({
+        ...page,
+        t: "conv.page",
+        events: make([...page.events]),
+        reset: { reason: "replaced" },
+      });
+    };
+    const state = {
+      gen: 1,
+      size: rows,
+      asked: 0,
+      opened: 0,
+      opening: false,
+      early: 0,
+      times: [] as number[],
+      refuse: false,
+      held: undefined as (() => void)[] | undefined,
+      whole: () => reply(0, rows, { reset: { reason: "replaced" } }),
+      cut: (from: number, to: number) =>
+        change((events) =>
+          events.filter((event) => {
+            const row = Number(event.uid!.slice(1));
+            return row < from || row >= to;
           }),
-      };
-      Object.assign(window, { hub: state });
-      const send = model.send.bind(model);
-      model.send = (message) => {
-        const re = message.id!;
-        if (message.t === "conv.open") {
-          hub.opening = true;
-          setTimeout(() => {
-            hub.opening = false;
-            hub.opened++;
-            reply(Math.max(0, rows - hub.size), rows, {
-              re,
-              ...(hub.boxed ? { reset: { reason: "opened" } } : {}),
-            });
-          }, 100);
-        } else if (message.t === "conv.before") {
-          hub.asked++;
-          hub.times.push(performance.now());
-          if (hub.opening) hub.early++;
-          const to =
-            (Number(message.before!.split(":").at(-1)) - renumbered()) / 500 -
-            1;
-          const answer = () =>
-            hub.refuse
-              ? model.receive({ t: "err", re, code: "bad_request", msg: "No" })
-              : reply(Math.max(0, to - hub.size), to, { re });
-          if (hub.held) hub.held.push(answer);
-          else setTimeout(answer, 5);
-        } else send(message);
-      };
-      state.whole();
-    },
-    { boxed, rows },
-  );
+        ),
+      without: (gone: number) =>
+        change((events) => events.filter((event) => event.uid !== `u${gone}`)),
+      insert: (before: number) =>
+        change((events) => {
+          const i = events.findIndex((event) => event.uid === `u${before}`);
+          const id = `${Number(events[i]!.id.split(":")[0]) - 1}:0`;
+          const call = { callId: "late", name: "Bash", tool: "exec" };
+          events.splice(i, 0, {
+            id,
+            uid: "late",
+            kind: "call",
+            ...call,
+            title: "Late",
+            command: { text: "true" },
+          } as (typeof events)[number]);
+          return events;
+        }),
+    };
+    Object.assign(window, { hub: state });
+    const send = model.send.bind(model);
+    model.send = (message) => {
+      const re = message.id!;
+      if (message.t === "conv.open") {
+        hub.opening = true;
+        setTimeout(() => {
+          hub.opening = false;
+          hub.opened++;
+          reply(Math.max(0, rows - hub.size), rows, {
+            re,
+            reset: { reason: "opened" },
+          });
+        }, 100);
+      } else if (message.t === "conv.before") {
+        hub.asked++;
+        hub.times.push(performance.now());
+        if (hub.opening) hub.early++;
+        const to =
+          (Number(message.before!.split(":").at(-1)) - renumbered()) / 500 - 1;
+        const answer = () =>
+          hub.refuse
+            ? model.receive({ t: "err", re, code: "bad_request", msg: "No" })
+            : reply(Math.max(0, to - hub.size), to, { re });
+        if (hub.held) hub.held.push(answer);
+        else setTimeout(answer, 5);
+      } else send(message);
+    };
+    state.whole();
+  }, rows);
 }
 
 const log = (page: Page) => page.getByTestId("transcript");
@@ -526,40 +517,11 @@ test("a row that's gone when the new page is read back is stood in for by its ne
   await expect(answer(page, 27)).toBeInViewport();
 });
 
-test("a terminal agent's reader is where they were, and nothing is read", async ({
-  page,
-}) => {
-  await open(page, false);
-  const before = await readAt(page, 30);
-  await reconnect(page, { size: 40 });
-  await page.waitForTimeout(300);
-  expect(await offset(page, 30)).toBe(before);
-  expect(await asked(page)).toBe(0);
-  // A page that replaces this one without the place is left as it is.
-  await page.evaluate(() => {
-    const view = document.querySelector("hub-transcript")!;
-    const model = view.model as unknown as {
-      page: { events: { id: string }[] };
-      receive(message: object): void;
-    };
-    model.receive({
-      ...model.page,
-      t: "conv.page",
-      events: model.page.events.slice(-40),
-      fromStart: false,
-      reset: { reason: "rewritten" },
-    });
-  });
-  await expect.poll(() => count(page)).toBe("40");
-  await page.waitForTimeout(200);
-  expect(await asked(page)).toBe(0);
-});
-
 test("a jump through many short turns draws what the view shows", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1106, height: 723 });
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
   await page.evaluate(() => {
     const model = document.querySelector("hub-transcript")!

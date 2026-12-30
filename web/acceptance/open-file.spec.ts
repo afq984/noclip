@@ -174,22 +174,6 @@ test("other steps, and a path that isn't whole, have no such button", async ({
   await expect(anyButton(page)).toHaveCount(0);
 });
 
-test("a terminal agent's step has no such button", async ({ page }) => {
-  await page.goto("/a/local/claude?mock=1");
-  await expect(transcript(page)).toBeVisible();
-  // Its path is whole, and it's still not this computer's host agent.
-  await page.evaluate(
-    (event) =>
-      window.__mockHub!.appendEvents("local", "claude/fixture", [event]),
-    call(1, {}),
-  );
-  const read = row(page, "main.go").last();
-  // Folded with the steps before it, or not.
-  await read.dispatchEvent("click");
-  await expect(read).toHaveAttribute("aria-expanded", "true");
-  await expect(anyButton(page)).toHaveCount(0);
-});
-
 test("on a phone its button has no more room than it is high", async ({
   newPage,
 }) => {

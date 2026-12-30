@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 const strip = (page: Page) => page.getByTestId("connection-state");
 async function open(page: Page) {
   await page.setViewportSize({ width: 1106, height: 723 });
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
 }
 
@@ -29,7 +29,9 @@ test("a short break moves nothing, and a longer one says since when", async ({
     return came;
   });
   expect(came).toBe(false);
-  const row = page.locator('.machine-groups [data-agent="devbox/permission"]');
+  const row = page.locator(
+    '.machine-groups [data-agent="box:host/a-6-working"]',
+  );
   const before = await row.innerText();
   await page.evaluate(() => window.__mockHub!.online(false));
   await expect(strip(page)).toContainText(

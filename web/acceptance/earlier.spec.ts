@@ -5,7 +5,6 @@ import type { LongControl } from "../shared/mock-long.ts";
 /* "Load earlier messages", over a conversation of many pages that the mock answers slowly. The
  * newest page is "Question 1.x", the one before it "2.x", and so on back to the first. */
 const host = "/a/box:host/a-6-working?mock=1&scenario=long-host";
-const terminal = "/a/local/claude?mock=1&scenario=long-terminal";
 
 const log = (page: Page) => page.getByTestId("transcript");
 const button = (page: Page) =>
@@ -72,11 +71,6 @@ test("loading is said from the press until the page comes", async ({
 for (const [url, code, words] of [
   [host, "box_failed", "The conversation couldn’t be read from Host."],
   [host, "box_unavailable", "Host can’t be read right now."],
-  [
-    terminal,
-    "coordinator",
-    "The conversation could not be loaded from this machine. Try again.",
-  ],
 ] as const)
   test(`a refusal (${code}) is said at the button and can be tried again`, async ({
     page,
