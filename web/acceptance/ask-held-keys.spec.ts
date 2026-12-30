@@ -280,22 +280,23 @@ for (const key of ["Enter", "Space", "2"] as const)
       expect(await chosen(page)).toEqual(only(0, 3));
     });
 
-test("a letter held in one field does not type into the next", async ({
-  page,
-}) => {
-  const card = await open(page, several);
-  const first = card.getByTestId("ask-text").nth(0);
-  const second = card.getByTestId("ask-text").nth(1);
-  await second.fill("Feeds");
-  await first.focus();
-  await page.keyboard.down("a");
-  await second.focus();
-  await hold(page, "a", 1);
-  await page.keyboard.up("a");
-  await expect(first).toHaveValue("a");
-  await expect(second).toHaveValue("Feeds");
-  await quiet(page);
-});
+for (const key of ["a", "3"])
+  test(`holding ${key} in one field does not type into the next`, async ({
+    page,
+  }) => {
+    const card = await open(page, several);
+    const first = card.getByTestId("ask-text").nth(0);
+    const second = card.getByTestId("ask-text").nth(1);
+    await second.fill("Feeds");
+    await first.focus();
+    await page.keyboard.down(key);
+    await second.focus();
+    await hold(page, key, 1);
+    await page.keyboard.up(key);
+    await expect(first).toHaveValue(key);
+    await expect(second).toHaveValue("Feeds");
+    await quiet(page);
+  });
 
 for (const key of ["Backspace", "Delete"] as const)
   for (const from of ["an option", "the composer"] as const)
@@ -444,3 +445,65 @@ test("a composing Space reaches its field, and ends the saved press", async ({
   await page.keyboard.up("Space");
   await expect(secondOption).not.toBeChecked();
 });
+
+test("a held Shift+Enter repeating as Enter leaves the earlier choice", async ({
+  page,
+}) => {
+  await open(page, single);
+  await option(page, "One").check();
+  await option(page, "Two").focus();
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Shift");
+  await hold(page, "Enter");
+  await page.keyboard.up("Enter");
+  await quiet(page);
+  expect(await chosen(page)).toEqual(only(0, 3));
+  await sendOnce(page, { answers: [{ q: 0, picks: [0] }] });
+});
+
+test("a number held only types in the field where its press began", async ({
+  page,
+}) => {
+  const card = await open(page, single);
+  const field = card.getByTestId("ask-text");
+  await field.fill("Keep this");
+  await option(page, "Two").click();
+  await card.locator(".ask-head").focus();
+  await page.keyboard.down("3");
+  await field.focus();
+  await hold(page, "3");
+  await page.keyboard.up("3");
+  await expect(field).toHaveValue("Keep this");
+  await page.keyboard.press("End");
+  await hold(page, "3");
+  await page.keyboard.up("3");
+  await expect(field).toHaveValue("Keep this333");
+  await quiet(page);
+});
+for (const c of [
+  { name: "with a repeat", keys: "Space", repeats: 1 },
+  { name: "without a repeat", keys: "Space", repeats: 0 },
+  { name: "with Shift", keys: "Shift+Space", repeats: 1 },
+])
+  test(`Space held between radios (${c.name}) keeps the choice`, async ({
+    page,
+  }) => {
+    await open(page, single);
+    await option(page, "One").click();
+    await option(page, "Type an answer").focus();
+    if (c.keys === "Shift+Space") await page.keyboard.down("Shift");
+    await page.keyboard.down("Space");
+    await option(page, "Two").focus();
+    await expect(option(page, "Two")).toBeFocused();
+    await hold(page, "Space", c.repeats - 1);
+    await page.keyboard.up("Space");
+    if (c.keys === "Shift+Space") await page.keyboard.up("Shift");
+    await quiet(page);
+    expect(await chosen(page)).toEqual(only(0, 3));
+    // Space pressed and released on one control still chooses it.
+    await page.keyboard.press("Space");
+    expect(await chosen(page)).toEqual(only(1, 3));
+    await quiet(page);
+    await sendOnce(page, { answers: [{ q: 0, picks: [1] }] });
+  });

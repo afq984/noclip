@@ -263,6 +263,33 @@ for (const input of inputs)
       await quiet(page);
     });
 
+    test("an option arriving under a press is not chosen", async ({
+      newPage,
+    }) => {
+      const { page, card } = await open(newPage, input, single);
+      const at = await middle(option(card, "Two"));
+      const questions = await page.evaluate(() => {
+        const hub = window.__mockHub!;
+        const questions = hub
+          .inspect()
+          .agents.find((a) => a.term === "a-scenario")!.questions!;
+        hub.boxScene("a-scenario", { questions: [] });
+        return questions;
+      });
+      await expect(card).toHaveCount(0);
+      await split(page, input, at, async () => {
+        await page.evaluate(
+          (q) => window.__mockHub!.boxScene("a-scenario", { questions: q }),
+          questions,
+        );
+        await expect(option(card, "Two")).toBeVisible();
+        await expect.poll(() => middle(option(card, "Two"))).toEqual(at);
+      });
+      await quiet(page);
+      for (const pick of await card.getByRole("radio").all())
+        await expect(pick).not.toBeChecked();
+    });
+
     test("an ordinary press sends once, also through a redraw that changes nothing", async ({
       newPage,
     }) => {
