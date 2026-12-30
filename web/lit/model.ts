@@ -154,6 +154,10 @@ function originOf(state: unknown): ListOrigin | undefined {
  * After box_unavailable or box_failed the hub sends the page once it can. */
 const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
 
+// A protocol 3 page can read its own list after a rollback, but cannot read ours.
+const agentListKey = "agents:4";
+type AgentList = { agents: Agent[]; boxes?: Box[] };
+
 /** One protocol/state path for every view; the controller owns all subscriptions. */
 export class HubStore extends HubState {
   readonly storage = new LocalData();
@@ -532,10 +536,9 @@ export class HubStore extends HubState {
       this.storage.get<Record<string, number>>("read"),
       this.storage.get<Record<string, boolean>>("folded"),
       this.storage.get<boolean>("thinkingHidden"),
-      this.storage.get<{
-        agents: Agent[];
-        boxes?: Box[];
-      }>("agents"),
+      this.storage
+        .get<AgentList>(agentListKey)
+        .then((list) => list ?? this.storage.get<AgentList>("agents")),
       this.storage.get<BoxSupport>("boxSupport"),
       this.storage.get<string>("device"),
       this.storage.get<Creating>("boxCreate"),
@@ -901,7 +904,7 @@ export class HubStore extends HubState {
         this.ready = true;
         this.openRoute();
         void this.storage
-          .set("agents", {
+          .set(agentListKey, {
             agents: this.agents,
             boxes: this.boxes,
           })
@@ -966,7 +969,7 @@ export class HubStore extends HubState {
         this.continues.listed(this);
         this.boxSends.pump(this);
         void this.storage
-          .set("agents", {
+          .set(agentListKey, {
             agents: this.agents,
             boxes: this.boxes,
           })

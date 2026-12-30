@@ -139,6 +139,33 @@ test("only Host and box agents are reachable from the saved list before connecti
   assert.deepEqual(model.boxes, saved.boxes);
 });
 
+test("the current list is saved without overwriting the one an older app needs on rollback", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host-mixed");
+  const older = { agents: [], machines: [], boxes: [] };
+  const saved = new Map<string, unknown>([["agents", older]]);
+  async function start(offline: boolean) {
+    const model = new HubStore();
+    t.after(() => model.dispose());
+    model.storage.set = async (key, data) => {
+      saved.set(key, structuredClone(data));
+      return true;
+    };
+    model.storage.get = async <T>(key: string) =>
+      structuredClone(saved.get(key)) as T;
+    const transport = hub.transport();
+    if (offline) transport.connect = () => {};
+    await model.start(new Session(transport, mockAuth, model.resume));
+    await settle();
+    return model;
+  }
+  const live = await start(false);
+  assert.ok(live.agents.length);
+  assert.equal(saved.get("agents"), older);
+  const offline = await start(true);
+  assert.deepEqual(offline.agents, live.agents);
+});
+
 test("a page cached under the older cursor is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
   hub.boxes.load("host-mixed");
