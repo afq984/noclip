@@ -38,7 +38,7 @@ function fakeHub() {
         const reply = (m: object) => ws.send(JSON.stringify(m));
         reply({
           t: "hello",
-          proto: 3,
+          proto: 4,
           hubId: hub.id,
           nonce: "n",
           now: Date.now(),

@@ -360,7 +360,7 @@ func TestLongOffReasonIsCut(t *testing.T) {
 			f.s.Boxes = &Boxes{Off: why}
 			c := dialFixture(t, f, websocket.CompressionDisabled)
 			sig := signFixtureHello(t, f, read(t, c))
-			send(t, c, map[string]any{"t": "auth", "proto": 3, "device": f.device.ID, "sig": sig})
+			send(t, c, map[string]any{"t": "auth", "proto": 4, "device": f.device.ID, "sig": sig})
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			_, data, err := c.Read(ctx)
@@ -399,7 +399,7 @@ func TestUnknownProtocolCloses(t *testing.T) {
 	f := newAPI(t)
 	c := dialFixture(t, f, websocket.CompressionDisabled)
 	sig := signFixtureHello(t, f, read(t, c))
-	send(t, c, map[string]any{"t": "auth", "proto": 4, "device": f.device.ID, "sig": sig})
+	send(t, c, map[string]any{"t": "auth", "proto": 5, "device": f.device.ID, "sig": sig})
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	if _, msg, err := c.Read(ctx); websocket.CloseStatus(err) != 4426 {

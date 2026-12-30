@@ -603,6 +603,6 @@ func connectWelcome(t *testing.T, f *apiFixture) (*websocket.Conn, map[string]js
 	t.Helper()
 	c := dialFixture(t, f, websocket.CompressionDisabled)
 	sig := signFixtureHello(t, f, read(t, c))
-	send(t, c, map[string]any{"t": "auth", "proto": 3, "device": f.device.ID, "sig": sig})
+	send(t, c, map[string]any{"t": "auth", "proto": 4, "device": f.device.ID, "sig": sig})
 	return c, read(t, c)
 }

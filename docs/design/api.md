@@ -109,8 +109,8 @@ Over 4 MiB queued, the hub closes the socket with 4408.
 ### 2.2 Connect, streams, resume, client cache
 
 ```
-hub → {"t":"hello","proto":3,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
-cli → {"t":"auth","proto":3,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
+hub → {"t":"hello","proto":4,"hubId":"hub_…","nonce":"<b64url 32 bytes>","now":1762100000000}
+cli → {"t":"auth","proto":4,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
 hub → {"t":"welcome","device":{"id":"dev_…","name":"Sam's iPhone"},"epoch":"e_…","now":…,"vapidKey":"…",
        "limits":{"textBytes":16384,"queuePerAgent":8},"settings":{"delays":{"needsYouS":20}}}
 cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"boxSends":{"since":88231},
@@ -120,12 +120,11 @@ cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"boxSends":{"
 **Before `welcome`** the hub accepts only `auth`, and explicitly closes with 4400 (`auth timeout`)
 after 10 s, so a slow valid device reconnects rather than being sent to Pairing. Invalid credentials
 still close with 4401. `proto` is the
-hub↔client protocol version (3). A version
+hub↔client protocol version (4). A version
 mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
 so older shells can reach that update path.
 `shell` names the app. The hub also closes `"lit"`, the app from before Codex, with 4426: its page
-could send a Codex draft to Claude Code. The app now sends `"lit-2"`; `proto` stays 3, so that it
-still works with the earlier hub. A page with no `shell` is let in.
+could send a Codex draft to Claude Code. The app sends `"lit-2"`. A page with no `shell` is let in.
 
 **On `resume`** the hub **first registers the connection** for live agent deltas and `box.send.state`,
 then computes the catch-up. Registration and the agents journal read happen under the state lock,
@@ -301,7 +300,7 @@ long after the hub has a later one.
 New box offers only harnesses with `box` in `places`.
 For a new key the hub refuses any other listed harness (`box_failed`, `setup`) before reading login files or saving a box.
 An existing key still finds its box with its original choices.
-Without `welcome.boxes` the app offers nothing about boxes. Boxes came with `proto` 3; an older app gets 4426 and updates. A newer
+Without `welcome.boxes` the app offers nothing about boxes. An older app gets 4426 and updates. A newer
 app meeting a rolled-back hub gets 4426 and fetches that hub's shell. A hub without these messages answers them with
 `bad_request`. With `welcome.boxes.off`, the hub's sentence on why, boxes are off: the app says that, never that there are none, offers no box action, and every request is `box_unavailable`.
 

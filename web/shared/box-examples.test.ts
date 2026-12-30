@@ -70,7 +70,7 @@ for (const e of examples)
         transport.connect();
         transport.send({
           t: "auth",
-          proto: 3,
+          proto: 4,
           device: transport.device,
           sig: "mock",
           shell: "test",

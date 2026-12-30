@@ -21,7 +21,7 @@ async function setup(device = "dev_phone", hub = new MockHub(fixtures)) {
     messages: HubMessage[] = [];
   transport.subscribe((m) => messages.push(m));
   transport.connect();
-  transport.send({ t: "auth", proto: 3, device, sig: "mock", shell: "test" });
+  transport.send({ t: "auth", proto: 4, device, sig: "mock", shell: "test" });
   transport.send({ t: "resume", id: "r" });
   await flush();
   messages.length = 0;
@@ -85,7 +85,7 @@ test("offline drops presence and watches; reconnect resumes the list", async () 
   s.hub.online(true);
   s.transport.send({
     t: "auth",
-    proto: 3,
+    proto: 4,
     device: "dev_phone",
     sig: "mock",
     shell: "x",
@@ -168,7 +168,7 @@ test("welcome includes notification delays", async () => {
   transport.connect();
   transport.send({
     t: "auth",
-    proto: 3,
+    proto: 4,
     device: "dev_phone",
     sig: "mock",
     shell: "test",

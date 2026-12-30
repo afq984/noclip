@@ -127,7 +127,7 @@ test("the real hub opens the app with boxes off on TCP", async ({
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expect(page.getByTestId("app-ready")).toBeVisible();
     // This hub listens on TCP, so it runs no boxes and says why (api.md §2.9).
-    expect(auths.at(-1)).toMatchObject({ proto: 3 });
+    expect(auths.at(-1)).toMatchObject({ proto: 4 });
     expect(welcomes.at(-1)).toMatchObject({
       boxes: { sendVersion: 0, off: expect.stringContaining("unix: socket") },
     });

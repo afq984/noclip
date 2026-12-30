@@ -102,7 +102,7 @@ for (const closeCode of [4403, 4426])
       ws.send(
         JSON.stringify({
           t: "hello",
-          proto: 3,
+          proto: 4,
           hubId: "test-hub",
           nonce: "test-nonce",
           now: Date.now(),
@@ -257,7 +257,7 @@ for (const operation of ["conv.open", "conv.before", "conv.fetch", "watch"])
       ws.send(
         JSON.stringify({
           t: "hello",
-          proto: 3,
+          proto: 4,
           hubId: "test-hub",
           nonce: "nonce",
           now: Date.now(),

@@ -99,7 +99,7 @@ export class MockHub {
   epoch = "e_fixture";
   private restarts = 0;
   /** The protocol this hub speaks (api.md §2.9). */
-  proto = 3;
+  proto = 4;
   /** Where a snapshot is cut into pages. Smaller, for a page that handles them. */
   pageBytes = boxLimits.page;
   private version = 1;
@@ -622,7 +622,7 @@ export class MockHub {
   connected(c: MockTransport) {
     this.emit(c, {
       t: "hello",
-      proto: this.proto as 3,
+      proto: this.proto as 4,
       hubId: "hub_fixture",
       nonce: "mock-nonce",
       now: this.clock,

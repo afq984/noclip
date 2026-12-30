@@ -141,7 +141,7 @@ func connectPhoneObserved(t *testing.T, base, origin, code string, client *http.
 	h := sha256.Sum256(auth.Message(paired["hubId"], origin, value[string](hello, "nonce"), paired["deviceId"]))
 	r, s, _ := ecdsa.Sign(rand.Reader, key, h[:])
 	sig := base64.RawURLEncoding.EncodeToString(append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...))
-	p.send(t, map[string]any{"t": "auth", "proto": 3, "device": paired["deviceId"], "sig": sig})
+	p.send(t, map[string]any{"t": "auth", "proto": 4, "device": paired["deviceId"], "sig": sig})
 	p.until(t, func() bool { return p.last["welcome"] != nil })
 	p.send(t, map[string]any{"t": "resume", "agents": map[string]any{}, "boxSends": map[string]any{"since": 0}})
 	return p

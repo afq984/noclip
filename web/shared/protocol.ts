@@ -1049,7 +1049,7 @@ export type ClientMessage =
   /** After the first trial. */
   | { t: "agent.discard"; id: string; box: BoxRef; loss: string }
   | { t: "box.delete"; id: string; box: string; leave?: boolean }
-  | { t: "auth"; proto: 3; device: string; sig: string; shell: string }
+  | { t: "auth"; proto: 4; device: string; sig: string; shell: string }
   | {
       t: "resume";
       id: string;
@@ -1181,7 +1181,7 @@ export type HubMessage =
   | AskDetail
   | ElsewhereWords
   | FileReply
-  | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
+  | { t: "hello"; proto: 4; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
       device: { id: string; name: string };
