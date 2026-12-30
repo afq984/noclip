@@ -611,11 +611,11 @@ an earlier run. A `setup` failure keeps what was typed and reads as a Start's do
 harness that boxes can have and this one hasn't, after "Copy login again…": "Add Codex…". It is a
 step in the same sheet: "Add Codex to box api?", "The box has it from its next start. Your Codex
 login is copied in then.", New box's login warning, **Cancel** and **Add Codex**. Until that start the
-row reads "Codex · from the next start", with × to take it back. There is no Restart here, and the
-box's heading says nothing. New agent with that box says "Box api has Codex from its next start.", or
+row reads "Codex · from the next start", with × to take it back. The row has no Restart of its own,
+and the box's heading says nothing. New agent with that box says "Box api has Codex from its next start.", or
 starts the box if it's stopped. The box starts even where the login can't be copied, and says so
-under its heading: "No Codex login to copy." or "Couldn't copy the Codex login." Copying it from the
-box's sheet then isn't "again".
+under its heading: "No Codex login to copy." or "Couldn't copy the Codex login." With only that
+harness ticked, the copy step then doesn't say "again".
 
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip

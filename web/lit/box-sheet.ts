@@ -212,7 +212,7 @@ export class HubBoxSheet extends SheetElement {
     // After a lost answer the box's rows tell.
     const wrong =
       reply?.t === "err" && reply.code !== "outcome_unknown"
-        ? couldnt(`${on ? "add" : "take back"} ${harnessName(m, kind)}`, reply)
+        ? couldnt(on ? `add ${harnessName(m, kind)}` : "take it back", reply)
         : undefined;
     this.given = wrong ? { kind, wrong } : undefined;
     if (wrong) return;
@@ -448,10 +448,12 @@ export class HubBoxSheet extends SheetElement {
     const troubles = new Set(
       done ? failed.map((kind) => loginTrouble(m, box, kind, done[kind]!)) : [],
     );
-    // The only one there is to copy, which the box never got.
-    const first = kinds.length === 1 && neverCopied(m, box, kinds[0]!);
+    // The step's sentences name every harness while none is ticked.
+    const named = ticked.length ? ticked : kinds;
+    // The box never got any of these.
+    const first = named.every((kind) => neverCopied(m, box, kind));
     const title = first
-      ? `Copy login into box ${box.label}?`
+      ? `Copy login${named.length > 1 ? "s" : ""} into box ${box.label}?`
       : `Copy login${many ? "s" : ""} into box ${box.label} again?`;
     const leave = () => {
       m.boxLogins.clear(box.box);
@@ -496,16 +498,14 @@ export class HubBoxSheet extends SheetElement {
       html`<h2 class="box-sheet-title">${title}</h2>
         <p>
           ${boxWarnings.create(
-            names(ticked.length ? ticked : kinds),
+            names(named),
             m.boxes.some((b) => b !== box && !b.kind),
           )}
         </p>
         <p>
           ${first ? "" : many ? "They replace those in the box." : "It replaces the one in the box."}
-          This helps only if
-          ${new Intl.ListFormat("en").format(names(ticked.length ? ticked : kinds))}
-          still ${(ticked.length || kinds.length) > 1 ? "work" : "works"} on
-          Host.
+          This helps only if ${new Intl.ListFormat("en").format(names(named))}
+          still ${named.length > 1 ? "work" : "works"} on Host.
         </p>
         ${
           many
