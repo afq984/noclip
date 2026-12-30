@@ -446,7 +446,7 @@ func TestUnknownProtocolCloses(t *testing.T) {
 func TestBoxAddressWithoutAnID(t *testing.T) {
 	f := newAPI(t)
 	c, _ := connectWelcome(t, f)
-	for _, kind := range []string{"screen.view", "chat.seen"} {
+	for _, kind := range []string{"chat.seen"} {
 		send(t, c, map[string]any{"t": kind, "m": "box:b-1", "term": "a-1", "seq": 1})
 		send(t, c, map[string]any{"t": "ping", "id": kind})
 		if r := read(t, c); get[string](r, "t") != "pong" {

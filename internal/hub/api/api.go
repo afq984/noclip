@@ -36,24 +36,22 @@ type socketState struct {
 }
 
 type Server struct {
-	frameRevs   map[string]int64
-	frameHashes map[string]string
-	connMu      sync.Mutex
-	conns       map[*websocket.Conn]socketState
-	fileSends   map[[2]string]context.CancelFunc // device and RID, across reconnects
-	connWG      sync.WaitGroup
-	closed      bool
-	rateMu      sync.Mutex
-	rates       map[string]*deviceRate
-	Auth        *auth.Auth
-	Store       *store.Store
-	State       *state.Registry
-	Limits      hub.SendLimits
-	Uploads     *uploads.Store
-	Queue       *sendq.Queue
-	Notify      *notify.Manager
-	Chat        *channel.Service
-	Coords      hub.Coordinators
+	connMu    sync.Mutex
+	conns     map[*websocket.Conn]socketState
+	fileSends map[[2]string]context.CancelFunc // device and RID, across reconnects
+	connWG    sync.WaitGroup
+	closed    bool
+	rateMu    sync.Mutex
+	rates     map[string]*deviceRate
+	Auth      *auth.Auth
+	Store     *store.Store
+	State     *state.Registry
+	Limits    hub.SendLimits
+	Uploads   *uploads.Store
+	Queue     *sendq.Queue
+	Notify    *notify.Manager
+	Chat      *channel.Service
+	Coords    hub.Coordinators
 	// Local reads this computer's conversations while "local" isn't linked. Nil
 	// for a hub that doesn't.
 	Local hub.Coordinator
@@ -66,8 +64,6 @@ type Server struct {
 	Boxes           *Boxes
 	previews        boxes.PreviewSlots
 	authTimeout     time.Duration // zero uses the protocol's ten-second authentication window
-	screensMu       sync.Mutex
-	screens         map[string]*screenWatch
 }
 
 //go:embed csp.txt
@@ -271,7 +267,6 @@ type connection struct {
 	watches      map[string]context.CancelFunc
 	boxConvs     map[string]*boxConversation // by the same keys, under mu
 	order        []string
-	screenStops  map[string]func()
 	ids          map[string]bool
 	sends, convs []time.Time
 	opens        chan struct{} // one place for each file.open under way
@@ -351,16 +346,13 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
 	x.ctx = boxes.WithBlobURLs(ctx, x.blobURL)
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
 		for _, cancel := range x.watches {
 			cancel()
-		}
-		for _, stop := range x.screenStops {
-			stop()
 		}
 		x.mu.Unlock()
 	}()
@@ -468,7 +460,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 	}
-	needsID := t != "ping" && t != "presence" && t != "screen.view" && t != "conv.close" && t != "chat.seen"
+	needsID := t != "ping" && t != "presence" && t != "conv.close" && t != "chat.seen"
 	if needsID && id == "" {
 		x.err("", "bad_request")
 		return
@@ -693,22 +685,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 				x.reply(id, map[string]string{"t": "ok"}, 0)
 			}
 		}()
-	case "screen.view":
-		x.screenView(m, term, get[bool](req, "on"), get[string](req, "rate"))
-	case "screen.refresh":
-		c, up := x.s.Coords.Get(m)
-		if !up {
-			x.err(id, "machine_unreachable")
-			return
-		}
-		var rawFrame coordapi.CFrame
-		if e := x.call(c, "screen.read", coordapi.ScreenReadParams{Terminal: term}, &rawFrame); e != nil {
-			x.err(id, "coordinator")
-			return
-		}
-		f := hub.FrameFromCoordinator(rawFrame)
-		f.Rev = x.s.stampFrame(m, term, f.Hash)
-		x.out.screen(m, term, f, true, id)
 	case "history.query":
 		// Off the read loop, as the files take a while to look through, and one
 		// after another: the app shows the page it got last.

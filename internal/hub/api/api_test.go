@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -464,7 +463,7 @@ func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
 		})
 	}
 }
-func TestConversationForwardingAndScreenDiff(t *testing.T) {
+func TestConversationForwarding(t *testing.T) {
 	f := newAPI(t)
 	f.fake.Handler = func(_ context.Context, m string, p, out any) error {
 		switch m {
@@ -478,17 +477,8 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 			return hubtest.Put(out, coordapi.SendResult{Outcome: "delivered"})
 		}
 	}
-	screen := hubtest.NewStream()
 	conv := hubtest.NewStream()
-	var mu sync.Mutex
-	watched := []string{}
 	f.fake.WatchHandler = func(_ context.Context, m string, _ any) (hub.Stream, error) {
-		mu.Lock()
-		watched = append(watched, m)
-		mu.Unlock()
-		if m == "screen.watch" {
-			return screen, nil
-		}
 		return conv, nil
 	}
 	c := connect(t, f, websocket.CompressionContextTakeover)
@@ -503,23 +493,6 @@ func TestConversationForwardingAndScreenDiff(t *testing.T) {
 	}
 	send(t, c, map[string]any{"t": "conv.fetch", "id": "2", "m": "local", "key": "claude/session", "handle": "x"})
 	until(t, c, "conv.text")
-	send(t, c, map[string]any{"t": "screen.view", "m": "local", "term": "t1", "on": true, "rate": "normal"})
-	frame := hub.Frame{Hash: "h1", Stable: "s1", At: time.Now().UnixMilli(), Styles: json.RawMessage(`[{}]`), Lines: []json.RawMessage{json.RawMessage(`[["row 1",0]]`), json.RawMessage(`[["row 2",0]]`)}, RowHashes: []string{"1", "2"}}
-	screen.Push(frame)
-	full := until(t, c, "screen.frame")
-	if _, ok := full["rowHashes"]; ok {
-		t.Fatal("private coordinator analysis leaked")
-	}
-	base := get[int64](full, "rev")
-	time.Sleep(1050 * time.Millisecond)
-	frame.Hash = "h2"
-	frame.Lines[1] = json.RawMessage(`[["changed",0]]`)
-	frame.RowHashes = []string{"1", "3"}
-	screen.Push(frame)
-	diff := until(t, c, "screen.diff")
-	if get[int64](diff, "base") != base || len(get[[]any](diff, "set")) != 1 {
-		t.Fatal("bad per-viewer diff", diff)
-	}
 	send(t, c, map[string]any{"t": "conv.close", "m": "local", "key": "claude/session"})
 	select {
 	case <-conv.Done:
@@ -572,51 +545,11 @@ func TestConversationWithoutTheLink(t *testing.T) {
 		t.Fatal(got)
 	}
 }
-func TestPriorityAndCoalescingBudgets(t *testing.T) {
+func TestPriority(t *testing.T) {
 	o := &outbound{wake: make(chan struct{}, 1)}
 	o.push(map[string]string{"t": "agents.delta"}, 1)
 	o.push(map[string]string{"t": "pong"}, 0)
 	if x, _ := o.pop(); !strings.Contains(string(x.data), "pong") {
 		t.Fatal("priority inversion")
-	}
-	o.add(item{screen: &screenItem{}, key: "agent", size: 20})
-	o.add(item{screen: &screenItem{}, key: "agent", size: 30})
-	if o.bytes != len(o.items[0].data)+30 {
-		t.Fatal("coalescing accounting")
-	}
-	n := 0
-	for _, x := range o.items {
-		if x.screen != nil {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatal("screen queue did not coalesce")
-	}
-}
-
-func TestScreenDeliversLastChangeAfterViewerInterval(t *testing.T) {
-	s := &Server{}
-	o := &outbound{wake: make(chan struct{}, 1)}
-	x := &connection{out: o}
-	frame := hub.Frame{Hash: "changed", Styles: json.RawMessage(`[{}]`)}
-	v := &screenViewer{x: x, rate: time.Second, last: time.Now(), lastHash: "old"}
-	w := &screenWatch{m: "local", t: "t1", last: &frame, viewers: map[string]*screenViewer{"viewer": v}}
-	s.flushScreen(w)
-	if len(o.items) != 0 {
-		t.Fatal("screen sent before rate interval")
-	}
-	v.last = time.Now().Add(-2 * time.Second)
-	s.flushScreen(w)
-	if len(o.items) != 1 {
-		t.Fatal("last screen change lost without another coordinator event")
-	}
-	s.flushScreen(w)
-	if len(o.items) != 1 {
-		t.Fatal("unchanged screen resent")
-	}
-	o.dropScreen("local\x00t1")
-	if len(o.items) != 0 {
-		t.Fatal("hidden screen remained queued")
 	}
 }

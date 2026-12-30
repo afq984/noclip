@@ -714,7 +714,6 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.Assets != "" {
 		handler.Assets = os.DirFS(cfg.Assets)
 	}
-	queue.OnFrame = handler.PublishFrame
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 65 * time.Second, MaxHeaderBytes: 16 << 10}
 	return &webHub{server: server, listener: listener, handler: handler, queue: queue, notify: notifications, auth: authn, address: address, stateDir: dir}, nil
 }
