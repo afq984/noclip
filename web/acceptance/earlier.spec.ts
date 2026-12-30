@@ -5,7 +5,6 @@ import type { LongControl } from "../shared/mock-long.ts";
 /* "Load earlier messages", over a conversation of many pages that the mock answers slowly. The
  * newest page is "Question 1.x", the one before it "2.x", and so on back to the first. */
 const host = "/a/box:host/a-6-working?mock=1&scenario=long-host";
-const terminal = "/a/local/claude?mock=1&scenario=long-terminal";
 
 const log = (page: Page) => page.getByTestId("transcript");
 const button = (page: Page) =>
@@ -72,11 +71,6 @@ test("loading is said from the press until the page comes", async ({
 for (const [url, code, words] of [
   [host, "box_failed", "The conversation couldn’t be read from Host."],
   [host, "box_unavailable", "Host can’t be read right now."],
-  [
-    terminal,
-    "coordinator",
-    "The conversation could not be loaded from this machine. Try again.",
-  ],
 ] as const)
   test(`a refusal (${code}) is said at the button and can be tried again`, async ({
     page,
@@ -229,82 +223,24 @@ test("a page sent anew that doesn't join replaces everything", async ({
   await expect.poll(() => count(page)).toBe("21");
 });
 
-test("the end is still followed after Screen, when a word comes at once", async ({
+test("Back from another Host conversation keeps the reader's place", async ({
   page,
 }) => {
-  await open(page, terminal);
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      const { model } = document.querySelector("hub-transcript")!;
-      const { m, key } = model.page!;
-      model.setView(view);
-      window.__mockHub!.append(m, key, `Seen under ${view}`);
-    }, view);
-  const gap = () =>
-    log(page).evaluate(
-      (log) => log.scrollHeight - log.clientHeight - log.scrollTop,
-    );
-  await expect.poll(gap).toBeLessThanOrEqual(1);
-  await view("screen");
-  await expect(log(page)).toBeHidden();
-  await page.waitForTimeout(100);
-  // Back, and a word before the first frame.
-  await view("transcript");
-  await expect(page.getByText("Seen under transcript")).toBeInViewport();
-  await page.waitForTimeout(100);
-  expect(await gap()).toBeLessThanOrEqual(1);
-});
-
-test("the reader's place holds over Screen, when a word comes at once", async ({
-  page,
-}) => {
-  await open(page, terminal);
+  await open(page);
   await log(page).evaluate(
     (log) => (log.scrollTop = log.scrollHeight - log.clientHeight - 300),
   );
   await page.waitForTimeout(100);
   const before = (await top(page))!;
-  for (const view of ["screen", "transcript"] as const) {
-    await page.evaluate((view) => {
-      const { model } = document.querySelector("hub-transcript")!;
-      const { m, key } = model.page!;
-      model.setView(view);
-      window.__mockHub!.append(m, key, `Seen under ${view}`);
-    }, view);
-    await page.waitForTimeout(100);
-  }
-  await expect
-    .poll(() => offsetOf(page, before.words))
-    .toBeCloseTo(before.offset, -0.5);
-});
-
-test("Back to a conversation left under Screen keeps the reader's place", async ({
-  page,
-}) => {
-  await open(page, terminal);
-  await log(page).evaluate(
-    (log) => (log.scrollTop = log.scrollHeight - log.clientHeight - 300),
-  );
-  await page.waitForTimeout(100);
-  const before = (await top(page))!;
-  await page.evaluate(() => {
-    const { model } = document.querySelector("hub-transcript")!;
-    model.setView("screen");
-  });
-  await expect(log(page)).toBeHidden();
   await page.evaluate(() => {
     const app = document.querySelector("hub-app") as unknown as {
       navigate(path: string): void;
     };
-    app.navigate("/a/local/codex");
+    app.navigate("/a/box:host/a-2-idle");
   });
-  await page.waitForTimeout(200);
+  await expect(page).toHaveURL(/a-2-idle/);
   await page.goBack();
-  await page.waitForTimeout(200);
-  await page.evaluate(() => {
-    const { model } = document.querySelector("hub-transcript")!;
-    model.setView("transcript");
-  });
+  await expect(page).toHaveURL(/a-6-working/);
   await expect
     .poll(() => offsetOf(page, before.words))
     .toBeCloseTo(before.offset, -0.5);
@@ -393,8 +329,7 @@ for (const [size, viewport] of [
     test("a reader at the top of a page that begins with steps keeps their place", async ({
       page,
     }) => {
-      // A terminal agent's events have no `uid`, and its group of steps takes the older ones.
-      await open(page, terminal, {
+      await open(page, host, {
         pages: ["talk", "unended", "midturn"],
         hold: true,
       });

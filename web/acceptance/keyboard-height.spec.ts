@@ -69,7 +69,7 @@ for (const top of [0, 120])
   test(`the composer, Send and a refusal stay above the keyboard, the view panned ${top}`, async ({
     page,
   }) => {
-    await open(page, "/a/local/claude?mock=1");
+    await open(page, conversation);
     const field = page.getByTestId("composer-input");
     await field.tap();
     await keyboard(page, keys, top);
@@ -78,10 +78,12 @@ for (const top of [0, 120])
     await inSight(field, top);
     await inSight(page.getByTestId("composer-send"), top);
     await inSight(page.locator(".conv-pane header").first(), top);
-    await page.evaluate(() => window.__mockHub!.stalePrompt());
+    await page.evaluate(() => window.__mockHub!.failNextBox("harness_refused"));
     // The tap takes the focus to the button, which mustn't move from under it.
     await page.getByTestId("composer-send").tap();
-    await expect(page.getByTestId("send-refusal")).toContainText("Not sent");
+    await expect(page.getByTestId("send-refusal")).toContainText(
+      "The agent dropped it",
+    );
     await field.tap();
     await keyboard(page, keys, top);
     await inSight(page.getByTestId("send-refusal"), top);
@@ -194,7 +196,7 @@ test("a notice above the places doesn't lie over the ticked one under a keyboard
 test("where there is room above the keyboard the field still shows six lines", async ({
   page,
 }) => {
-  await open(page, "/a/local/claude?mock=1");
+  await open(page, conversation);
   const field = page.getByTestId("composer-input");
   await field.tap();
   await keyboard(page, keys);
@@ -208,14 +210,17 @@ test("where there is room above the keyboard the field still shows six lines", a
 
 for (const [what, scenario] of [
   ["one question", ""],
-  ["several questions", "&scenario=exact-question"],
+  ["several questions", "-long"],
 ] as const)
   test(`a card's answer and its button stay above the keyboard, ${what}`, async ({
     page,
   }) => {
     // A small phone, where the card has the least room.
     await page.setViewportSize({ width: 375, height: 667 });
-    await open(page, `/a/devbox/question?mock=1${scenario}`);
+    await open(
+      page,
+      `/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question${scenario}`,
+    );
     const card = page.getByTestId("ask-card");
     const field = card.getByTestId("ask-text").last();
     await field.tap();
@@ -248,7 +253,7 @@ test("a sheet with a field stays above the keyboard", async ({ page }) => {
 });
 
 test("only a keyboard moves the app", async ({ page }) => {
-  await open(page, "/a/local/claude?mock=1");
+  await open(page, conversation);
   const field = page.getByTestId("composer-input");
   // Nothing is being written in.
   await keyboard(page, keys);

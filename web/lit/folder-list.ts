@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { FolderRow, HubMessage } from "../shared/protocol.ts";
 import { homeRelative, shownFolder } from "./agent-start.ts";
 import { fileSize } from "./attachments.ts";

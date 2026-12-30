@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -16,7 +15,7 @@ import (
 func TestSessionPictures(t *testing.T) {
 	f := newAPI(t)
 	want := transcript.ImageAt{Session: "s", Row: 7, Call: "toolu_1", N: 1}
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}, Picture: func(_ context.Context, at transcript.ImageAt) ([]byte, string, error) {
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open, Picture: func(_ context.Context, at transcript.ImageAt) ([]byte, string, error) {
 		if at != want {
 			return nil, "", errors.New("no such picture")
 		}

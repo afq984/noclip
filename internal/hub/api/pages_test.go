@@ -25,11 +25,10 @@ func boxAgent(box string, i int, ended bool) hub.Agent {
 	return a
 }
 
-// listed is a list of every sort of record: agents in terminals and in boxes,
+// listed is a list of every sort of record: agents in boxes,
 // ended or not, with questions of 3 KiB and names of every length.
 func listed(n int) state.Snapshot {
-	s := state.Snapshot{T: "agents.snapshot", Epoch: "e", V: 7,
-		ApprovalDefaults: []hub.ApprovalDefault{{}}, Machines: []hub.Machine{{M: "local", Label: "here"}}}
+	s := state.Snapshot{T: "agents.snapshot", Epoch: "e", V: 7}
 	for i := range 40 {
 		s.Boxes = append(s.Boxes, hub.Box{Box: fmt.Sprintf("b-%016x", i), Label: strings.Repeat("l", 64), Harnesses: []string{"claude"}, Phase: "running"})
 	}
@@ -37,8 +36,8 @@ func listed(n int) state.Snapshot {
 		var a hub.Agent
 		switch i % 4 {
 		case 0:
-			a = hub.Agent{M: "local", Term: fmt.Sprint("t", i), Kind: "claude", Title: strings.Repeat("t", i%200),
-				Ask: &hub.Dialog{Question: strings.Repeat("q", 3<<10)}}
+			a = boxAgent(s.Boxes[i%40].Box, i, false)
+			a.Questions = []hub.BoxQuestion{{Kind: "ask", Parts: []hub.QuestionPart{{Question: strings.Repeat("q", 3<<10)}}}}
 		case 1:
 			a = boxAgent(s.Boxes[i%40].Box, i, true)
 		case 2:
@@ -78,15 +77,14 @@ func TestPages(t *testing.T) {
 			if len(b) > 64<<10 {
 				t.Fatal("page", i, "of", n, "agents is", len(b), "bytes")
 			}
-			if p.Epoch != "e" || p.V != 7 || p.More != (i < len(out)-1) || (p.T == "agents.snapshot") != (i == 0) || (p.ApprovalDefaults != nil) != (i == 0) {
+			if p.Epoch != "e" || p.V != 7 || p.More != (i < len(out)-1) || (p.T == "agents.snapshot") != (i == 0) {
 				t.Fatalf("page %d of %d: %s", i, len(out), b[:min(len(b), 200)])
 			}
-			got.Machines = append(got.Machines, p.Machines...)
 			got.Boxes = append(got.Boxes, p.Boxes...)
 			got.Agents = append(got.Agents, p.Agents...)
 		}
-		if string(raw(got.Machines)) != string(raw(s.Machines)) || string(raw(got.Boxes)) != string(raw(s.Boxes)) {
-			t.Fatal("machines or boxes lost, repeated or out of order")
+		if string(raw(got.Boxes)) != string(raw(s.Boxes)) {
+			t.Fatal("boxes lost, repeated or out of order")
 		}
 		if len(got.Agents) != len(want) || len(want) > 0 && string(raw(got.Agents)) != string(raw(want)) {
 			t.Fatal("agents lost, repeated or out of order:", len(got.Agents), "of", len(want))
@@ -118,7 +116,10 @@ func TestPages(t *testing.T) {
 // the socket's buffers hold between them, and returns the agents' IDs.
 func longList(t *testing.T, f *apiFixture) map[string]bool {
 	t.Helper()
-	want := map[string]bool{"t1": true}
+	want := map[string]bool{}
+	f.s.State.Box(hub.Box{Box: "host", Kind: "host", Phase: "running"})
+	change(t, f, "idle")
+	want[boxAgent("host", 5001, false).Term] = true
 	for b := range 2 {
 		box := fmt.Sprint("b-", b)
 		f.s.State.Box(hub.Box{Box: box, Label: box, Harnesses: []string{}, Phase: "running"})
@@ -264,7 +265,7 @@ func TestBigChangeSendsTheList(t *testing.T) {
 	f := newAPI(t)
 	box := hub.Box{Box: "b-0", Harnesses: []string{}, Phase: "running"}
 	f.s.State.Box(box)
-	agents, want := []hub.Agent{}, map[string]bool{"t1": true}
+	agents, want := []hub.Agent{}, map[string]bool{}
 	for i := range 500 {
 		a := boxAgent("b-0", i, false)
 		agents, want[a.Term] = append(agents, a), true

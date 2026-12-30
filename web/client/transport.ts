@@ -5,13 +5,13 @@ import { updateShell } from "./update.ts";
 // Exhaustive at compile time; new hub types must be explicitly adopted.
 const hubTypes: Record<HubMessage["t"], true> = {
   hello: true, welcome: true, pong: true, err: true, ok: true,
-  "agents.snapshot": true, "agents.page": true, "agents.delta": true, "sends.more": true, "send.state": true, "box.send.state": true,
+  "agents.snapshot": true, "agents.page": true, "agents.delta": true, "box.send.state": true,
   "ask.detail": true,
   "elsewhere.words": true,
-  "conv.page": true, "conv.events": true, "conv.moved": true, "conv.text": true,
-  "history.page": true, "history.summaries": true, "screen.frame": true, "screen.diff": true,
+  "conv.page": true, "conv.events": true, "conv.text": true,
+  "history.page": true, "history.summaries": true,
   rules: true, devices: true,
-  "chat.msg": true, "chat.page": true, "chat.ready": true, "chat.more": true, "chat.peerRefs": true, "blob.ready": true, "blob.states": true, "file.content": true, "file.ticket": true, "change.listed": true, "change.content": true, "change.deleted": true, "folder.listed": true, "folder.created": true,
+  "blob.ready": true, "blob.states": true, "file.content": true, "file.ticket": true, "change.listed": true, "change.content": true, "change.deleted": true, "folder.listed": true, "folder.created": true,
 };
 
 export type CloseAction = "reconnect" | "pair" | "revoke" | "update";

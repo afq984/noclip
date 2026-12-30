@@ -9,9 +9,9 @@ async function open(page: Page, url: string) {
   await page.goto(url);
   await expect(page.getByTestId("app-ready")).toBeVisible();
 }
-/** A terminal agent's conversation, and one on the host or in a box. */
+/** Composing on Host and in a box. */
 const agents = {
-  terminal: "/a/local/live?mock=1",
+  host: "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed",
   box: "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
 };
 /** The New agent screen of a hub with a host, its one place ticked. */
@@ -54,7 +54,7 @@ test.describe("at a desk", () => {
     });
 
   test("a held Enter sends once", async ({ page }) => {
-    await open(page, agents.terminal);
+    await open(page, agents.host);
     const field = page.getByTestId("composer-input");
     const before = await sends(page);
     await field.fill("Once.");
@@ -76,7 +76,7 @@ test.describe("at a desk", () => {
   });
 
   test("the setting and the buttons say so", async ({ page }) => {
-    await open(page, agents.terminal);
+    await open(page, agents.host);
     await page.getByTestId("composer-input").fill("x");
     await expect(page.getByTestId("composer-send")).toHaveAttribute(
       "title",

@@ -2,8 +2,11 @@ package api
 
 import (
 	"cmp"
+	"context"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -41,8 +44,13 @@ func (x *connection) before(box, key string) (string, int64) {
 // readable says whether a conversation of this computer's has a file.
 func (x *connection) readable(key string) bool {
 	c, up := x.s.transcripts("local")
-	var opened struct{ Stream struct{ Gen string } }
-	return up && x.call(c, "transcript.open", map[string]any{"key": key}, &opened) == nil && opened.Stream.Gen != ""
+	if !up {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
+	defer cancel()
+	opened, err := c.OpenStream(ctx, conv.OpenRequest{Key: key})
+	return err == nil && opened.Stream != nil && opened.Stream.Gen != ""
 }
 
 // cleared is nil unless the conversation began with a /clear. Only what the host's

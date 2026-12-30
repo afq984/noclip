@@ -18,7 +18,7 @@ for (const viewport of [
     test("one line fits, sending four lines shrinks, and ten lines scroll at the cap", async ({
       page,
     }) => {
-      await page.goto("/a/local/claude?mock=1");
+      await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
       const field = page.getByTestId("composer-input");
       await expect(field).toBeVisible();
       await expect.poll(async () => (await size(field)).height).toBe(44);
@@ -48,11 +48,13 @@ for (const viewport of [
     test("editing retained text and restoring saved drafts resize without a keystroke", async ({
       page,
     }) => {
-      await page.goto("/a/local/claude?mock=1");
+      await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
       const field = page.getByTestId("composer-input");
       await field.fill(fourLines);
       const expanded = (await size(field)).height;
-      await page.evaluate(() => window.__mockHub!.stalePrompt());
+      await page.evaluate(() =>
+        window.__mockHub!.failNextBox("harness_refused"),
+      );
       await page.getByTestId("composer-send").click();
       await expect(page.getByTestId("send-refusal")).toBeVisible();
       await expect(field).toHaveValue("");
@@ -60,15 +62,13 @@ for (const viewport of [
       await page.getByRole("button", { name: "Edit", exact: true }).click();
       await expect(field).toHaveValue(fourLines);
       await expect.poll(async () => (await size(field)).height).toBe(expanded);
-      // The next two agents include a different conversation with an empty draft.
+      const here = page.url();
       await page.keyboard.press("Alt+ArrowDown");
-      await page.keyboard.press("Alt+ArrowDown");
-      await expect(page).toHaveURL(/\/a\/devbox\/permission/);
+      await expect(page).not.toHaveURL(here);
       await expect(field).toHaveValue("");
       await expect.poll(async () => (await size(field)).height).toBe(44);
       await page.keyboard.press("Alt+ArrowUp");
-      await page.keyboard.press("Alt+ArrowUp");
-      await expect(page).toHaveURL(/\/a\/local\/claude/);
+      await expect(page).toHaveURL(here);
       await expect(field).toHaveValue(fourLines);
       await expect.poll(async () => (await size(field)).height).toBe(expanded);
       await page.reload();
@@ -88,7 +88,7 @@ for (const touch of [true, false])
         : { width: 1440, height: 900 },
       hasTouch: touch,
     });
-    await page.goto("/a/local/claude?mock=1");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
     const field = page.getByTestId("composer-input");
     await expect(field).toBeVisible();
     const card = page.locator("#composer");

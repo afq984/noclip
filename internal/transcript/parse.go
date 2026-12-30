@@ -10,8 +10,6 @@ import (
 type Context struct {
 	Off      int64
 	Subagent bool
-	// PromptHash preserves payload whitespace while removing paste envelopes.
-	PromptHash bool
 }
 type Parser func(*Value, Context) []Event
 

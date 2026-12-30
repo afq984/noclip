@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -22,43 +21,6 @@ func RolloutID(name string) string {
 		return ""
 	}
 	return m[1]
-}
-func rolloutFDs(codexHome, proc string, pid int) []string {
-	if pid <= 0 {
-		return nil
-	}
-	root := filepath.Join(codexHome, "sessions")
-	entries, _ := os.ReadDir(filepath.Join(proc, strconv.Itoa(pid), "fd"))
-	var paths []string
-	for _, d := range entries {
-		target, e := os.Readlink(filepath.Join(proc, strconv.Itoa(pid), "fd", d.Name()))
-		if e != nil || !filepath.IsAbs(target) {
-			continue
-		}
-		p, e := jsonl.Contained(root, target)
-		if e != nil || RolloutID(filepath.Base(p)) == "" {
-			continue
-		}
-		info, e := os.Stat(p)
-		if e == nil && info.Mode().IsRegular() {
-			paths = append(paths, p)
-		}
-	}
-
-	return paths
-}
-
-func FD(home, proc string, pid int) (path, key string) {
-	codexHome, err := processCodexHome(home, proc, pid)
-	if err != nil {
-		codexHome = filepath.Join(home, ".codex")
-	}
-	paths := rolloutFDs(codexHome, proc, pid)
-	sort.Slice(paths, func(i, j int) bool { return filepath.Base(paths[i]) > filepath.Base(paths[j]) })
-	if len(paths) == 0 {
-		return "", ""
-	}
-	return paths[0], "codex/" + RolloutID(filepath.Base(paths[0]))
 }
 
 // Find visits date directories in descending order, choosing the greatest name

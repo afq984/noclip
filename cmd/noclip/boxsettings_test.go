@@ -62,11 +62,11 @@ func TestBoxPaths(t *testing.T) {
 			env: map[string]string{"XDG_CONFIG_HOME": "/c", "XDG_STATE_HOME": "/st", "XDG_RUNTIME_DIR": "/r", "HERDR_SOCKET_PATH": "/hs/herdr.sock",
 				"SSH_AUTH_SOCK": "/ssh/agent", "GNUPGHOME": "/gpg", "XDG_DATA_HOME": "/d"},
 			change: func(h *hubServing) {
-				h.State, h.Admin, h.Config, h.Cfg.Coordinator = "/data/hub-state", "/r/a", "/etc/hub.toml", "/opt/coord"
+				h.State, h.Admin, h.Config = "/data/hub-state", "/r/a", "/etc/hub.toml"
 			},
 			want: []string{"/c/systemd", "/d/systemd", "/c/environment.d",
 				"/c/noclip", "/etc/hub.toml", "/r/a", "/run/u/noclip/web.sock", "/srv/web", "/opt/noclip/noclip", "/h/.local/bin/noclip",
-				"/opt/coord", "/c/herdr", "/hs/herdr.sock", "/r/noclip/agent.sock", "/st/noclip/run/agent.sock", "/ssh/agent", "/gpg", "/h/.cache/noclip", "/d/noclip/box-staging"}},
+				"/c/herdr", "/hs/herdr.sock", "/r/noclip/agent.sock", "/st/noclip/run/agent.sock", "/ssh/agent", "/gpg", "/h/.cache/noclip", "/d/noclip/box-staging"}},
 		{name: "paths with spaces and newlines", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u v", "SSH_AUTH_SOCK": "/s s/a\nb"},
 			change: func(h *hubServing) { h.Cfg.Assets = "/srv/my web" },
 			want: sorted("/h/.config/systemd", "/h/.local/share/systemd", "/h/.config/environment.d",
@@ -75,20 +75,14 @@ func TestBoxPaths(t *testing.T) {
 				"/h/.local/state/noclip/run/agent.sock", "/s s/a\nb", "/h/.gnupg", "/h/.cache/noclip", "/h/.local/share/noclip/box-staging")},
 		{name: "agent socket override", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "NOCLIP_AGENT_SOCK": "/x/agent.sock"},
 			want: append(slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return strings.HasSuffix(p, "/agent.sock") }), "/x/agent.sock")},
-		{name: "headless", env: run, change: func(h *hubServing) { h.Headless = true; h.Cfg.Listen = "127.0.0.1:1" },
-			want: slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return p == "/run/u/noclip/web.sock" || p == "/srv/web" })},
 		{name: "relative paths", env: run, change: func(h *hubServing) {
-			h.Config, h.Cfg.Assets, h.Cfg.Coordinator = "conf/noclip.toml", "./web", "bin/coord"
+			h.Config, h.Cfg.Assets = "conf/noclip.toml", "./web"
 		}, want: append(slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return p == "/srv/web" || strings.HasSuffix(p, "/noclip.toml") }),
-			"/work/conf/noclip.toml", "/work/web", "/work/bin/coord")},
+			"/work/conf/noclip.toml", "/work/web")},
 		{name: "a path that is the state folder", env: run, change: func(h *hubServing) { h.Cfg.Assets = h.State },
 			want: slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return p == "/srv/web" })},
-		{name: "coordinator override keeps the cache", env: run, change: func(h *hubServing) { h.Cfg.Coordinator = "/opt/coord" },
-			want: append(slices.Clone(defaultList), "/opt/coord")},
 		{name: "working folder with ..", env: run, change: func(h *hubServing) { h.Cwd, h.Cfg.Assets = "/r/link/..", "web" }, wantErr: ".. part"},
 		{name: "abstract admin socket", env: run, change: func(h *hubServing) { h.Admin = "@admin" }, wantErr: "abstract"},
-		{name: "abstract herdr socket flag", env: run, change: func(h *hubServing) { h.Cfg.CoordinatorArgs = []string{"--herdr-socket=@sessions"} }, wantErr: "abstract"},
-		{name: "abstract herdr socket flag, separate", env: run, change: func(h *hubServing) { h.Cfg.CoordinatorArgs = []string{"--herdr-socket", "@s"} }, wantErr: "abstract"},
 		{name: "abstract HERDR_SOCKET_PATH", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "HERDR_SOCKET_PATH": "@h"}, wantErr: "abstract"},
 		{name: "abstract agent socket", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "NOCLIP_AGENT_SOCK": "@a"}, wantErr: "abstract"},
 		{name: "abstract SSH_AUTH_SOCK", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "SSH_AUTH_SOCK": "@s"}, wantErr: "abstract"},
@@ -135,46 +129,6 @@ func cmpState(want string, h hubServing) string {
 		return want
 	}
 	return h.State
-}
-
-// The local coordinator's own flags choose its herdr socket, in both flag
-// forms and with the coordinator's precedence; the sockets the environment
-// names are protected as well.
-func TestBoxPathsHerdr(t *testing.T) {
-	env := map[string]string{"XDG_RUNTIME_DIR": "/run/u", "XDG_CONFIG_HOME": "/c", "HERDR_SOCKET_PATH": "/pane/herdr.sock"}
-	for _, tc := range []struct {
-		args    []string
-		want    string
-		wantErr bool
-	}{
-		{nil, "/pane/herdr.sock", false},
-		{[]string{"--herdr-socket", "/s/a"}, "/s/a", false},
-		{[]string{"--herdr-socket=/s/a"}, "/s/a", false},
-		{[]string{"-herdr-socket=/s/a"}, "/s/a", false},
-		{[]string{"--herdr-socket=/s/a", "--herdr-socket", "/s/b"}, "/s/b", false},
-		{[]string{"--herdr-session", "work"}, "/c/herdr/sessions/work/herdr.sock", false},
-		{[]string{"--herdr-session=work"}, "/c/herdr/sessions/work/herdr.sock", false},
-		{[]string{"--herdr-session=work", "--herdr-socket=/s/a"}, "/s/a", false},
-		{[]string{"--herdr-socket=/s/a", "--herdr-session=work"}, "/s/a", false},
-		{[]string{"--herdr-socket=rel/h.sock"}, "/work/rel/h.sock", false},
-		{[]string{"--herdr-socket=./@s"}, "/work/@s", false},
-		{[]string{"--herdr-socket=@sessions"}, "", true},
-		{[]string{"--herdr-socket", "@sessions"}, "", true},
-		{[]string{"--herdr-session=a/b"}, "", true},
-		{[]string{"--herdr-session=.."}, "", true},
-		{[]string{"--bogus"}, "", true},
-	} {
-		hubEnv(t, "/h", env)
-		h := defaultServing()
-		h.Cfg.CoordinatorArgs = tc.args
-		_, protect, err := h.boxPaths()
-		if tc.wantErr != (err != nil) {
-			t.Errorf("%q: err = %v", tc.args, err)
-		}
-		if err == nil && (!slices.Contains(protect, tc.want) || !slices.Contains(protect, "/pane/herdr.sock") || !slices.Contains(protect, "/c/herdr")) {
-			t.Errorf("%q: protect = %q, want %s, /pane/herdr.sock and /c/herdr", tc.args, protect, tc.want)
-		}
-	}
 }
 
 func readFileMode(t *testing.T, path string) os.FileMode {
@@ -324,15 +278,6 @@ var protectedMoves = map[string]func(h *hubServing, env map[string]string, p, ho
 	"web socket":         func(h *hubServing, _ map[string]string, p, home string) string { h.Cfg.Listen = "unix:" + p; return p },
 	"assets folder":      func(h *hubServing, _ map[string]string, p, home string) string { h.Cfg.Assets = p; return p },
 	"hub executable":     func(h *hubServing, _ map[string]string, p, home string) string { h.Exe = p; return p },
-	"coordinator":        func(h *hubServing, _ map[string]string, p, home string) string { h.Cfg.Coordinator = p; return p },
-	"herdr socket flag": func(h *hubServing, _ map[string]string, p, home string) string {
-		h.Cfg.CoordinatorArgs = []string{"--herdr-socket", p}
-		return p
-	},
-	"herdr socket flag with =": func(h *hubServing, _ map[string]string, p, home string) string {
-		h.Cfg.CoordinatorArgs = []string{"--herdr-socket=" + p}
-		return p
-	},
 	"HERDR_SOCKET_PATH": func(_ *hubServing, env map[string]string, p, home string) string {
 		env["HERDR_SOCKET_PATH"] = p
 		return p
@@ -346,7 +291,7 @@ var protectedMoves = map[string]func(h *hubServing, env map[string]string, p, ho
 		return p + "/noclip/run/agent.sock"
 	},
 	"SSH_AUTH_SOCK": func(_ *hubServing, env map[string]string, p, home string) string { env["SSH_AUTH_SOCK"] = p; return p },
-	"coordinator cache (a link)": func(_ *hubServing, _ map[string]string, p, home string) string {
+	"noclip cache (a link)": func(_ *hubServing, _ map[string]string, p, home string) string {
 		os.MkdirAll(home, 0700)
 		os.Symlink(p, home+"/.cache")
 		return p + "/noclip"

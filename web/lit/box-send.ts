@@ -86,7 +86,7 @@ export const started = (s: BoxSendState | undefined) =>
 const cancelled = (s: BoxSendState) =>
   s.state === "done" && s.outcome === "cancelled";
 
-/** The messages to boxes' agents: a list and a cursor of their own, apart from the terminals'. */
+/** The messages to boxes' agents: a list and a cursor of their own. */
 /** Whether the run that holds the message is over, by the agent as it's listed. With no answer
  * that named it, the run of one that resumed its agent isn't known. */
 export function runOver(a: Agent | undefined, m: BoxMessage) {
@@ -172,8 +172,7 @@ export class BoxSends {
         x.agent === m.agent &&
         !(x.state || x.first || x.rejected || x.notResumed || x.elsewhere),
     );
-    const paused = model.push.pending && !m.posted;
-    return model.online && !paused && !m.notNow && !ahead?.notNow;
+    return model.online && !m.notNow && !ahead?.notNow;
   }
   unconfirmed(m: BoxMessage) {
     this.tick.get();
@@ -546,7 +545,7 @@ export class BoxSends {
    * Called whenever the list of agents or boxes changes, too. */
   pump(model: HubStore) {
     clearTimeout(this.timer);
-    if (!model.online || model.push.pending || model.waitingForBoxes) return;
+    if (!model.online || model.waitingForBoxes) return;
     const agents = new Set<string>();
     let next = Infinity;
     for (const m of this.all) {

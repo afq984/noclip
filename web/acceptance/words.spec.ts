@@ -126,31 +126,32 @@ test("History searches for the words without their blanks, and offline shows no 
 });
 
 test("no dot stands alone before the line under a name", async ({ page }) => {
-  await page.goto("/a/box:host/gone?mock=1&scenario=box-host-mixed");
+  await page.goto("/c/local/claude/fixture?mock=1&scenario=box-host");
   await expect(page.locator(".where")).toBeVisible();
-  await expect(page.locator(".where")).toHaveText(/^\s*History/);
+  await expect(page.locator(".where")).toHaveText(/^\s*Terminal\s+· History/);
 });
 
 test("the start page says who waits, and how to get about the list", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1150, height: 800 });
-  await page.goto("/?mock=1&scenario=box-agent-ended");
+  await page.goto("/?mock=1&scenario=box-agent-question");
   await expect(
     page.getByRole("heading", { name: "Pick an agent" }),
   ).toBeVisible();
   await expect(page.getByTestId("needs-you")).toBeVisible();
-  for (const term of ["approval", "question", "permission"])
-    await page.evaluate(
-      (term) => window.__mockHub!.removeAgent("devbox", term),
-      term,
-    );
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "working",
+      questions: [],
+    }),
+  );
   await expect(
     page.getByText(
       "No agent needs you now. Alt+↑ and Alt+↓ move through the list.",
     ),
   ).toBeVisible();
-  await page.goto("/?mock=1&scenario=box-host-mixed");
+  await page.goto("/?mock=1&scenario=box-agent-question");
   await expect(
     page.getByText(
       /^\s*\d+ agents? needs? you\.\s+Alt\+↑ and Alt\+↓ move through the list\.\s*$/,

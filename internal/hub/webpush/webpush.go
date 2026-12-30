@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -165,19 +164,14 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, payload map[string]
 	}
 	copyClient := *client
 	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	retry, shrunk := false, false
+	retry := false
 	for {
 		plain, e := json.Marshal(payload)
 		if e != nil {
 			return Result{Err: e}
 		}
 		if len(plain) > 3800 {
-			delete(payload, "ask")
-			payload["askDropped"] = true
-			plain, e = json.Marshal(payload)
-			if e != nil || len(plain) > 3800 {
-				return Result{Err: errors.New("push payload exceeds 3800 bytes")}
-			}
+			return Result{Err: errors.New("push payload exceeds 3800 bytes")}
 		}
 		body, e := Encrypt(sub.Public, sub.Auth, plain)
 		if e != nil {
@@ -204,12 +198,6 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, payload map[string]
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		status := resp.StatusCode
-		if status == 413 && !shrunk {
-			delete(payload, "ask")
-			payload["askDropped"] = true
-			shrunk = true
-			continue
-		}
 		if (status == 429 || status >= 500) && !retry {
 			retry = true
 			delay := 30 * time.Second
@@ -237,33 +225,6 @@ func (s *Sender) Send(ctx context.Context, sub Subscription, payload map[string]
 		}
 		return Result{Status: status}
 	}
-}
-
-// CompactAsk limits the rich notification card independently from the payload.
-func CompactAsk(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	var m map[string]any
-	if json.Unmarshal(b, &m) != nil || m == nil {
-		return nil
-	}
-	for _, k := range []string{"input", "questions", "more", "hold"} {
-		delete(m, k)
-	}
-	b, _ = json.Marshal(m)
-	for _, k := range []string{"subject", "question", "title"} {
-		if s, ok := m[k].(string); ok {
-			for len(b) > 2048 && len(s) > 0 {
-				r := []rune(s)
-				s = string(r[:len(r)/2])
-				m[k] = strings.TrimSpace(s) + "…"
-				b, _ = json.Marshal(m)
-			}
-		}
-	}
-	if len(b) > 2048 {
-		return nil
-	}
-	return b
 }
 
 func (s *Sender) SnapshotKey() secrets.VAPID { s.mu.Lock(); defer s.mu.Unlock(); return s.Key }

@@ -308,20 +308,12 @@ test.describe("desk", () => {
     await expect(save(page)).toBeEnabled();
   });
 
-  test("a stopped agent takes a name too, a terminal's agent none", async ({
-    page,
-  }) => {
+  test("a stopped agent takes a name too", async ({ page }) => {
     await open(page, "/a/box:host/a-3-failed?mock=1&scenario=box-host-mixed");
     await rename(page);
     await line(page).fill("kept");
     await save(page).click();
     await expect(sheet(page)).toHaveCount(0);
     await expect(header(page)).toHaveText("kept");
-    await open(page, "/a/local/claude?mock=1&scenario=box-host-mixed");
-    await more(page).click();
-    await expect(menu(page)).toBeVisible();
-    await expect(
-      menu(page).getByRole("button", { name: "Rename" }),
-    ).toHaveCount(0);
   });
 });

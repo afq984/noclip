@@ -70,7 +70,7 @@ func (p clearedFrame) is(t *testing.T, typ, key, texts string, cleared clearedPa
 func TestCleared(t *testing.T) {
 	f := newAPI(t)
 	home := t.TempDir()
-	f.fake.Up, f.s.Local = false, history.New(home)
+	f.s.Local = history.New(home)
 	f.s.Boxes = &Boxes{Converse: func(_, agent string) (Conversation, error) {
 		if agent != "a-5" {
 			return newReader(whole(said(10, agent))), nil
@@ -132,7 +132,7 @@ func TestCleared(t *testing.T) {
 func TestSubagentOverClear(t *testing.T) {
 	f := newAPI(t)
 	home := t.TempDir()
-	f.fake.Up, f.s.Local = false, history.New(home)
+	f.s.Local = history.New(home)
 	const aid, meta = "a1234567", `{"agentType":"Explore","description":"Check the links","toolUseId":"call"}`
 	folder := func(n int) string {
 		return filepath.Join(home, ".claude/projects/-home-u-web", sessionID(n), "subagents")

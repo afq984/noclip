@@ -86,7 +86,7 @@ async function open(page: Page, list: Box[] = [host(models)], held = false) {
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await boxes(page, list);
   await record(page, held);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await expect(screen(page)).toBeVisible();
 }
 /** To New agent from an agent's conversation, with the hub as it is. */

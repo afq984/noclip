@@ -6,9 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,10 +16,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
@@ -30,10 +26,9 @@ import (
 // flags are applied. The hub serves with these values and protects them, so a
 // path it uses cannot be left out of a box's settings.
 type hubServing struct {
-	State, Admin, Config string // --state, --admin and --config
-	Exe, Cwd             string // the running hub's executable and working folder
-	Headless             bool
-	Cfg                  settings // with --assets and --coord applied
+	State, Admin, Config string   // --state, --admin and --config
+	Exe, Cwd             string   // the running hub's executable and working folder
+	Cfg                  settings // with --assets applied
 }
 
 // boxPaths returns the folder holding the boxes' journals and the paths no
@@ -90,34 +85,28 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 	need("user manager environment", configHome+"/environment.d")
 	need("configuration file", h.Config)
 	socket("admin socket", h.Admin)
-	if !h.Headless {
-		if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
-			return "", nil, fmt.Errorf("boxes need the hub to listen on a unix: socket, not %q", h.Cfg.Listen)
-		}
-		path, err := unixListenPath(h.Cfg.Listen)
-		if err != nil {
-			return "", nil, err
-		}
-		need("listen socket", path)
-		add("assets folder", h.Cfg.Assets)
+	if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
+		return "", nil, fmt.Errorf("boxes need the hub to listen on a unix: socket, not %q", h.Cfg.Listen)
 	}
-	need("hub executable", h.Exe)
-	need("installed hub", home+"/.local/bin/noclip")
-	// The local coordinator is run from this cache, whatever its source.
-	need("coordinator cache", home+"/.cache/noclip")
-	need("program staging folder", dataHome+"/noclip/box-staging")
-	add("coordinator", h.Cfg.Coordinator)
-	need("herdr folder", configHome+"/herdr")
-	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
-		socket("HERDR_SOCKET_PATH", p)
-	}
-	herdr, err := herdrSocket(h.Cfg.CoordinatorArgs)
+	path, err := unixListenPath(h.Cfg.Listen)
 	if err != nil {
 		return "", nil, err
 	}
-	socket("herdr socket", herdr)
-	for _, p := range agentwire.SocketCandidates() {
+	need("listen socket", path)
+	add("assets folder", h.Cfg.Assets)
+	need("hub executable", h.Exe)
+	need("installed hub", home+"/.local/bin/noclip")
+	need("noclip cache", home+"/.cache/noclip")
+	need("program staging folder", dataHome+"/noclip/box-staging")
+	need("herdr folder", configHome+"/herdr")
+	socket("herdr socket", cmp.Or(os.Getenv("HERDR_SOCKET_PATH"), filepath.Join(configHome, "herdr", "herdr.sock")))
+	if p := os.Getenv("NOCLIP_AGENT_SOCK"); p != "" {
 		socket("agent socket", p)
+	} else {
+		if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
+			socket("agent socket", filepath.Join(runtime, "noclip", "agent.sock"))
+		}
+		socket("agent socket", filepath.Join(xdg("XDG_STATE_HOME", ".local/state"), "noclip", "run", "agent.sock"))
 	}
 	if p := os.Getenv("SSH_AUTH_SOCK"); p != "" {
 		socket("SSH_AUTH_SOCK", p)
@@ -138,24 +127,6 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 		}
 	}
 	return state, protect, nil
-}
-
-// herdrSocket is the socket the local coordinator will use, which it chooses
-// from its own flags as cmd/coord does: --herdr-socket, else the named
-// --herdr-session, else the unnamed default.
-func herdrSocket(args []string) (string, error) {
-	fs := flag.NewFlagSet("coordinator", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.Bool("debug", false, "")
-	fs.Bool("stdio", false, "")
-	session, socket := fs.String("herdr-session", "", ""), fs.String("herdr-socket", "", "")
-	if err := fs.Parse(append([]string{"--stdio"}, args...)); err != nil {
-		return "", fmt.Errorf("coordinator_args: %w", err)
-	}
-	if strings.ContainsAny(*session, "/\\") || *session == "." || *session == ".." {
-		return "", errors.New("coordinator_args: invalid herdr session name")
-	}
-	return cmp.Or(*socket, herdrsock.SocketPath(*session)), nil
 }
 
 // maxBoxSettings is the most the launcher reads of a settings file.
@@ -293,8 +264,7 @@ func hostUnit(ctx context.Context, id, op string) (string, error) {
 }
 
 // hostEnvironment names all that a host agent gets of the hub's environment
-// beside a box's. Nothing else passes, so no HERDR_ variable can: hooks would
-// report a host agent as the agent of that pane.
+// beside a box's. Nothing else passes.
 var hostEnvironment = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "USER", "SHELL"}
 
 // hostSetup is the host's: its own program and settings file, and none of the

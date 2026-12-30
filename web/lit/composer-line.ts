@@ -17,9 +17,6 @@ import { clears } from "./clear.ts";
 import { endedAsking } from "./driver-word.ts";
 import type { HubStore } from "./model.ts";
 
-/** Live chat's line, as chat-controls.ts words it. */
-export type ChatLine = { word: string; text: string; attention: boolean };
-
 /**
  * The turn Stop is for, where it takes Send's place: a live agent's open turn, with nothing typed
  * and nothing holding the composer. A suspended or stopping agent keeps its turn, but takes no
@@ -184,16 +181,10 @@ function howItGoes(
   const command = commandOf(model.draft, list);
   const follows = commandHint(model.draft, list);
   if (follows) return follows;
-  if (model.sendLabel === "Type") return "types straight into the terminal";
   if (model.sendLabel !== "Queue")
     return endedAsking(a) && model.draft ? "Answers the question" : "";
-  if (!a.box)
-    return a.ask
-      ? "sends after you answer the prompt"
-      : "sends when the turn ends";
   // A box agent takes a message at the earliest point its harness allows without interrupting;
   // noclip holds it until then. For some that's the end of the turn.
-  if (a.ask) return "goes in once the question is answered";
   return a.driver?.state === "starting" || a.driver?.state === "initializing"
     ? "goes in when the agent is ready"
     : clears(model.draft) && command && !command.own
@@ -228,13 +219,11 @@ export function resumeOffered(model: HubStore, a: Agent) {
  * The one line under the composer's field, and its button if it has one. Several can be true at
  * once; the first of these is shown:
  *
- * 1. The hub refused what was just sent: its sentence, as an alert. "Stop agent" under way, or
- *    why it was refused, comes next.
+ * 1. Stop agent under way, or why it was refused.
  * 2. Stop: "Stopping…", or why it failed (`stop`). Where Stop stands (`turn`, from turnToStop) and
  *    has nothing to say, there is no line at all: it never meets 3 or 4.
  * 3. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
- * 4. Live chat's line.
- * 5. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
+ * 4. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
  *    Where what's typed waits behind a plan or the like (`waitStop`), Stop is beside it.
  */
 export function composerLine(
@@ -247,7 +236,6 @@ export function composerLine(
     stop,
     waitStop,
     whole,
-    chat,
   }: {
     hint: string;
     held: string;
@@ -256,10 +244,8 @@ export function composerLine(
     waitStop?: string | undefined;
     /** The hint is a sentence that mustn't be cut. */
     whole?: boolean;
-    chat?: ChatLine;
   },
 ) {
-  if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
   // Ending the whole agent goes before anything of its turns.
   const ending = model.agentStops.of(a);
   const state = a.driver?.state;
@@ -287,7 +273,6 @@ export function composerLine(
     const host = box.kind === "host";
     return { show: "stop-box", text, box: box.box, host, stopping } as const;
   }
-  if (chat) return { show: "chat", chat } as const;
   if (waitStop && hint) return { show: "wait", text: hint } as const;
   if (hint)
     return { show: "hint", text: hint, whole: !!held || !!whole } as const;

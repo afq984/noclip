@@ -21,17 +21,15 @@ import { composerLine, resumeOffered } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "screens", "fetch"].map(
-    (name) => [
-      name,
-      JSON.parse(
-        readFileSync(
-          new URL(`../shared/fixtures/${name}.json`, import.meta.url),
-          "utf8",
-        ),
+  ["agents", "claude", "codex", "long", "fetch"].map((name) => [
+    name,
+    JSON.parse(
+      readFileSync(
+        new URL(`../shared/fixtures/${name}.json`, import.meta.url),
+        "utf8",
       ),
-    ],
-  ),
+    ),
+  ]),
 ) as unknown as Fixtures;
 const settle = async () => {
   for (let i = 0; i < 8; i++) await setImmediate();
@@ -112,11 +110,6 @@ test("a message is saved before it's posted, and a later run posts it again unde
   assert.deepEqual(asked!.aim, { run: "j-scenario" });
   assert.match(asked!.rid, /^b[0-9a-f]{64}$/);
   assert.equal(first.saved().messages[0]!.posted, true);
-  // It isn't a terminal send as well.
-  assert.equal(
-    first.sent.some((m) => m.t === "send"),
-    false,
-  );
   first.model.dispose();
 
   const second = await run(t, hub, first.storage);
@@ -578,28 +571,6 @@ test("one behind a message the hub put off is held with it", async (t) => {
   assert.deepEqual(line(app, 1), [false, "yes"]);
 });
 
-test("while a tapped notification is checked, only a message already posted reads sending", async (t) => {
-  // A request without a reply: its wait mustn't outlast the test.
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const hub = boxHub("working");
-  hub.holdSendRequests(true);
-  const app = await run(t, hub);
-  await app.model.compose("One.");
-  await settle();
-  app.model.push.open({
-    t: "push.open",
-    url: "/a/local/one",
-    ask: { id: "a", hash: "h", title: "Allow?", options: [] },
-  });
-  await app.model.compose("Two.");
-  await settle();
-  assert.equal(app.posted().length, 1);
-  assert.deepEqual(line(app, 0), [true, undefined]);
-  assert.deepEqual(line(app, 1), [false, "yes"]);
-  app.model.push.clear();
-  assert.deepEqual(line(app, 1), [true, undefined]);
-});
-
 /** A state saying that the agent has started on the app's first message. */
 const startedOn = (app: Awaited<ReturnType<typeof run>>, promptUid: string) => {
   const m = app.model.boxSends.all[0]!;
@@ -1059,7 +1030,6 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
   (model as unknown as { receive(m: object): void }).receive({
     t: "agents.snapshot",
     v: 101,
-    machines: [],
     agents: [],
     boxes: [],
   });

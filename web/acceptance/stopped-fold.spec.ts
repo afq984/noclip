@@ -87,8 +87,8 @@ test.describe("at a desk", () => {
     // The group's last row.
     await open(page, "/a/box:host/a-2-idle");
     await page.keyboard.press("Alt+ArrowDown");
-    // Past the end: the terminals, not the folded agents.
-    await expect(page).not.toHaveURL(/stopped|box:host/);
+    // Past the end, wrap to the first visible row.
+    await expect(page).toHaveURL(/a-6-working/);
     await page.keyboard.press("Alt+ArrowUp");
     await expect(page).toHaveURL(/a-2-idle/);
   });

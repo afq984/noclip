@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"github.com/afq984/noclip/internal/fileview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,15 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
 // The hub reads the host's files itself, while host agents are on.
 func TestHostFiles(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	dir := t.TempDir()
 	at := func(name string) string { return filepath.Join(dir, name) }
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2<<20)...)
@@ -85,15 +84,16 @@ func TestHostFiles(t *testing.T) {
 // A file that is slow to read holds up nothing else of its connection.
 func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	pool := &HostFiles{}
+	f.s.Boxes = &Boxes{Files: pool.Open}
 	path := filepath.Join(t.TempDir(), "a.go")
 	check(t, os.WriteFile(path, []byte("package a\n"), 0600))
 	// The connection's read waits its turn behind this one.
 	entered, release := make(chan struct{}), make(chan struct{})
-	go f.s.Boxes.Files.Read(context.Background(), path, func(context.Context) (coordapi.FileContents, error) {
+	go pool.Read(context.Background(), path, func(context.Context) (fileview.FileContents, error) {
 		close(entered)
 		<-release
-		return coordapi.FileContents{}, nil
+		return fileview.FileContents{}, nil
 	})
 	<-entered
 	c, _ := connectWelcome(t, f)
@@ -122,15 +122,13 @@ func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 	}
 }
 
-// This computer's files are the hub's to read while no coordinator is linked
-// for it and host agents are on: its past and subagent conversations name them.
+// Local History and subagent conversations can open files when Host is on.
 func TestLocalFiles(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "big.png")
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 2<<20)...)
 	check(t, os.WriteFile(path, picture, 0600))
-	f.fake.SetUp(false) // no coordinator
 	c, _ := connectWelcome(t, f)
 	open := func(id string) map[string]json.RawMessage {
 		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "local", "path": path})
@@ -158,7 +156,7 @@ func TestLocalFiles(t *testing.T) {
 // not in one message that holds up all the others.
 func TestLongTextOverHTTP(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	dir := t.TempDir()
 	long, short := filepath.Join(dir, "long.txt"), filepath.Join(dir, "short.txt")
 	text := []byte(strings.Repeat("a line of it\n", 80_000))
@@ -167,11 +165,11 @@ func TestLongTextOverHTTP(t *testing.T) {
 	c, _ := connectWelcome(t, f)
 	c.SetReadLimit(2 << 20)
 	asked := 0
-	open := func(path string, fetch bool) (map[string]json.RawMessage, coordapi.FileContents) {
+	open := func(path string, fetch bool) (map[string]json.RawMessage, fileview.FileContents) {
 		asked++
 		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": fetch})
 		reply := read(t, c)
-		return reply, get[coordapi.FileContents](reply, "file")
+		return reply, get[fileview.FileContents](reply, "file")
 	}
 	if reply, file := open(long, false); !bytes.Equal(file.Data, text) || get[string](reply, "content") != "" {
 		t.Fatal("an app that doesn't say", len(file.Data))
@@ -229,7 +227,7 @@ func TestLongTextOverHTTP(t *testing.T) {
 // which serves no other version.
 func TestPictureFileAddress(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "a.png")
 	picture := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 40<<10)...)
 	check(t, os.WriteFile(path, picture, 0600))
@@ -239,7 +237,7 @@ func TestPictureFileAddress(t *testing.T) {
 		asked++
 		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": true})
 		reply := read(t, c)
-		if file := get[coordapi.FileContents](reply, "file"); file.Data != nil || get[string](reply, "content") != "" {
+		if file := get[fileview.FileContents](reply, "file"); file.Data != nil || get[string](reply, "content") != "" {
 			t.Fatal("a picture's bytes in a message", len(file.Data))
 		}
 		return get[string](reply, "download")
@@ -296,11 +294,10 @@ func TestPictureFileAddress(t *testing.T) {
 	}
 }
 
-// A coordinator that tells no revision with a picture, as an older one, gets an
-// address by time and size, and that address is served.
+// A picture address by time and size alone is also served.
 func TestPictureAddressWithoutRevision(t *testing.T) {
 	f := newAPI(t)
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open}
 	path := filepath.Join(t.TempDir(), "a.png")
 	check(t, os.WriteFile(path, []byte("\x89PNG\r\n\x1a\n"), 0600))
 	c, _ := connectWelcome(t, f)
@@ -310,7 +307,7 @@ func TestPictureAddressWithoutRevision(t *testing.T) {
 	device, _, _ := strings.Cut(first.Query().Get("t"), ".")
 	info, err := os.Stat(path)
 	check(t, err)
-	old := fileVersion(coordapi.FileContents{Modified: info.ModTime().UnixMilli(), Size: info.Size()})
+	old := fileVersion(fileview.FileContents{Modified: info.ModTime().UnixMilli(), Size: info.Size()})
 	address, _ := (&connection{s: f.s, device: device}).pictureFileTicket(fileTarget{"box:host", path}, old)
 	w := httptest.NewRecorder()
 	f.s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://hub.test"+address, nil))

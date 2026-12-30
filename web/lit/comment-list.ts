@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { attachmentName, type FilePlace } from "../shared/chat.ts";
+import { attachmentName, type FilePlace } from "../shared/files.ts";
 import { changeTitle, isDeleted } from "./change-card.ts";
 import type { LineComment } from "../shared/protocol.ts";
 import { sentID } from "./change-comments.ts";
@@ -124,7 +124,7 @@ function showChange(
 ) {
   const { id: change, revision } = c.change!;
   from.dispatchEvent(
-    new CustomEvent<ChangePlace>("chat-change", {
+    new CustomEvent<ChangePlace>("open-change", {
       bubbles: true,
       detail: {
         box: changeBox(machine),
@@ -145,7 +145,7 @@ function show(
   trigger: HTMLElement | undefined,
 ) {
   from.dispatchEvent(
-    new CustomEvent<FileSelection>("chat-file", {
+    new CustomEvent<FileSelection>("open-file", {
       bubbles: true,
       detail: { link, ...(trigger ? { trigger } : {}) },
     }),
@@ -284,7 +284,8 @@ export class HubCommentsSheet extends SheetElement {
 
 declare global {
   interface HTMLElementEventMap {
-    "chat-change": CustomEvent<ChangePlace>;
+    "open-file": CustomEvent<FileSelection>;
+    "open-change": CustomEvent<ChangePlace>;
   }
   interface HTMLElementTagNameMap {
     "hub-sent-comments": HubSentComments;

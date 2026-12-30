@@ -1,19 +1,15 @@
 import { Signal } from "signal-polyfill";
 import type {
   Agent,
-  ApprovalDefault,
   Box,
   Device,
   Diff,
-  Frame,
   HistoryRow,
   HubMessage,
-  Machine,
   Page,
   Rules,
 } from "../shared/protocol.ts";
-import type { FilePlace } from "../shared/chat.ts";
-import type { Pending, InputNotice } from "./model.ts";
+import type { FilePlace } from "../shared/files.ts";
 
 /** What a hub that runs boxes says of them in its welcome. */
 export type BoxSupport = NonNullable<
@@ -74,40 +70,12 @@ export function changeOf(state: unknown): ChangePlace | undefined {
 
 /** Observable values only: no DOM, timers, transport or persistence. */
 export class HubState {
-  private _inputNotices = new Signal.State<Record<string, InputNotice>>({});
-  get inputNotices() {
-    return this._inputNotices.get();
-  }
-  set inputNotices(value: Record<string, InputNotice>) {
-    this._inputNotices.set(value);
-  }
-  private _interrupting = new Signal.State<Record<string, boolean>>({});
-  get interrupting() {
-    return this._interrupting.get();
-  }
-  set interrupting(value: Record<string, boolean>) {
-    this._interrupting.set(value);
-  }
   private _agents = new Signal.State<Agent[]>([]);
   get agents() {
     return this._agents.get();
   }
   set agents(value: Agent[]) {
     this._agents.set(value);
-  }
-  private _approvalDefaults = new Signal.State<ApprovalDefault[]>([]);
-  get approvalDefaults() {
-    return this._approvalDefaults.get();
-  }
-  set approvalDefaults(value: ApprovalDefault[]) {
-    this._approvalDefaults.set(value);
-  }
-  private _machines = new Signal.State<Machine[]>([]);
-  get machines() {
-    return this._machines.get();
-  }
-  set machines(value: Machine[]) {
-    this._machines.set(value);
   }
   /** From the last welcome; absent when the hub can't run boxes. */
   private _boxSupport = new Signal.State<BoxSupport | undefined>(undefined);
@@ -131,13 +99,6 @@ export class HubState {
   set pages(value: ReturnType<typeof this._pages.get>) {
     this._pages.set(value);
   }
-  private _frames = new Signal.State(new Map<string, Frame>());
-  get frames() {
-    return this._frames.get();
-  }
-  set frames(value: ReturnType<typeof this._frames.get>) {
-    this._frames.set(value);
-  }
   private _drafts = new Signal.State<Record<string, string>>({});
   get drafts() {
     return this._drafts.get();
@@ -152,21 +113,12 @@ export class HubState {
   set read(value: Record<string, number>) {
     this._read.set(value);
   }
-  private _folded = new Signal.State<Record<string, boolean>>({
-    managed: true,
-  });
+  private _folded = new Signal.State<Record<string, boolean>>({});
   get folded() {
     return this._folded.get();
   }
   set folded(value: Record<string, boolean>) {
     this._folded.set(value);
-  }
-  private _pending = new Signal.State<Pending[]>([]);
-  get pending() {
-    return this._pending.get();
-  }
-  set pending(value: Pending[]) {
-    this._pending.set(value);
   }
   private _historyFor = new Signal.State("");
   /** What was searched for where `history` was answered: "" for all of it. */
@@ -282,13 +234,6 @@ export class HubState {
   get over() {
     return !!(this.file || this.change || this.files);
   }
-  private _terminalInput = new Signal.State(false);
-  get terminalInput() {
-    return this._terminalInput.get();
-  }
-  set terminalInput(value: boolean) {
-    this._terminalInput.set(value);
-  }
   private _fetched = new Signal.State(
     new Map<
       string,
@@ -309,18 +254,6 @@ export class HubState {
   }
   set route(value: string) {
     this._route.set(value);
-  }
-  private _view = new Signal.State<"transcript" | "screen">(
-    typeof location !== "undefined" &&
-      new URLSearchParams(location.search).get("view") === "screen"
-      ? "screen"
-      : "transcript",
-  );
-  get view() {
-    return this._view.get();
-  }
-  set view(value: "transcript" | "screen") {
-    this._view.set(value);
   }
   private _online = new Signal.State<boolean>(false);
   get online() {

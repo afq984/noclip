@@ -2,9 +2,7 @@ package api
 
 // The conversation of an agent in a box, live (api.md §2.9, "Conversations"), and an old one of
 // this computer's that is read in the same way (isSteps).
-// Unlike a terminal agent's, it is what the hub itself makes of the agent's
-// output and session file: nothing here goes to a coordinator, and no agent
-// messages are read out of a transcript, which the box writes.
+// The hub reads the agent's output and session file.
 
 import (
 	"context"
@@ -50,7 +48,7 @@ const (
 )
 
 // boxFrames is the most frames that one update is sent in, about 1 MiB. The
-// connection closes above 4 MiB queued, terminals and list included.
+// connection closes above 4 MiB queued, including the list.
 const boxFrames = 16
 
 // boxConversation is one that this connection has, or had, open. Its goroutine
@@ -312,7 +310,7 @@ func (v *boxView) update() (written chan error, ok bool) {
 // conv.open its page follows, and conv.before and conv.fetch can be sent again.
 func (v *boxView) refusal(state conv.State) map[string]any {
 	if v.box == "" {
-		return map[string]any{"t": "err", "code": "coordinator", "msg": "coordinator"} // as for others of this computer's
+		return map[string]any{"t": "err", "code": "internal", "msg": "internal"} // as for others of this computer's
 	}
 	if state != conv.Away {
 		return boxError("box_failed", "box_failed", map[string]string{"box": v.box, "reason": "unread"})

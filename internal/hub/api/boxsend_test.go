@@ -136,7 +136,6 @@ func TestBoxSendCancel(t *testing.T) {
 	if want := f.device.ID + " " + boxRID(1); len(asked) != 4 || asked[0] != want {
 		t.Errorf("%q, want %q", asked, want)
 	}
-	// A terminal's is the queue's.
 	if got := answer(t, c, map[string]any{"t": "send.cancel", "id": "t", "rid": "r-000001"}); got != `{"code":"not_found","t":"err"}` || len(asked) != 4 {
 		t.Error(got)
 	}
@@ -358,26 +357,24 @@ func TestBoxSendStartedWaits(t *testing.T) {
 	}
 }
 
-// send.query takes the rids of both kinds. The other two know no box message.
+// send.query returns a state for every requested message.
 func TestBoxSendQuery(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	newBoxMessages(t, f).written(1, 5, time.UnixMilli(9))
 	c, _ := connectWelcome(t, f)
-	send(t, c, map[string]any{"t": "send.query", "id": "q", "rids": []string{boxRID(1), "r-000001", boxRID(2)}})
+	send(t, c, map[string]any{"t": "send.query", "id": "q", "rids": []string{boxRID(1), boxRID(2)}})
 	var got []string
-	for len(got) < 3 {
+	for len(got) < 2 {
 		if r := read(t, c); get[string](r, "re") == "q" {
 			got = append(got, fmt.Sprint(get[string](r, "t"), " ", get[string](r, "state"), " ", get[int](r, "version")))
 		}
 	}
-	if want := []string{"box.send.state sending 5", "send.state none 0", "box.send.state none 0"}; !slices.Equal(got, want) {
+	if want := []string{"box.send.state sending 5", "box.send.state none 0"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	for _, kind := range []string{"send.verify", "send.cancel"} {
-		if got := answer(t, c, map[string]any{"t": kind, "id": kind, "rid": boxRID(1)}); got != `{"code":"not_found","t":"err"}` {
-			t.Fatal(kind, got)
-		}
+	if got := answer(t, c, map[string]any{"t": "send.cancel", "id": "c", "rid": boxRID(1)}); got != `{"code":"not_found","t":"err"}` {
+		t.Fatal(got)
 	}
 }
 
@@ -592,5 +589,29 @@ func TestBoxSendResumes(t *testing.T) {
 	fails = boxes.ResumeRefused{Err: boxes.ErrNotOpen}
 	if got := ask(nil); got != `{"code":"box_unavailable","detail":{"reason":"stopped"},"t":"err"}` {
 		t.Error("a stopped box:", got)
+	}
+}
+
+// A resume pushes just the latest hundred. The app asks for the outstanding
+// messages before that window by their original request IDs.
+func TestBoxSendQueryBeforeResumeWindow(t *testing.T) {
+	f := newAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	for i := 1; i <= 102; i++ {
+		m.written(i, int64(i), time.UnixMilli(1))
+	}
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "resume", "boxSends": map[string]any{"since": 0}})
+	for i := 3; i <= 102; i++ {
+		if got := nextState(t, c); got.RID != boxRID(i) || got.Version != int64(i) || got.Re != "" {
+			t.Fatalf("push %d: %+v", i, got)
+		}
+	}
+	send(t, c, map[string]any{"t": "send.query", "id": "query", "rids": []string{boxRID(1), boxRID(2)}})
+	for i := 1; i <= 2; i++ {
+		if got := nextState(t, c); got.RID != boxRID(i) || got.Version != int64(i) || got.Re != "query" || got.State != "sending" {
+			t.Fatalf("reply %d: %+v", i, got)
+		}
 	}
 }

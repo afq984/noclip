@@ -162,10 +162,9 @@ func (p *Pages) cursor(id int64) transcript.Cursor {
 	return transcript.Cursor{KeyH: transcript.KeyHash(p.Key), Gen: p.gen, PV: boxPV, Off: id}
 }
 
-// preview is an entry as a page shows it: texts cut as a terminal agent's are,
-// each with a handle that names the version of its text. e keeps the whole texts.
+// preview cuts each text to fit a page and gives it a handle for this version.
+// e keeps the whole texts.
 func (p *Pages) preview(e Entry) []transcript.Event {
-	noChannel(e.Events)
 	events := transcript.Copy(e.Events)
 	handle := func(id transcript.EventID, name string) string {
 		text, diff, _ := field(e.Events, id.N, name)
@@ -224,7 +223,6 @@ func (p *Pages) Text(handle string, e Entry, offset, limit, envelope int) (Fetch
 	if err != nil {
 		return FetchReply{}, err
 	}
-	noChannel(e.Events)
 	text, diff, found := field(e.Events, h.N, h.Field)
 	if h.Off != e.ID || !found || version(text, diff) != want {
 		return FetchReply{}, fmt.Errorf("the text has changed")
@@ -247,17 +245,4 @@ func version(text string, diff *transcript.Diff) string {
 		data, _ = json.Marshal(diff)
 	}
 	return fmt.Sprintf("%08x", crc32.ChecksumIEEE(data))
-}
-
-// The box writes its own transcript, so a message ID in it proves nothing: no
-// agent messages are shown for boxes.
-func noChannel(events []transcript.Event) {
-	for _, ev := range events {
-		if ev.Call != nil {
-			ev.Call.Channel = nil
-		}
-		if ev.Result != nil {
-			ev.Result.Channel = nil
-		}
-	}
 }

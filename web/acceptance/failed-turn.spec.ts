@@ -4,9 +4,9 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 // A turn that failed has no message of the agent's: a row at its end says why.
 
 test("a failed turn says why between its steps", async ({ page }) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.evaluate(() => {
     const call = (n: number): TranscriptEvent => ({
       id: `${900000 + n}:0`,
@@ -22,7 +22,7 @@ test("a failed turn says why between its steps", async ({ page }) => {
       code: "failed",
       text,
     });
-    window.__mockHub!.appendChatEvents([
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
       ...[1, 2, 3].map(call),
       failed(4, "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it."),
       ...[5, 6, 7].map(call),
@@ -30,7 +30,7 @@ test("a failed turn says why between its steps", async ({ page }) => {
       failed(9, '{"error":{"message":"Not <b>allowed</b>."}}'),
     ]);
   });
-  const row = page.locator('[data-event-id="900004:0"]');
+  const row = page.locator('[data-event-id="u-900004:0"]');
   // The reason is text, whatever is in it, with its line ends, and there's nothing to open.
   await expect(row.locator(".start-failed-head")).toHaveText(
     "Stopped by an error",
@@ -41,16 +41,16 @@ test("a failed turn says why between its steps", async ({ page }) => {
     "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it.",
   );
   await expect(row.locator("details")).toHaveCount(0);
-  await expect(page.locator('details [data-event-id="900004:0"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator('details [data-event-id="u-900004:0"]'),
+  ).toHaveCount(0);
   // The steps on each side fold by themselves.
   await expect(page.locator(".folded-steps")).toHaveCount(2);
-  await expect(page.locator('[data-event-id="900008:0"]')).toContainText(
+  await expect(page.locator('[data-event-id="u-900008:0"]')).toContainText(
     "gave no reason.",
   );
   // Of an error in JSON the message is shown first, and all of it is a tap away.
-  const json = page.locator('[data-event-id="900009:0"]');
+  const json = page.locator('[data-event-id="u-900009:0"]');
   await expect(json.locator(".as-written")).toHaveText("Not <b>allowed</b>.");
   await json.getByRole("button", { name: "Show original" }).click();
   await expect(json.locator(".as-written")).toHaveText(

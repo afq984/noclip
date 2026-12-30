@@ -1,3 +1,4 @@
+import { boxIDs, previewID } from "../shared/mock-boxes.ts";
 import { test, expect } from "../shared/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import type { FileDiff } from "../shared/protocol.ts";
@@ -2198,12 +2199,12 @@ test.describe("changes of another box than the one on screen", () => {
 
   for (const [name, start, from, to, box, agentOf] of [
     [
-      "a box's over a terminal's",
-      "/a/local/claude?mock=1&scenario=box-agent-working",
-      ["local", "claude"],
-      ["box:b-scenario", "a-scenario"],
-      "b-scenario",
-      "a-scenario",
+      "one box's over another's",
+      `/a/${previewID("api-review")}?mock=1&scenario=boxes`,
+      [`box:${boxIDs.api}`, "api-review"],
+      [`box:${boxIDs.web}`, "web-claude"],
+      boxIDs.web,
+      "web-claude",
     ],
     [
       "one Host agent's over another's",
@@ -2339,7 +2340,7 @@ test.describe("changes of another box than the one on screen", () => {
     await expect(view(page)).toHaveCount(0);
     // The entry that was on screen still names it.
     await page.evaluate(() =>
-      document.querySelector("hub-agents")!.model.navigate("/a/local/claude"),
+      document.querySelector("hub-agents")!.model.navigate("/history"),
     );
     await expect(gone(page)).toHaveCount(0);
     await page.goBack();

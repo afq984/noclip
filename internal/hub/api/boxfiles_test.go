@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"github.com/afq984/noclip/internal/fileview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,28 +16,28 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
 func TestBoxFileRoute(t *testing.T) {
 	f := newAPI(t)
-	var calls, coords atomic.Int32
-	f.fake.Handler = func(context.Context, string, any, any) error { coords.Add(1); return nil }
+	var calls, host atomic.Int32
 	b := hub.Box{Box: "b", Label: "work", Phase: "running"}
 	f.s.State.Box(b)
 	text := bytes.Repeat([]byte("<html>"), 9000)
 	v := "i." + strings.Repeat("a", 64) + "." + strings.Repeat("b", 64)
 	var replaced atomic.Bool
-	f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+	f.s.Boxes = &Boxes{Files: func(context.Context, string, *int64) fileview.FileContents {
+		host.Add(1)
+		return fileview.FileContents{}
+	}, FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 		calls.Add(1)
 		if id != "b" {
 			t.Errorf("routed to %s", id)
 		}
 		if q.Version != "" && replaced.Load() {
-			return boxes.FileResult{File: coordapi.FileContents{Error: "changed"}}
+			return boxes.FileResult{File: fileview.FileContents{Error: "changed"}}
 		}
 		out := boxes.FileResult{Close: func() {}}
 		switch q.Path {
@@ -45,10 +46,10 @@ func TestBoxFileRoute(t *testing.T) {
 			if q.Version != "" && q.Version != out.Version {
 				t.Error(q.Version)
 			}
-			out.File = coordapi.FileContents{Kind: "text", Data: text, Size: int64(len(text))}
+			out.File = fileview.FileContents{Kind: "text", Data: text, Size: int64(len(text))}
 		case "/pic":
 			out.Version = v
-			out.File = coordapi.FileContents{Kind: "image", Media: "image/png", Size: 2}
+			out.File = fileview.FileContents{Kind: "image", Media: "image/png", Size: 2}
 			if q.Picture {
 				if q.Version != v {
 					t.Error("missing picture version", q)
@@ -77,7 +78,7 @@ func TestBoxFileRoute(t *testing.T) {
 	send(t, c, map[string]any{"t": "file.open", "id": "open", "m": "box:b", "path": "/x", "fetch": true})
 	reply := read(t, c)
 	download, view := get[string](reply, "download"), get[string](reply, "content")
-	if get[coordapi.FileContents](reply, "file").Data != nil || view == "" || download == "" {
+	if get[fileview.FileContents](reply, "file").Data != nil || view == "" || download == "" {
 		t.Fatal(string(raw(reply)))
 	}
 	request := func(path, dest string) *httptest.ResponseRecorder {
@@ -126,8 +127,8 @@ func TestBoxFileRoute(t *testing.T) {
 	if w := request(download, ""); w.Code != 503 {
 		t.Fatal(w.Code)
 	}
-	if calls.Load() != before || coords.Load() != 0 {
-		t.Fatal(calls.Load(), before, coords.Load())
+	if calls.Load() != before || host.Load() != 0 {
+		t.Fatal(calls.Load(), before, host.Load())
 	}
 	b.Phase = "running"
 	f.s.State.Box(b)
@@ -151,7 +152,7 @@ func TestBoxFileDownloadBusy(t *testing.T) {
 		"downloads_full":  "Three files are being downloaded. Try again when one is done.",
 	} {
 		f.s.Boxes = &Boxes{FileOut: func(context.Context, string, boxes.FileRequest) boxes.FileResult {
-			return boxes.FileResult{File: coordapi.FileContents{Error: code}}
+			return boxes.FileResult{File: fileview.FileContents{Error: code}}
 		}}
 		w := httptest.NewRecorder()
 		f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/x"}, "", false)
@@ -170,7 +171,7 @@ func TestBoxFileAbort(t *testing.T) {
 		if !ok || time.Until(deadline) > time.Hour {
 			t.Fatal("no download deadline")
 		}
-		return boxes.FileResult{File: coordapi.FileContents{Data: []byte("a"), Size: 2}, Close: func() { closed = true }, Next: func() ([]byte, string) { return nil, "changed" }}
+		return boxes.FileResult{File: fileview.FileContents{Data: []byte("a"), Size: 2}, Close: func() { closed = true }, Next: func() ([]byte, string) { return nil, "changed" }}
 	}}
 	w := httptest.NewRecorder()
 	defer func() {
@@ -202,7 +203,7 @@ func TestBoxFileSlowPictures(t *testing.T) {
 	f := newAPI(t)
 	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
 	synctest.Test(t, func(t *testing.T) {
-		body := bytes.Repeat([]byte("abc"), coordapi.FileChunkSize)
+		body := bytes.Repeat([]byte("abc"), fileview.FileChunkSize)
 		var held atomic.Int32
 		f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 			if !q.Picture || q.Download {
@@ -210,20 +211,20 @@ func TestBoxFileSlowPictures(t *testing.T) {
 			}
 			if held.Add(1) > 2 {
 				held.Add(-1)
-				return boxes.FileResult{File: coordapi.FileContents{Error: "busy"}}
+				return boxes.FileResult{File: fileview.FileContents{Error: "busy"}}
 			}
 			deadline, ok := ctx.Deadline()
 			if !ok || time.Until(deadline) != 30*time.Second {
 				t.Error("missing picture read deadline")
 			}
 			return boxes.FileResult{
-				File: coordapi.FileContents{Media: "image/png", Size: int64(len(body)), Data: body[:2*coordapi.FileChunkSize]},
+				File: fileview.FileContents{Media: "image/png", Size: int64(len(body)), Data: body[:2*fileview.FileChunkSize]},
 				Next: func() ([]byte, string) {
 					time.Sleep(4 * time.Second)
 					if ctx.Err() != nil {
 						t.Error("picture read canceled early")
 					}
-					return body[2*coordapi.FileChunkSize:], ""
+					return body[2*fileview.FileChunkSize:], ""
 				},
 				Close: func() { held.Add(-1) },
 			}
@@ -234,7 +235,7 @@ func TestBoxFileSlowPictures(t *testing.T) {
 				r := httptest.NewRequest("GET", "/", nil)
 				r.Header.Set("Sec-Fetch-Dest", "image")
 				w := &slowFileWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
-					if n > coordapi.FileChunkSize || time.Until(until) != 30*time.Second {
+					if n > fileview.FileChunkSize || time.Until(until) != 30*time.Second {
 						t.Errorf("write of %d bytes with %v left", n, time.Until(until))
 					}
 				}}
@@ -265,7 +266,7 @@ func TestBoxFilePictureDownload(t *testing.T) {
 		if !q.Download || q.Version != v || !ok || time.Until(d) < 59*time.Minute || time.Until(d) > time.Hour {
 			t.Error("versioned download missing its hour", q, d)
 		}
-		return boxes.FileResult{File: coordapi.FileContents{Media: "image/png", Size: 1, Data: []byte("x")}, Close: func() {}}
+		return boxes.FileResult{File: fileview.FileContents{Media: "image/png", Size: 1, Data: []byte("x")}, Close: func() {}}
 	}}
 	w := httptest.NewRecorder()
 	f.s.serveBoxFile(w, httptest.NewRequest("GET", "/", nil), fileTarget{"box:b", "/pic"}, v, false)
@@ -282,7 +283,7 @@ func TestBoxFilePictureFailure(t *testing.T) {
 			closed := false
 			f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, _ string, _ boxes.FileRequest) boxes.FileResult {
 				return boxes.FileResult{
-					File:  coordapi.FileContents{Media: "image/png", Size: 9, Data: []byte("a")},
+					File:  fileview.FileContents{Media: "image/png", Size: 9, Data: []byte("a")},
 					Close: func() { closed = true },
 					Next: func() ([]byte, string) {
 						if want == http.StatusConflict {
@@ -311,16 +312,16 @@ func TestBoxFileSamePath(t *testing.T) {
 	for _, id := range []string{"first", "second"} {
 		f.s.State.Box(hub.Box{Box: id, Label: id, Phase: "running"})
 	}
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}, FileOut: func(_ context.Context, id string, q boxes.FileRequest) boxes.FileResult {
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open, FileOut: func(_ context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 		if q.Path != path {
 			t.Error(q.Path)
 		}
-		return boxes.FileResult{File: coordapi.FileContents{Kind: "text", Size: int64(len(id)), Data: []byte(id)}, Close: func() {}}
+		return boxes.FileResult{File: fileview.FileContents{Kind: "text", Size: int64(len(id)), Data: []byte(id)}, Close: func() {}}
 	}}
 	c, _ := connectWelcome(t, f)
 	for _, id := range []string{"first", "host", "second"} {
 		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "box:" + id, "path": path})
-		if file := get[coordapi.FileContents](read(t, c), "file"); string(file.Data) != id {
+		if file := get[fileview.FileContents](read(t, c), "file"); string(file.Data) != id {
 			t.Fatal(id, file)
 		}
 	}
@@ -347,7 +348,7 @@ func TestBoxFileBufferedLimits(t *testing.T) {
 		reads := 0
 		f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
 			reads++
-			file := coordapi.FileContents{Size: 1, Data: []byte("x")}
+			file := fileview.FileContents{Size: 1, Data: []byte("x")}
 			if q.Picture {
 				file.Media = "image/png"
 			}
@@ -422,7 +423,7 @@ func TestBoxFileSlowText(t *testing.T) {
 	f := newAPI(t)
 	f.s.State.Box(hub.Box{Box: "b", Phase: "running"})
 	synctest.Test(t, func(t *testing.T) {
-		body := bytes.Repeat([]byte("line"), coordapi.FilePreviewLimit/4)
+		body := bytes.Repeat([]byte("line"), fileview.FilePreviewLimit/4)
 		for _, encoding := range []string{"identity", "gzip"} {
 			closed := false
 			f.s.Boxes = &Boxes{FileOut: func(ctx context.Context, id string, q boxes.FileRequest) boxes.FileResult {
@@ -432,14 +433,14 @@ func TestBoxFileSlowText(t *testing.T) {
 				}
 				time.Sleep(4 * time.Second)
 				return boxes.FileResult{
-					File:  coordapi.FileContents{Kind: "text", Size: int64(len(body)), Data: body},
+					File:  fileview.FileContents{Kind: "text", Size: int64(len(body)), Data: body},
 					Close: func() { closed = true },
 				}
 			}}
 			r := httptest.NewRequest("GET", "/", nil)
 			r.Header.Set("Accept-Encoding", encoding)
 			w := &slowFileWriter{ResponseRecorder: httptest.NewRecorder(), check: func(n int, until time.Time) {
-				if !closed || n > coordapi.FileChunkSize || time.Until(until) != 30*time.Second {
+				if !closed || n > fileview.FileChunkSize || time.Until(until) != 30*time.Second {
 					t.Fatalf("%s: write of %d bytes with %v left, closed %t", encoding, n, time.Until(until), closed)
 				}
 			}}

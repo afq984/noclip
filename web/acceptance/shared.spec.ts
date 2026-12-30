@@ -1,5 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import codex from "../shared/fixtures/codex.json" with { type: "json" };
+import fetches from "../shared/fixtures/fetch.json" with { type: "json" };
 import hostile from "../shared/fixtures/hostile.json" with { type: "json" };
 
 test("a task notification is a collapsed Background task step", async ({
@@ -24,7 +26,7 @@ test("a task notification is a collapsed Background task step", async ({
     }),
   );
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
-  const event = page.locator('[data-event-id="9000:0"]');
+  const event = page.locator('[data-event-id="u-9000:0"]');
   await expect(event).toBeAttached();
   const folded = event.locator(
     "xpath=ancestor::details[contains(@class,'folded-steps')]",
@@ -38,7 +40,7 @@ test("a task notification is a collapsed Background task step", async ({
   await expect(event.locator(".msg-user")).toHaveCount(0);
   // The raw origin is inside the fold.
   await expect(
-    page.locator('[data-event-id="9001:0"] summary .tool'),
+    page.locator('[data-event-id="u-9001:0"] summary .tool'),
   ).toHaveText("Automatic message");
   await page.getByRole("button", { name: "More", exact: true }).click();
   const prompts = page.locator(".prompt-row");
@@ -70,8 +72,11 @@ test("hostile agent markup stays text and cannot create executable elements", as
 test("Show more fetches clipped output and updates its event immediately", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/codex?mock=1");
-  const event = page.locator('[data-event-id="308:0"]');
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({ json: { ...claude, events: codex.events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  const event = page.locator('[data-event-id="u-308:0"]');
   await expect(event).toBeAttached();
   const folded = event.locator(
     "xpath=ancestor::details[contains(@class,'folded-steps')]",
@@ -79,66 +84,35 @@ test("Show more fetches clipped output and updates its event immediately", async
   if (await folded.count()) await folded.locator(":scope > summary").click();
   const call = event.locator("xpath=ancestor::hub-event[2]");
   if (await call.count()) await call.getByTestId("tool-toggle").click();
+  await page.evaluate((entries) => {
+    for (const [handle, { text }] of Object.entries(entries)) {
+      window.__mockHub!.setFetch(handle, "claude/a-2-idle", text);
+    }
+  }, fetches);
   await event.getByRole("button", { name: "Show more" }).click();
   await expect(event).toContainText("duplicate output\nsecond block");
   await expect(event.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
-test("a hidden tab unsubscribes screen streaming and restores it on return", async ({
+test("a question has a named group, live feedback and T3-sized rows", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/permission?mock=1");
-  await page.getByTestId("view-screen").click();
-  const screens = () =>
-    page.evaluate(() => window.__mockHub!.inspect().viewingScreens);
-  await expect.poll(screens).toHaveLength(1);
-  // Chromium's headless visibility is deterministic through the same Page Visibility API.
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: true,
-    });
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "hidden",
-    });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(screens).toEqual([]);
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: false,
-    });
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      value: "visible",
-    });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect.poll(screens).toHaveLength(1);
-  await expect(page.getByTestId("screen")).toBeVisible();
-});
-
-test("Ask is a named group with subject, question, live feedback and T3-sized options", async ({
-  page,
-}) => {
-  await page.goto("/a/devbox/permission?mock=1");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   const card = page.getByRole("group", {
-    name: "Allow Bash: go test ./auth/...",
+    name: "Which generator?",
+    exact: true,
   });
   await expect(card).toBeVisible();
-  await expect(card.locator(".ask-subject")).toHaveText("go test ./auth/...");
-  await expect(card.locator("p").first()).toHaveText(
-    "Allow Bash: go test ./auth/...",
-  );
-  for (const button of await card.getByTestId("ask-option").all())
-    // T3 Code's 32 px rows with a mouse; touch gets 44 px (ask-collapse's target sweep).
-    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(32);
-  await card.getByTestId("ask-option").first().click();
+  await expect(card.locator(".ask-q")).toHaveText("Which generator?");
+  const rows = card.locator("label.opt");
+  await expect(rows).toHaveCount(2);
+  for (const row of await rows.all())
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+  await card.getByRole("radio", { name: "One" }).check();
   await card.getByTestId("ask-send").click();
-  await expect(page.getByTestId("ask-receipt")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
+  const receipt = page.getByTestId("ask-receipt");
+  await expect(receipt).toHaveRole("status");
+  await expect(receipt).toHaveText("You chose One");
 });

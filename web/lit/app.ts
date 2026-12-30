@@ -1,30 +1,14 @@
-import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
 import {
   attachmentTray,
   attachButton,
   dropOverlay,
-  chatHint,
-  chatSwitch,
-} from "./chat-controls.ts";
-import { filterBar } from "./chat-view.ts";
+} from "./attachment-controls.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
 import "./pane-divider.ts";
 import "./files-view.ts";
-import type {
-  Agent,
-  AgentRef,
-  Box,
-  HistoryRow,
-  Machine,
-} from "../shared/protocol.ts";
-import {
-  agentKey,
-  isQuiet,
-  managerChainIncludes,
-} from "../shared/management.ts";
-import "./screen.ts";
+import type { Agent, Box, HistoryRow } from "../shared/protocol.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import {
@@ -108,18 +92,17 @@ import {
 import { customElement, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { icon } from "./icons.ts";
-import type { Key, TranscriptEvent } from "../shared/protocol.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
-import { echoCovered, identity, HubStore } from "./model.ts";
+import { identity, HubStore } from "./model.ts";
 import { trouble as boxTrouble } from "./box-send-view.ts";
 import { recallStep, spoken } from "./recall.ts";
 import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
-import { awayLine } from "./transcript.ts";
+import "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
-import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
   backgroundCounts,
@@ -170,7 +153,6 @@ function hintWords(text: string) {
 export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
   private connection = new Connection(this.hub);
-  @state() accessor feedbackPlaceholder = false;
   /** The command that the keys have marked in the menu, and the field as it was then: any change
    * of that takes the mark off again. */
   @state() private accessor commandAt = { field: "", name: "" };
@@ -179,7 +161,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The draft whose command menu Escape closed: it stays closed while it begins with "/". */
   @state() private accessor commandsOff = "";
   @state() accessor composerFocused = false;
-  @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   /** What the menu has, as it opened: nothing comes, goes or moves in it under a finger. A row
@@ -203,13 +184,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The box and agent "Continue in a terminal…" was pressed for. */
   @state() accessor terminalFor: { box: string; agent: string } | undefined;
   @state() accessor newBox = false;
-  @state() accessor holdBusy = false;
-  @state() accessor holdFailed = "";
-  @state() private accessor managerPending: string | undefined;
-  @state() private accessor managerFailed = "";
   /** Why the last Reload did nothing, where it's said beside what was pressed. */
   @state() private accessor reloadFailed = "";
-  @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
@@ -288,7 +264,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (field && field.clientWidth !== this.composerWidth)
       this.resizeComposer(field);
   });
-  private ctrlTimer: ReturnType<typeof setTimeout> | undefined;
   protected createRenderRoot() {
     return this;
   }
@@ -315,7 +290,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.addEventListener("drop", this.strayFiles);
     this.width.addEventListener("change", this.widthChanged);
     this.addEventListener("paste", this.paste);
-    this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
     this.addEventListener("box-new", this.openNewBox);
     this.addEventListener("click", this.rowClicked);
@@ -329,7 +303,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.connection.dispose();
     this.resets?.close();
     navigator.serviceWorker?.removeEventListener("message", this.pushOpen);
-    clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
     window.removeEventListener("keydown", this.keyboard);
     window.removeEventListener("resize", this.placeMenu);
@@ -337,7 +310,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.removeEventListener("drop", this.strayFiles);
     this.width.removeEventListener("change", this.widthChanged);
     this.removeEventListener("paste", this.paste);
-    this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
     this.removeEventListener("box-new", this.openNewBox);
     this.removeEventListener("click", this.rowClicked);
@@ -353,9 +325,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const entry = await consumePushOpen();
     if (!entry) return;
     this.hub.entryVersion++;
-    this.hub.push.open(entry);
-    if (this.hub.ready && this.hub.online)
-      this.hub.push.reconcile(this.hub.agents);
   };
   private saveDrafts = () => {
     if (this.connection.phase === "app")
@@ -391,30 +360,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         return;
       e.preventDefault();
       this.leavePage();
-      return;
-    }
-    if (
-      this.hub.chat.on &&
-      this.hub.view === "transcript" &&
-      e.altKey &&
-      !(
-        e.target instanceof HTMLElement &&
-        e.target.closest("input,textarea,[contenteditable]")
-      )
-    ) {
-      const filter = ({ "1": "all", "2": "chat", "3": "log" } as const)[
-        e.key as "1" | "2" | "3"
-      ];
-      if (filter) {
-        e.preventDefault();
-        this.chooseFilter(filter);
-        return;
-      }
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === ".") {
-      e.preventDefault();
-      this.dock = "";
-      this.hub.setView(this.hub.view === "screen" ? "transcript" : "screen");
       return;
     }
     if (
@@ -461,7 +406,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           candidate?.box &&
           inStoppedFold(this.hub, candidate) &&
           !showsStopped(this.hub, candidate.box.box);
-        if (candidate && !isQuiet(candidate) && !unseen) {
+        if (candidate && !unseen) {
           a = candidate;
           break;
         }
@@ -487,23 +432,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.requestUpdate();
   }
   private leaveAsked = () => this.leavePage();
-  /** What the Chat view holds only in this page, which a reload would take, or "". */
-  private heldInChat() {
-    if (this.hub.chat.attached) return "Files attached in Chat aren't";
-    const answer =
-      [
-        ...this.querySelectorAll<HTMLTextAreaElement>(
-          "[data-testid=chat-text]",
-        ),
-      ].some((field) => field.value.trim()) ||
-      !!this.querySelector("[data-testid=chat-option]:checked");
-    return answer ? "An answer to a question in Chat isn't" : "";
-  }
-  /** Reloads, after asking where something would be lost; answers with why it didn't. */
   private async reloadAsked() {
     if (this.connection.reloading) return;
-    const held = this.heldInChat();
-    if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
     return this.connection.reload();
   }
   private reload = async () => {
@@ -529,17 +459,13 @@ export class HubApp extends SignalWatcher(LitElement) {
         "[data-testid=composer-input]",
       );
     if (a && `${a.m}/${a.term}` === this.cursorFor) {
-      // A card's options are picked by their keys, and at a terminal agent of unknown status
-      // the field opens Screen: neither is for the cursor to decide.
-      if (!a.ask && (a.box || a.status !== "unknown")) {
-        if (!field) return;
-        // Not from where the reader has gone meanwhile.
-        const at = document.activeElement;
-        if (at === document.body || at === this.cursorFrom) {
-          field.focus();
-          field.setSelectionRange(field.value.length, field.value.length);
-          cameByItself(field);
-        }
+      if (!field) return;
+      // Not from where the reader has gone meanwhile.
+      const at = document.activeElement;
+      if (at === document.body || at === this.cursorFrom) {
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
+        cameByItself(field);
       }
     }
     this.cursorFor = "";
@@ -551,10 +477,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   }
   private navigate(path: string) {
-    this.dock = "";
-    this.hub.terminalInput = false;
     this.composerFocused = false;
-    this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
     this.changesOf = undefined;
@@ -656,10 +579,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     ].find((el) => el?.checkVisibility());
     target?.focus();
   }
-  private toggleDock() {
-    this.dock = this.dock === "keys" ? "" : "keys";
-    this.hub.terminalInput = this.dock === "keys";
-  }
   private entryVersion = -1;
   private stopHadFocus = false;
   /** Whose field, and what's in it. */
@@ -710,10 +629,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
     if (this.entryVersion !== this.hub.entryVersion) {
       this.entryVersion = this.hub.entryVersion;
-      this.dock = "";
-      this.hub.terminalInput = false;
       this.composerFocused = false;
-      this.feedbackPlaceholder = false;
       // What lies over a screen goes with it, by the browser's Back too.
       this.promptsOpen = false;
       this.healthOpen = false;
@@ -724,14 +640,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.terminalFor = undefined;
       this.newBox = false;
       this.media = undefined;
-      this.holdBusy = false;
-      this.holdFailed = "";
-      this.managerPending = undefined;
-      this.managerFailed = "";
-    }
-    if (this.hub.view !== "screen") {
-      this.dock = "";
-      this.hub.terminalInput = false;
     }
   }
   private resizeComposer(field: HTMLTextAreaElement) {
@@ -744,25 +652,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.composerValue = field.value;
     this.composerWidth = field.clientWidth;
   }
-  private key(key: Key, label: string) {
-    if (key === "ctrl+c") {
-      if (this.ctrlArmed) {
-        this.ctrlArmed = false;
-        clearTimeout(this.ctrlTimer);
-      } else {
-        this.ctrlArmed = true;
-        this.ctrlTimer = setTimeout(() => {
-          this.ctrlArmed = false;
-        }, 2000);
-        return;
-      }
-    }
-    this.hub.keypress(key, "keys", key === "ctrl+c" ? "^C" : label);
-  }
-  private chooseFilter(filter: ChatFilter, slot?: ChatSlot) {
-    const transcript = this.querySelector<HubTranscript>("hub-transcript");
-    transcript?.switchFilter(filter, slot);
-  }
   private dragEnter(event: DragEvent) {
     if (
       !matchMedia("(pointer: fine)").matches ||
@@ -770,8 +659,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     )
       return;
     event.preventDefault();
-    if (this.hub.route === newAgent || this.hub.chat.route || !this.hub.chat.on)
-      this.dragFiles = true;
+    this.dragFiles = true;
   }
   private dragLeave(event: DragEvent) {
     if (
@@ -794,7 +682,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         m.boxFiles.say(newDraft, startFiles(m).why);
     } else if (takesFiles(m, m.agent))
       m.boxFiles.add(m, m.draftKey, dropped(data));
-    else if (!m.agent?.box) m.chat.add([...data.files]);
     else if (boxOf(m, m.agent)?.kind !== "host")
       m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
   }
@@ -851,15 +738,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     e.preventDefault();
     rows.at(next < 0 ? -1 : next % rows.length)?.focus();
   }
-  private openChatSwitch = () => {
-    this.managerFailed = "";
-    this.promptsOpen = true;
-    void this.updateComplete.then(() =>
-      this.querySelector<HTMLButtonElement>(
-        "[data-testid=chat-switch]",
-      )?.focus(),
-    );
-  };
   private paste = (event: ClipboardEvent) => {
     const m = this.hub;
     if (!(event.target instanceof HTMLElement)) return;
@@ -876,29 +754,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       return;
     }
     if (!event.target.matches("[data-testid=composer-input]")) return;
-    if (!m.chat.route) {
-      const data = event.clipboardData;
-      if (!data || !m.agent?.box) return;
-      if (takesFiles(m, m.agent)) {
-        if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
-      } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
-        event.preventDefault();
-        m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
-      }
-      return;
+    const data = event.clipboardData;
+    if (!data || !m.agent?.box) return;
+    if (takesFiles(m, m.agent)) {
+      if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
+    } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
+      event.preventDefault();
+      m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
     }
-    const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (!images.length) return;
-    event.preventDefault();
-    const now = new Date().toTimeString().slice(0, 5);
-    this.hub.chat.add(
-      images.map(
-        (file) =>
-          new File([file], `Pasted image ${now}.png`, { type: file.type }),
-      ),
-    );
   };
   /** The keys of the command menu, at a desk. False for one that's the field's. */
   private recalled?: Recalled;
@@ -910,18 +773,11 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing)
       return;
     const m = this.hub;
-    if (!atDesk() || m.chat.route) return;
+    if (!atDesk()) return;
     const field = e.target as HTMLTextAreaElement,
       events = m.page?.events ?? [];
     // A message that failed wasn't said: it has Edit on its line, and no place in the order.
     const said = spoken(events, [
-      ...m.sends.flatMap((p) =>
-        p.request.kind === "text" &&
-        !(p.result?.state === "done" && p.result.outcome !== "delivered") &&
-        !echoCovered(p, m.page)
-          ? [p.request.payload.text]
-          : [],
-      ),
       ...m.boxSends.of(m.agent).flatMap((x) => {
         const echo = x.state?.promptUid;
         return boxTrouble(m, x) ||
@@ -1035,20 +891,8 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
-    const m = this.hub,
-      away =
-        m.view === "transcript" &&
-        m.page &&
-        m.chat.filter !== "chat" &&
-        !m.chatWithoutTranscript
-          ? m.away()
-          : undefined;
-    if (away)
-      return html`<p class="skeleton away-note">
-        ${awayLine(away, " · showing a saved copy")}
-      </p>`;
-    // A box is no machine: what says that its page is old is the hub's refusal.
-    return m.view === "transcript" && m.page && m.refusal
+    const m = this.hub;
+    return m.page && m.refusal
       ? html`<p class="skeleton away-note" role="status">
           ${m.refusal.replace(/\.$/, "")} · showing a saved copy
         </p>`
@@ -1058,13 +902,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       a = m.agent;
     if (!a) return nothing;
-    if (!m.composerShown)
-      return html`<div class="ended">
-        Transcript unavailable.
-        <button @click=${() => this.navigate("/history")}>
-          Open in History
-        </button>
-      </div>`;
     // As once the hub lists it as stopping: the turn's Stop goes, and nothing more is sent.
     const held = m.agentStops.underWay(a)
       ? "Can't send: the agent is stopping"
@@ -1100,7 +937,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       planOpen,
       behind: !!behind,
     });
-    const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
     // Stop stays in reach under what waits for it.
     const waitStop =
@@ -1117,38 +953,28 @@ export class HubApp extends SignalWatcher(LitElement) {
       stop: stopNote,
       waitStop,
       ...(whole && { whole }),
-      ...(chat && { chat }),
     });
     // An answer isn't held: it goes now or not at all.
-    const sendLabel = m.chat.route
-      ? m.online
-        ? "Send"
-        : "Hold"
-      : mode === "answer"
-        ? "Send"
-        : m.sendLabel;
-    const disabled = m.chat.route
-      ? (!m.draft.trim() && !m.chat.chips.length) ||
-        m.chat.chips.some((x) => x.state !== "ready")
-      : !!held ||
-        !m.key ||
-        (!m.draft.trim() && !files.length && !comments.length) ||
-        files.some((f) => f.state !== "ready") ||
-        (files.length > 0 && !takesFiles(m, a)) ||
-        tooManyFiles(m, files) ||
-        (comments.length > 0 &&
-          (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
-        // They stay for a hub that shows changes again.
-        changeRefused(m, changeBox(a.m), comments) ||
-        (mode === "answer" && !m.online) ||
-        (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
-        // It would only be dropped at the Stop: the draft stays.
-        behind === "written";
-    const model = !m.chat.route && takesModel(m, a);
+    const sendLabel = mode === "answer" ? "Send" : m.sendLabel;
+    const disabled =
+      !!held ||
+      !m.key ||
+      (!m.draft.trim() && !files.length && !comments.length) ||
+      files.some((f) => f.state !== "ready") ||
+      (files.length > 0 && !takesFiles(m, a)) ||
+      tooManyFiles(m, files) ||
+      (comments.length > 0 &&
+        (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
+      // They stay for a hub that shows changes again.
+      changeRefused(m, changeBox(a.m), comments) ||
+      (mode === "answer" && !m.online) ||
+      (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
+      // It would only be dropped at the Stop: the draft stays.
+      behind === "written";
+    const model = takesModel(m, a);
     // Closed where what's typed would answer an open question or plan.
     const rows =
       a.driver?.state === "live" &&
-      !m.chat.route &&
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
       // Nor over a message brought back, which would take the arrows that go on from it.
@@ -1174,22 +1000,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           a,
           stoppableAgent(m, a) ? () => this.stopAndResume(a) : undefined,
         )}
-        <hub-ask
-          ?hidden=${this.dock === "keys"}
-          @open-keys=${() => {
-            m.setView("screen");
-            this.dock = "keys";
-            m.terminalInput = true;
-          }}
-          .model=${m}
-          .composerFocused=${this.composerFocused}
-          @answer-feedback=${() => {
-            this.feedbackPlaceholder = true;
-            this.querySelector<HTMLTextAreaElement>(
-              "[data-testid=composer-input]",
-            )?.focus();
-          }}
-        ></hub-ask>
+        <hub-ask .model=${m} .composerFocused=${this.composerFocused}></hub-ask>
         ${
           a.driver?.userStopped && a.outcome === "unknown" && !lostTrack(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
@@ -1217,64 +1028,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                     <p>
                       <b>Cut off while it was working.</b> Some of the work may
                       be
-                      done.${
-                        // A box's agent goes on with a message, where one can resume it.
-                        !isBoxTarget(a.m)
-                          ? " Resume to go on."
-                          : resumeOffered(m, a)
-                            ? " Send a message to go on."
-                            : ""
-                      }
+                      done.${resumeOffered(m, a) ? " Send a message to go on." : ""}
                     </p>
-                    ${
-                      isBoxTarget(a.m)
-                        ? nothing
-                        : html`<button
-                            class="btn btn-primary"
-                            @click=${() => m.resumeAgent(a)}
-                          >
-                            Resume
-                          </button>`
-                    }
                   </div>`
                 : nothing
-        }
-        ${
-          this.dock === "keys"
-            ? html`${inputNotice(m, "keys")}
-                <div class="keypad" id="keypad" role="group" aria-label="Keys">
-                  ${(
-                    [
-                      ["Escape", "Esc"],
-                      ["Tab", "Tab"],
-                      ["shift+tab", "⇧Tab"],
-                      ["Backspace", "⌫"],
-                      ["ctrl+c", this.ctrlArmed ? "Tap ^C again" : "^C"],
-                      ["1", "1"],
-                      ["2", "2"],
-                      ["3", "3"],
-                      ["Up", "↑"],
-                      ["", ""],
-                      ["Enter", "Enter"],
-                      ["", ""],
-                      ["Left", "←"],
-                      ["Down", "↓"],
-                      ["Right", "→"],
-                    ] as [Key | "", string][]
-                  ).map(([key, label]) => {
-                    if (!key) return html`<span aria-hidden="true"></span>`;
-                    const interrupt = key === "Escape" || key === "ctrl+c";
-                    return html`<button
-                      data-once
-                      ?disabled=${!m.online || m.askLocked || (interrupt ? m.interruptPending : a.ask?.state === "unknown")}
-                      @click=${() => this.key(key, label)}
-                    >
-                      ${label}
-                    </button>`;
-                  })}
-                  ${!m.online ? html`<small>Keys need a live connection</small>` : nothing}
-                </div>`
-            : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
         ${resume ? refusalNote(resume) : nothing}
@@ -1318,7 +1075,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           }}
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
-            this.feedbackPlaceholder = false;
             // At a desk the click on Send leaves the cursor where the next words go. On a phone
             // the keyboard closing shows what happened.
             if (matchMedia("(pointer: fine)").matches)
@@ -1344,7 +1100,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             aria-autocomplete=${a.box ? "list" : "none"}
@@ -1355,7 +1111,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             @input=${(e: Event) => {
               const el = e.target as HTMLTextAreaElement;
               m.setDraft(el.value);
-              if (el.value) this.feedbackPlaceholder = false;
               this.resizeComposer(el);
             }}
             @blur=${() => {
@@ -1365,7 +1120,6 @@ export class HubApp extends SignalWatcher(LitElement) {
               this.composerFocused = true;
               if (matchMedia("(pointer: coarse)").matches)
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
-              if (a.status === "unknown" && !m.chat.route) m.setView("screen");
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (rows.length && this.commandKey(e, rows, marked, pick)) return;
@@ -1421,21 +1175,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                     >
                       ${line.text}
                     </p>`
-                  : line?.show === "chat"
+                  : line
                     ? html`<p
-                        class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
+                        class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${saysOnlyWhen(line.text) ? "composer-hint--when" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
                         id="composer-hint"
                       >
-                        <b>${line.chat.word}</b> · ${line.chat.text}
+                        ${hintWords(line.text)}
                       </p>`
-                    : line
-                      ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${saysOnlyWhen(line.text) ? "composer-hint--when" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
-                          id="composer-hint"
-                        >
-                          ${hintWords(line.text)}
-                        </p>`
-                      : nothing
+                    : nothing
           }
           <button
             type=${turn ? "button" : "submit"}
@@ -1456,15 +1203,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ${
               stopping
                 ? html`<span class="spinner"></span>`
-                : icon(
-                    turn
-                      ? "stop"
-                      : sendLabel === "Type"
-                        ? "term"
-                        : sendLabel === "Hold"
-                          ? "hold"
-                          : "send",
-                  )
+                : icon(turn ? "stop" : sendLabel === "Hold" ? "hold" : "send")
             }<span class="sr-only">${turn ? "Stop" : sendLabel}</span>
           </button>
           ${
@@ -1504,20 +1243,12 @@ export class HubApp extends SignalWatcher(LitElement) {
   private dropArea() {
     const m = this.hub,
       a = m.agent;
-    const limits = takesFiles(m, a) ? m.boxSupport?.attach : undefined;
-    const on = !!m.chat.route || !!limits;
+    if (!a?.box) return nothing;
+    const on = takesFiles(m, a) && !!m.boxSupport?.attach;
     return dropOverlay(
       on,
-      on
-        ? "Drop to attach"
-        : a?.box
-          ? "Can't send files"
-          : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`,
-      m.chat.route
-        ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message`
-        : a?.box
-          ? agentFiles(m, a).below
-          : "Turn on chat in ⋯ to send files",
+      on ? "Drop to attach" : "Can't send files",
+      agentFiles(m, a).below,
     );
   }
   /** The head's **‹**. Where the list has made way for a file it closes that, and says how many
@@ -1587,13 +1318,12 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (this.dragFiles) event.preventDefault();
       }}
       @drop=${this.drop}
-      @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
-      @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
-      @chat-file=${(event: CustomEvent<FileSelection>) => {
+      @attachment-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
+      @open-file=${(event: CustomEvent<FileSelection>) => {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
+      @open-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       .inert=${m.over && !this.beside}
     >
       <header class="conv-header">
@@ -1605,54 +1335,15 @@ export class HubApp extends SignalWatcher(LitElement) {
             ></span
           >
           <span class="meta"
-            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
           >
         </div>
-        <div
-          class="segmented"
-          role="group"
-          aria-label="View"
-          ?hidden=${!!box || !a}
-        >
-          <button
-            data-testid="view-transcript-desktop"
-            aria-pressed=${m.view === "transcript"}
-            @click=${() => {
-              this.dock = "";
-              m.setView("transcript");
-            }}
-          >
-            Transcript
-          </button>
-          <button
-            data-testid="view-screen-desktop"
-            aria-pressed=${m.view === "screen"}
-            @click=${() => m.setView("screen")}
-          >
-            Screen
-          </button>
-        </div>
-        <button
-          class="btn view-toggle"
-          ?hidden=${!!box || !a}
-          data-testid="view-screen"
-          aria-label="Screen"
-          title="Screen"
-          aria-pressed=${m.view === "screen"}
-          @click=${() => {
-            this.dock = "";
-            m.setView(m.view === "screen" ? "transcript" : "screen");
-          }}
-        >
-          ${icon("term")}
-        </button>
         <button
           class="icon-btn"
           aria-label="More"
           aria-haspopup="dialog"
           aria-expanded=${this.promptsOpen}
           @click=${() => {
-            this.managerFailed = "";
             this.promptsOpen = true;
           }}
         >
@@ -1671,14 +1362,10 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
       </header>
-      ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
+      ${this.strip()}
       <div class="conversation-body">
         ${this.dragFiles ? this.dropArea() : nothing}
-        <hub-transcript
-          ?hidden=${m.view !== "transcript"}
-          .model=${m}
-        ></hub-transcript
-        >${m.view === "screen" ? html`<hub-screen .model=${m} .keysOpen=${this.dock === "keys"} .toggleKeys=${() => this.toggleDock()}></hub-screen>` : nothing}
+        <hub-transcript .model=${m}></hub-transcript>
       </div>
       ${this.copyNote()}
       ${
@@ -1690,20 +1377,8 @@ export class HubApp extends SignalWatcher(LitElement) {
               ? this.continueDock()
               : html`<div class="ended">
                   <hub-ask
-                    ?hidden=${this.dock === "keys"}
-                    @open-keys=${() => {
-                      m.setView("screen");
-                      this.dock = "keys";
-                      m.terminalInput = true;
-                    }}
                     .model=${m}
                     .composerFocused=${this.composerFocused}
-                    @answer-feedback=${() => {
-                      this.feedbackPlaceholder = true;
-                      this.querySelector<HTMLTextAreaElement>(
-                        "[data-testid=composer-input]",
-                      )?.focus();
-                    }}
                   ></hub-ask
                   >${
                     // Only what the hub knows to have ended: one read from its files may still run.
@@ -1874,22 +1549,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       ></span
     >`;
   }
-  private managedMeta(a: Agent) {
-    if (a.managed?.away)
-      return html`<span class="managed">· manager away</span>`;
-    const by = a.managed?.by;
-    const manager =
-      by &&
-      this.hub.agents.find(
-        (agent) => agent.m === by.m && agent.term === by.term,
-      );
-    if (!manager)
-      return html`<span class="managed" title="Managed">· managed</span>`;
-    const label = manager.label || manager.name;
-    return html`<span class="managed" title=${`Managed by ${label}`}
-      >· managed <span class="by">by <bdi>${label}</bdi></span></span
-    >`;
-  }
   private emptyConversation() {
     // Its words wait for the list, or they'd change under the reader's eyes.
     if (!this.hub.ready && !this.hub.listed.length)
@@ -1971,17 +1630,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.querySelector<HubTranscript>("hub-transcript")?.scrollAt(
         was.at + log.getBoundingClientRect().top - was.top,
       );
-    // Its agent ended while the screen was up: nothing is there to show, and no toggle back.
-    const hub = this.hub;
-    if (
-      hub.view === "screen" &&
-      hub.ready &&
-      !hub.agent &&
-      /^\/[ac]\//.test(hub.route)
-    ) {
-      hub.setView("transcript");
-      this.requestUpdate();
-    }
     const turn =
       this.querySelector<HTMLElement>("[data-testid=composer-stop]")?.dataset
         .turn ?? "";
@@ -2072,11 +1720,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     const rows = searching
       ? m.history
       : m.history.filter((row) => !this.inList(row));
-    // Machines that aren't connected and have rows here that can't be opened. This computer's
-    // are mostly read from their files all the same.
-    const away = m.machines.filter(
-      (x) => x.state !== "up" && rows.some((row) => row.m === x.m && !row.open),
-    );
     return html`<div class="history-page">
       <label class="sr-only" for="history-search"
         >Search names and folders</label
@@ -2091,23 +1734,10 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       />
       ${!m.online ? html`<p>Search needs the hub.</p>` : nothing}
-      ${away.map((x) => {
-        const all = rows.every((row) => row.m !== x.m || !row.open);
-        const which = all ? "these" : "the greyed ones";
-        // This computer isn't named, and someone who doesn't use herdr would know nothing to do
-        // with its name.
-        return html`<p class="history-away" role="status">
-          ${
-            x.m === "local"
-              ? `${which[0]!.toUpperCase()}${which.slice(1)} can't be opened now.`
-              : `${x.label || x.m} isn't connected, so ${which} can't be opened now.`
-          }
-        </p>`;
-      })}
       ${
         rows.length
           ? html`<div class="history-rows">
-              ${rows.map((row) => this.pastRow(row, away))}
+              ${rows.map((row) => this.pastRow(row))}
             </div>`
           : // Offline nothing can be searched: only the line above says so, also of a search
             // that found nothing before. And nothing is said to be missing while there is more.
@@ -2156,20 +1786,16 @@ export class HubApp extends SignalWatcher(LitElement) {
       ? this.hub.agents.find((a) => a.m === row.m && a.term === row.term)
       : undefined;
   }
-  /** Whether the list of agents shows this row's conversation: a box or host agent's, running or
-   * not, and a terminal's while it runs. A running one of no listed agent isn't shown there. */
+  /** Conversations of agents already in the list need no second row in History. */
   private inList(row: HistoryRow) {
     const agent = this.rowAgent(row);
-    return isBoxTarget(row.m)
-      ? !!agent && !agent.removed
-      : row.live &&
-          this.hub.agents.some((a) => a.m === row.m && a.term === row.term);
+    return !!agent && !agent.removed;
   }
   /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
-  private pastRow(row: HistoryRow, away: Machine[]) {
+  private pastRow(row: HistoryRow) {
     const m = this.hub;
     const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
-    // A box or host agent that the hub still has is opened as itself, where Resume is.
+    // A box or host agent that the hub still has is opened as itself.
     const agent = this.rowAgent(row);
     const running = agent
       ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
@@ -2180,7 +1806,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
-      class=${`row history-row ${!row.open && away.some((x) => x.m === row.m) ? "stale" : ""}`}
+      class="row history-row"
       @click=${() => this.navigate(row.live || agent ? `/a/${row.m}/${row.term}` : `/c/${row.m}/${row.key}`)}
     >
       <span class="row-name"
@@ -2192,128 +1818,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         ></span
       >
     </button>`;
-  }
-  private async setHold(clear = false) {
-    const model = this.hub;
-    const agent = model.agent;
-    if (
-      !agent?.capabilities?.hold ||
-      agent.approvals?.processUnavailable ||
-      !model.online ||
-      agent.stale ||
-      this.holdBusy
-    )
-      return;
-    this.holdBusy = true;
-    this.holdFailed = "";
-    const entryVersion = model.entryVersion;
-    const result = await model.askRequest({
-      t: "approvals.set",
-      id: model.id(),
-      m: agent.m,
-      term: agent.term,
-      hold: clear ? null : !agent.approvals?.hold,
-    });
-    if (model.entryVersion !== entryVersion) return;
-    this.holdBusy = false;
-    this.holdFailed =
-      result?.t === "err" && result.code === "approval_process_unavailable"
-        ? "Agent process unavailable"
-        : result?.t === "ok"
-          ? ""
-          : "Failed";
-  }
-  private async setManager(select: HTMLSelectElement, by?: AgentRef) {
-    const m = this.hub;
-    const agent = m.agent;
-    if (!agent || !m.online || agent.stale || this.managerPending !== undefined)
-      return;
-    this.managerPending = select.value;
-    this.managerFailed = "";
-    const entryVersion = m.entryVersion;
-    const result = await m.askRequest({
-      t: "agent.manage",
-      id: m.id(),
-      m: agent.m,
-      term: agent.term,
-      ...(by ? { managed: true, by } : { managed: false }),
-    });
-    if (m.entryVersion !== entryVersion) return;
-    this.managerPending = undefined;
-    if (result?.t === "ok") {
-      this.promptsOpen = false;
-      return;
-    }
-    select.value = m.agent?.managed?.by ? agentKey(m.agent.managed.by) : "";
-    const code = result?.t === "err" ? result.code : "";
-    this.managerFailed =
-      code === "other_machine"
-        ? "Pick an agent on the same computer."
-        : code === "self"
-          ? "An agent can't manage itself."
-          : code === "cycle"
-            ? "They would end up managing each other."
-            : code === "unknown_manager"
-              ? "That agent isn't running."
-              : "Failed";
-  }
-  private managerPicker(agent: Agent) {
-    const m = this.hub;
-    const lookup = new Map(m.agents.map((a) => [agentKey(a), a]));
-    const label = (a: Agent) => a.label || a.name;
-    const candidates = m.listed
-      .filter(
-        (a) =>
-          a.m === agent.m &&
-          a.box?.box === agent.box?.box &&
-          !a.stale &&
-          !a.outcome &&
-          !managerChainIncludes(lookup, a, agent),
-      )
-      .sort((a, b) =>
-        label(a).localeCompare(label(b), undefined, { sensitivity: "base" }),
-      );
-    const current = agent.managed?.by ? agentKey(agent.managed.by) : "";
-    const manager = current && candidates.find((a) => agentKey(a) === current);
-    const busy = this.managerPending !== undefined;
-    const selected = this.managerPending ?? current;
-    const explanation =
-      agent.managed?.away || (current && !manager)
-        ? `Its manager isn't running. After a minute away, ${agent.name} counts as yours again until it's back.`
-        : manager
-          ? `${label(manager)} watches ${agent.name}. It stays out of Needs you and only pushes chat. They can message each other.`
-          : `Pick an agent to watch ${agent.name}. A managed agent leaves Needs you and only pushes chat.`;
-    return html`<div class="manager-row">
-      <label class="label" for="manager-select">Managed by</label>
-      <select
-        id="manager-select"
-        data-testid="manager-select"
-        aria-describedby="manager-explain"
-        aria-busy=${busy}
-        ?disabled=${!m.online || agent.stale || busy}
-        .value=${live(selected)}
-        @change=${(event: Event) => {
-          const select = event.currentTarget as HTMLSelectElement;
-          const candidate = lookup.get(select.value);
-          if (!select.value || candidate)
-            void this.setManager(
-              select,
-              candidate && { m: candidate.m, term: candidate.term },
-            );
-        }}
-      >
-        <option value="" ?selected=${selected === ""}>Nobody (yours)</option>
-        ${candidates.map((a) => {
-          const key = agentKey(a);
-          return html`<option value=${key} ?selected=${selected === key}>
-            ${label(a)}
-          </option>`;
-        })}
-        ${current && !manager ? html`<option value=${current} ?selected=${selected === current} disabled>Not running</option>` : nothing}
-      </select>
-      <span class="explain" id="manager-explain">${explanation}</span>
-      ${this.managerFailed ? html`<span class="switch-status switch-status--danger" role="status" data-testid="manager-status">${this.managerFailed}</span>` : nothing}
-    </div>`;
   }
   /** Open for the agent on screen, for as long as its model can be changed. */
   private modelPicker() {
@@ -2360,11 +1864,11 @@ export class HubApp extends SignalWatcher(LitElement) {
       .m=${a.m}
       .term=${a.term}
       .chip=${open.chip}
-      @chat-file=${(event: CustomEvent<FileSelection>) => {
+      @open-file=${(event: CustomEvent<FileSelection>) => {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
+      @open-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       @close=${() => (this.commentsFor = undefined)}
     ></hub-comments-sheet>`;
   }
@@ -2387,7 +1891,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         aria-modal="true"
         tabindex="-1"
         aria-label=${this.healthOpen ? "Connection details" : "Conversation"}
-        class=${this.healthOpen ? "sheet" : "sheet chat-sheet"}
+        class=${this.healthOpen ? "sheet" : "sheet agent-menu"}
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
           if (!this.healthOpen) this.menuKeys(e);
@@ -2399,13 +1903,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       >
         <div class="sheet-handle"></div>
-        ${
-          !this.healthOpen && m.agent?.chat
-            ? html`<div class="chat-sheet-head">
-                <span><bdi>${m.agent.label || m.agent.name}</bdi></span>
-              </div>`
-            : nothing
-        }
         <button
           class="sheet-close icon-button"
           aria-label="Close dialog"
@@ -2445,7 +1942,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}${this.workRow()}
+            : html`${this.workRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2469,50 +1966,10 @@ export class HubApp extends SignalWatcher(LitElement) {
                         <span class="prompt-words"
                           >${e.kind === "user" && e.from ? (sender(e.from) ? html`← <bdi>${sender(e.from)}</bdi>: ` : "Sender unknown: ") : nothing}${"text" in e ? e.text : "Prompt"}</span
                         >
-                        ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
                       </button>`;
                     })}
                   </div>
                 </section>
-                ${
-                  // Box agents start in the mode that doesn't ask, and noclip can't answer a box
-                  // agent's approvals yet (Questions in the first slice), so the switch would do
-                  // nothing. It comes back with answers, in the second slice.
-                  m.agent?.capabilities?.hold && !m.agent.box
-                    ? html`<button
-                          type="button"
-                          class="switch-row"
-                          role="switch"
-                          data-testid="hold-switch"
-                          aria-checked=${!!m.agent.approvals?.hold}
-                          aria-busy=${this.holdBusy}
-                          aria-disabled=${!m.online || m.agent.stale || m.agent.approvals?.processUnavailable || this.holdBusy}
-                          @click=${() => void this.setHold()}
-                        >
-                          <span class="label">Hold approvals for noclip</span
-                          ><span class="switch" aria-hidden="true"></span>
-                          <span class="explain"
-                            >${m.agent.name}’s command approvals wait up to 10
-                            minutes for your
-                            devices.${m.agent.capabilities.holdShowsDialog ? ` ${m.agent.harnessName ?? "The agent"} may show a dialog during the hold.` : ""}${m.agent.approvals?.overridden ? html`<br />Overrides the ${m.agent.harnessName ?? "agent"} default (${m.agent.approvals.defaultHold ? "on" : "off"}).` : nothing}</span
-                          >
-                          ${this.holdFailed || m.agent.approvals?.processUnavailable ? html`<span class="switch-status switch-status--danger" role="status">${this.holdFailed || "Agent process unavailable"}</span>` : nothing}</button
-                        >${
-                          m.agent.approvals?.overridden
-                            ? html`<button
-                                type="button"
-                                class="btn btn-quiet"
-                                data-testid="hold-default"
-                                ?disabled=${!m.online || m.agent.stale || m.agent.approvals.processUnavailable || this.holdBusy}
-                                @click=${() => void this.setHold(true)}
-                              >
-                                Use the default
-                              </button>`
-                            : nothing
-                        }`
-                    : nothing
-                }
-                ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
                 ${this.sheetEnd()}`
         }
       </section>
@@ -2807,17 +2264,17 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-media-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
-      ></hub-chat-viewer
+      ></hub-media-viewer
       ><hub-files-view
         .model=${m}
         .place=${m.files}
         .covered=${!!m.file || !!m.change}
         @close=${() => m.closeOver()}
-        @chat-file=${(event: CustomEvent<FileSelection>) => {
+        @open-file=${(event: CustomEvent<FileSelection>) => {
           this.fileShown = event.detail;
           m.openFile(event.detail.link);
         }}

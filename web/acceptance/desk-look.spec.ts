@@ -1,3 +1,4 @@
+import { previewID } from "../shared/mock-boxes.ts";
 import { expect, test } from "../shared/browser-test.ts";
 import type { Locator, Page } from "../shared/browser-test.ts";
 
@@ -54,12 +55,13 @@ const shade = (part: Locator) =>
   });
 
 for (const query of ["", "&scenario=boxes"])
-  test(`nothing scrolls sideways, nor the page itself (${query || "machines"})`, async ({
+  test(`nothing scrolls sideways, nor the page itself (${query || "empty list"})`, async ({
     newPage,
   }) => {
     const page = await newPage(desk);
     await open(page, query);
     expect(await loose(page)).toEqual([]);
+    if (!query) await open(page, "&scenario=box-host-mixed");
     await page.locator(".machine-groups [data-agent]").first().click();
     await expect(page.locator(".composer")).toBeVisible();
     expect(await loose(page)).toEqual([]);
@@ -122,7 +124,7 @@ for (const colorScheme of ["light", "dark"] as const)
   }) => {
     const page = await newPage({ ...desk, colorScheme });
     await open(page, "&scenario=boxes");
-    const claude = row(page, "local/web-claude");
+    const claude = row(page, `${previewID("web-claude")}`);
     for (const part of [
       claude,
       page.locator(".box-head button.group-h").first(),
@@ -185,8 +187,8 @@ for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
     };
     // The first has a conversation longer than the window, the second a short one with a question.
     for (const path of [
-      "/a/local/claude?mock=1&scenario=long",
-      "/a/local/api-claude?mock=1&scenario=boxes",
+      "/a/box:host/a-2-idle?mock=1&scenario=host-long",
+      `/a/${previewID("api-claude")}?mock=1&scenario=boxes`,
     ]) {
       await page.goto(path);
       await expect(page.locator(".col").first()).toBeVisible();
@@ -204,7 +206,7 @@ for (const width of [360, 600, 768, 899, 901, 1106, 1440, 1920])
 
 test("every field shows that the cursor is in it", async ({ newPage }) => {
   const page = await newPage(desk);
-  await page.goto("/a/local/api-claude?mock=1&scenario=boxes");
+  await page.goto(`/a/${previewID("api-claude")}?mock=1&scenario=boxes`);
   const answer = page.locator(".opt .answer");
   const line = (part: Locator) =>
     part.evaluate((el) => getComputedStyle(el).borderTopColor);
@@ -233,7 +235,7 @@ test("a button over the text stays solid under the pointer", async ({
   newPage,
 }) => {
   const page = await newPage(desk);
-  await page.goto("/a/local/claude?mock=1&scenario=long");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-long");
   const log = page.getByTestId("transcript");
   await expect(log).toBeVisible();
   await expect
@@ -262,7 +264,7 @@ test("a button over the text stays solid under the pointer", async ({
 test("a narrow window holds the steps' rows whole", async ({ newPage }) => {
   for (const width of [320, 390, 480, 1106]) {
     const page = await newPage({ viewport: { width, height: 723 } });
-    await page.goto("/a/local/claude?mock=1&scenario=long");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-long");
     const log = page.getByTestId("transcript");
     await expect(log.locator(".step").last()).toBeVisible();
     expect(
@@ -277,14 +279,16 @@ for (const width of [900, 1106])
     newPage,
   }) => {
     const page = await newPage({ ...desk, viewport: { width, height: 723 } });
-    await open(page, "");
+    await open(page, "&scenario=box-agent-question");
     const button = page.locator(".desktop-empty .btn");
     const box = async (part: Locator) => {
       const { x, width } = (await part.boundingBox())!;
       return { left: x, right: x + width, middle: x + width / 2 };
     };
     const target = await page.evaluate(() => {
-      const waits = window.__mockHub!.inspect().agents.filter((a) => a.ask);
+      const waits = window
+        .__mockHub!.inspect()
+        .agents.filter((a) => a.questions?.length);
       return waits.map(({ m, term }) => ({ m, term }));
     });
     for (const name of [

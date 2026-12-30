@@ -9,12 +9,10 @@ const size = { width: 390, height: 844 };
 
 async function open(newPage: (o: object) => Promise<Page>, touch = true) {
   const page = await newPage({ viewport: size, hasTouch: touch });
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  await expect(page.locator(".chat--ask")).toHaveCount(1);
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "builder", "working"),
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
   );
-  await expect(page.getByTestId("stop")).toBeVisible();
+  await expect(page.getByTestId("composer-stop")).toBeVisible();
   // Stop takes no press for the first 600 ms of work.
   await page.waitForTimeout(650);
   return page;
@@ -24,16 +22,10 @@ async function open(newPage: (o: object) => Promise<Page>, touch = true) {
 const acted = (page: Page) =>
   page.evaluate(() => {
     const hub = window.__mockHub!.inspect();
-    return [
-      ...hub.sends.map((s) => s.request.kind),
-      ...hub.chatRequests.map((r) => r.t),
-      ...[...document.querySelectorAll(".chat-answer-receipt")].map(
-        () => "chat.answer",
-      ),
-    ].filter((kind) => kind !== "chat.read");
+    return [...hub.sends.map((s) => s.request.kind)];
   });
 
-const fields = ["composer-input", "chat-text"] as const;
+const fields = ["composer-input"] as const;
 /** How far in from the field's left the two taps are. */
 const places = [
   ["right", (width: number) => width - 30],
@@ -84,12 +76,6 @@ for (const id of fields)
       }
       expect(bad, "keyboard height: what the second tap did").toEqual([]);
       // Not for want of anything to hit.
-      if (id === "chat-text" && where === "right")
-        expect([...reached]).toEqual(
-          expect.arrayContaining(["stop", "composer-send"]),
-        );
-      if (id === "chat-text" && where === "middle right")
-        expect([...reached]).toContain("Cancel");
       if (id === "composer-input" && where === "right")
         expect([...reached]).toContain("composer-send");
     });
@@ -100,21 +86,25 @@ for (const touch of [true, false]) {
     touch ? page.getByTestId(id).tap() : page.getByTestId(id).click();
 
   for (const id of fields)
-    test(`Stop works at once after typing in ${id}, by ${by}`, async ({
+    test(`Send works at once after typing in ${id}, by ${by}`, async ({
       newPage,
     }) => {
       const page = await open(newPage, touch);
       await press(page, id);
       await page.keyboard.type("hold on");
-      await press(page, "stop");
-      await expect.poll(() => acted(page)).toEqual(["interrupt"]);
+      await press(page, "composer-send");
+      await expect.poll(() => acted(page)).toEqual(["text"]);
     });
 
-  test(`Stop works at once after Send, by ${by}`, async ({ newPage }) => {
+  test(`Stop works when it reappears after Send, by ${by}`, async ({
+    newPage,
+  }) => {
     const page = await open(newPage, touch);
     await page.getByTestId("composer-input").fill("one more thing");
     await press(page, "composer-send");
-    await press(page, "stop");
+    await expect(page.getByTestId("composer-stop")).toBeVisible();
+    await page.waitForTimeout(650);
+    await press(page, "composer-stop");
     await expect.poll(async () => (await acted(page)).length).toBe(2);
     expect(await acted(page)).toContain("interrupt");
   });
@@ -124,7 +114,7 @@ test("Stop counts though the transcript moves under the finger", async ({
   newPage,
 }) => {
   const page = await open(newPage, false);
-  const box = (await page.getByTestId("stop").boundingBox())!;
+  const box = (await page.getByTestId("composer-stop").boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.getByTestId("transcript").evaluate((el) => {
@@ -137,7 +127,7 @@ test("Stop counts though the transcript moves under the finger", async ({
 
 test("Stop still works by keyboard", async ({ newPage }) => {
   const page = await open(newPage, false);
-  await page.getByTestId("stop").focus();
+  await page.getByTestId("composer-stop").focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => acted(page)).toEqual(["interrupt"]);
 });

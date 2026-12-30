@@ -10,17 +10,6 @@ import (
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\\\-_]")
 
-var doorbell = regexp.MustCompile(`^\[(noclip|hub)\] \d+ new messages? from .{1,400}\. Read (it|them) with: .+ msg inbox$`)
-
-// Doorbell classifies a complete channel notice, including historical framing.
-func Doorbell(text string) *Notice {
-	text = strings.TrimSpace(StripANSI(text))
-	if !doorbell.MatchString(text) {
-		return nil
-	}
-	return &Notice{Code: "channel", Clip: Clip{Text: text}}
-}
-
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
 func Head(s string, n int) string {
 	if len(s) <= n {

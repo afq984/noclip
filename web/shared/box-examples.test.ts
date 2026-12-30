@@ -32,18 +32,10 @@ type Example = {
   /** The list after the last restart. */
   restarted?: Box[];
 };
-const read = (path: string): unknown =>
-  JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
-const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "asks", "screens", "fetch"].map((name) => [
-    name,
-    read(`./fixtures/${name}.json`),
-  ]),
-) as unknown as Fixtures;
-const { harnesses, examples } = read("./testdata/box-examples.json") as {
-  harnesses: BoxHarness[];
-  examples: Example[];
-};
+const read = (path: string): unknown => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+const fixtures = Object.fromEntries(["agents", "claude", "codex", "fetch"]
+  .map((name) => [name, read(`./fixtures/${name}.json`)])) as unknown as Fixtures;
+const { harnesses, examples } = read("./testdata/box-examples.json") as { harnesses: BoxHarness[]; examples: Example[] };
 const settle = () => new Promise<void>((r) => setImmediate(r));
 
 for (const e of examples)

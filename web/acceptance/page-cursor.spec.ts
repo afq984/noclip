@@ -12,7 +12,7 @@ for (const [button, name] of [
   test(`Escape from ${name} goes back into the message field`, async ({
     page,
   }) => {
-    await page.goto("/a/local/claude?mock=1");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
     await expect(page.getByTestId("app-ready")).toBeVisible();
     const field = page.getByTestId("composer-input");
     const opener = page
@@ -44,20 +44,20 @@ for (const [button, name] of [
 test("a page left for another agent forgets where the cursor was", async ({
   page,
 }) => {
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const list = page.getByTestId("agents-list");
   const opener = list.getByRole("button", { name: "Settings", exact: true });
   const settings = page.getByRole("region", { name: "Settings" });
   const row = (agent: string) =>
-    list.locator(`.machine-groups [data-agent="${agent}"]`);
+    list.locator(`[data-testid="agent-row"][data-agent="${agent}"]`).first();
   await page.getByTestId("composer-input").focus();
   await opener.click();
   await expect(settings).toBeVisible();
-  await row("local/live").click();
+  await row("box:host/a-6-working").click();
   await expect(settings).toHaveCount(0);
-  await row("local/claude").click();
-  await expect(page.locator(".conv-header")).toContainText("claude");
+  await row("box:host/a-2-idle").click();
+  await expect(page).toHaveURL(/a-2-idle/);
   // By keyboard: the cursor wasn't in the field this time.
   await opener.focus();
   await page.keyboard.press("Enter");

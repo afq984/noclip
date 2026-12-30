@@ -1,5 +1,3 @@
-import type { FilePosition } from "../shared/chat.ts";
-
 export interface FileOccurrence {
   start: number;
   end: number;
@@ -10,7 +8,6 @@ export interface FileOccurrence {
 const scheme = /^[a-z][a-z0-9+.-]*:/i;
 const nonFileScheme = /^(?:https?|mailto|data|javascript|vbscript):/i;
 const suffix = /:([0-9]+)(?::([0-9]+))?$/;
-const hashLine = /^L([0-9]+)(?:-L([0-9]+))?$/;
 
 function isFile(target: string) {
   if (
@@ -24,66 +21,6 @@ function isFile(target: string) {
   const path = target.split(/[?#]/, 1)[0]!;
   const position = suffix.exec(path);
   return !!position && !scheme.test(path.slice(0, position.index));
-}
-
-function number(raw: string) {
-  const n = Number(raw);
-  if (n < 1 || n > 0x7fffffff) throw new Error("Invalid line or column");
-  return n;
-}
-
-function unescapeTarget(s: string) {
-  const text = decodeURIComponent(s);
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(text))
-    throw new Error("Control character in file link");
-  return text;
-}
-
-// Whether the written destination can have a record. The coordinator's record
-// supplies the actual absolute path and position to the viewer.
-export function parseFileTarget(
-  target: string,
-): { path: string; position: FilePosition } | undefined {
-  try {
-    if (!isFile(target) || target.includes("?")) return undefined;
-    const hash = target.indexOf("#");
-    let path = hash < 0 ? target : target.slice(0, hash);
-    const position: FilePosition = {};
-    if (/^file:/i.test(path)) {
-      path = path.slice(5);
-      if (!path.startsWith("/")) return undefined;
-      if (path.startsWith("//")) {
-        const slash = path.indexOf("/", 2);
-        if (slash < 0 || !/^(?:localhost)?$/i.test(path.slice(2, slash)))
-          return undefined;
-        path = path.slice(slash);
-      }
-    }
-    if (hash < 0) {
-      const match = suffix.exec(path);
-      if (match) {
-        position.line = number(match[1]!);
-        if (match[2]) position.column = number(match[2]);
-        path = path.slice(0, match.index);
-      }
-    } else {
-      const fragment = target.slice(hash + 1);
-      const match = hashLine.exec(fragment);
-      if (match) {
-        position.line = number(match[1]!);
-        if (match[2]) {
-          position.endLine = number(match[2]);
-          if (position.endLine < position.line) return undefined;
-        }
-      } else {
-        position.heading = unescapeTarget(fragment);
-        if (!position.heading) return undefined;
-      }
-    }
-    return path ? { path: unescapeTarget(path), position } : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 const space = (ch: string) => /\s/.test(ch);
@@ -337,18 +274,6 @@ export function closesFileFence(
   next: ReturnType<typeof readFileFence>,
 ) {
   return next?.mark.startsWith(fence) && !next.rest.trim();
-}
-
-export async function fileOccurrenceDigest({
-  start,
-  end,
-  target,
-}: FileOccurrence) {
-  const bytes = new TextEncoder().encode(`${start}:${end}:${target}`);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 // Keep this bounded scanner in step with internal/filelink/markdown.go. Code

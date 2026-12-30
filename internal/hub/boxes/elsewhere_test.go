@@ -123,7 +123,7 @@ func (f *fleet) filesAt(t *testing.T, at time.Time, session, typ, entrypoint, te
 // both is what the records say that an agent doesn't know, and nothing if it does.
 func (f *fleet) both(t *testing.T, agent string) (said string) {
 	t.Helper()
-	all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false })
+	all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(string, string) (hub.Agent, bool) { return hub.Agent{}, false })
 	check(t, errors.Join(bad, err))
 	for _, a := range all {
 		if a.Term == agent && a.Elsewhere != nil {
@@ -395,9 +395,9 @@ func TestElsewhereBoth(t *testing.T) {
 	var list []hub.Agent
 	lists := func() (got *hub.BoxElsewhere) {
 		t.Helper()
-		all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(_, term string) (hub.Agent, bool, bool) {
+		all, bad, err := Agents(t.Context(), f.db, launch.HostID, func(_, term string) (hub.Agent, bool) {
 			i := slices.IndexFunc(list, func(a hub.Agent) bool { return a.Term == term })
-			return append(list, hub.Agent{})[max(i, 0)], i >= 0, true
+			return append(list, hub.Agent{})[max(i, 0)], i >= 0
 		})
 		check(t, errors.Join(bad, err))
 		list = all

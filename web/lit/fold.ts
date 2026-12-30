@@ -84,8 +84,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
     if (e.kind === "result") results.set(e.callId, e);
     else if (e.kind === "call") calls.set(e.callId, e);
   /** Whether a call, with its result, may be out of sight: not what was said between the two. */
-  const step = (call: Call) =>
-    !ownRow(call) && !results.get(call.callId)?.channel;
+  const step = (call: Call) => !ownRow(call);
   const hideable = (e: TranscriptEvent) => {
     switch (e.kind) {
       case "thinking":
@@ -94,7 +93,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
         return step(e);
       case "result": {
         const call = calls.get(e.callId);
-        return !e.channel && (!call || step(call));
+        return !call || step(call);
       }
       case "text":
         return !e.toUser && !answered.has(e.id) && remark(e);
@@ -280,11 +279,8 @@ export function folds(
     thinkingHidden: boolean;
     /** Whether the conversation has more before these events. */
     earlier: boolean;
-    /** Whether the times say how long it worked: a terminal agent's wait for a permission
-     * isn't recorded. */
+    /** Whether the times record how long the agent worked. */
     timed: boolean;
-    /** The events a chat message stands at, which stay. */
-    cards?: ReadonlyMap<string, unknown> | undefined;
   },
 ): Folds {
   const found: Folds = {
@@ -311,7 +307,6 @@ export function folds(
     const hides = new Set(
       s.hides.filter(
         (e) =>
-          !now.cards?.has(e.id) &&
           !((e.kind === "call" || e.kind === "result") && still.has(e.callId)),
       ),
     );

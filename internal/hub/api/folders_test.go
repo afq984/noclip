@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
@@ -34,7 +33,7 @@ func TestFolderRequests(t *testing.T) {
 	check(t, os.Mkdir(home+"/.hidden", 0700))
 	check(t, os.Mkdir(home+"/bad\n", 0700))
 	check(t, os.WriteFile(home+"/file", nil, 0600))
-	f.s.Boxes = &Boxes{Files: &fileview.Pool{}, Folders: boxes.NewFolderBrowser(f.s.Store, home, t.TempDir(), t.TempDir(), t.TempDir())}
+	f.s.Boxes = &Boxes{Files: (&HostFiles{}).Open, Folders: boxes.NewFolderBrowser(f.s.Store, home, t.TempDir(), t.TempDir(), t.TempDir())}
 	c, welcome := connectWelcome(t, f)
 	if !strings.Contains(string(welcome["boxes"]), `"folders":true`) || !strings.Contains(string(welcome["boxes"]), `"browse":true`) {
 		t.Fatal(string(welcome["boxes"]))

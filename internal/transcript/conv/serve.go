@@ -1,11 +1,8 @@
 package conv
 
-// What a transcript request reads and answers, for a coordinator and for the hub
-// reading its own computer.
-
 import (
 	"context"
-	"encoding/json"
+
 	"fmt"
 
 	"github.com/afq984/noclip/internal/transcript"
@@ -17,9 +14,9 @@ type OpenReply struct {
 	Liveness Liveness `json:"liveness"`
 }
 
-// OpenStream is transcript.open, once the request names its pane.
+// OpenStream resolves a key or a tool call to its conversation.
 func (r Resolver) OpenStream(ctx context.Context, req OpenRequest) (OpenReply, error) {
-	loc := r.Open(ctx, req)
+	loc := r.Open(req)
 	out := OpenReply{Liveness: loc.Liveness}
 	if loc.Key != "" && loc.Liveness.State != "stale" {
 		header, e := r.Service(loc).Header()
@@ -31,22 +28,19 @@ func (r Resolver) OpenStream(ctx context.Context, req OpenRequest) (OpenReply, e
 	return out, nil
 }
 
-// Read is transcript.read.
-func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p struct {
-		Key    string             `json:"key"`
-		Mode   string             `json:"mode"`
-		Cursor *transcript.Cursor `json:"cursor"`
-		Before *transcript.Pos    `json:"before"`
-		Budget Budget             `json:"budget"`
-	}
-	if e := json.Unmarshal(raw, &p); e != nil {
-		return nil, e
-	}
+type ReadRequest struct {
+	Key    string
+	Mode   string
+	Cursor *transcript.Cursor
+	Before *transcript.Pos
+	Budget Budget
+}
+
+func (r Resolver) Read(ctx context.Context, p ReadRequest) (Reply, error) {
 	if _, e := transcript.ParseKey(p.Key); e != nil {
-		return nil, e
+		return Reply{}, e
 	}
-	loc, _ := r.Lookup(ctx, p.Key)
+	loc := r.ByKey(p.Key)
 	svc := r.Service(loc)
 	svc.ctx = ctx
 	if svc.Path == "" {
@@ -60,7 +54,7 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 			out.Subagent = svc.self()
 			return out, nil
 		}
-		return nil, fmt.Errorf("transcript unavailable")
+		return Reply{}, fmt.Errorf("transcript unavailable")
 	}
 	switch p.Mode {
 	case "tail":
@@ -74,27 +68,24 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 			return svc.Before(*p.Before, p.Budget)
 		}
 	}
-	return nil, fmt.Errorf("read requires mode and matching position")
+	return Reply{}, fmt.Errorf("read requires mode and matching position")
 }
 
-// FetchRequest is transcript.fetch.
-func (r Resolver) FetchRequest(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p struct {
-		Key           string `json:"key"`
-		Handle        string `json:"handle"`
-		Offset        int    `json:"offset"`
-		Limit         int    `json:"limit"`
-		EnvelopeBytes int    `json:"envelopeBytes"`
-	}
-	if e := json.Unmarshal(raw, &p); e != nil {
-		return nil, e
-	}
+type FetchRequest struct {
+	Key           string
+	Handle        string
+	Offset        int
+	Limit         int
+	EnvelopeBytes int
+}
+
+func (r Resolver) FetchRequest(ctx context.Context, p FetchRequest) (FetchReply, error) {
 	if _, e := transcript.ParseKey(p.Key); e != nil {
-		return nil, e
+		return FetchReply{}, e
 	}
 	loc := r.ByKey(p.Key)
 	if loc.Path == "" {
-		return nil, fmt.Errorf("transcript unavailable")
+		return FetchReply{}, fmt.Errorf("transcript unavailable")
 	}
 	svc := r.Service(loc)
 	svc.ctx = ctx

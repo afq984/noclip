@@ -80,30 +80,6 @@ for (const size of sizes) {
       .toBeLessThan(2);
   });
 
-  test(`Latest and the question's button have a place each, ${size.name}`, async ({
-    newPage,
-  }) => {
-    const page = await opened(newPage, size);
-    await page.goto("/a/local/builder?mock=1&scenario=chat");
-    const latest = page.getByTestId("jump-latest"),
-      ask = page.getByTestId("chat-jump");
-    await expect.poll(() => top(page)).toBeGreaterThan(100);
-    await scrollUp(page, 2000);
-    await expect(ask).toHaveCount(1);
-    await expect(latest).toHaveCount(1);
-    const upper = await placed(page, ask),
-      lower = await placed(page, latest);
-    expect(upper.y + upper.height).toBeLessThanOrEqual(lower.y);
-    await press(page, upper);
-    // The question is there now, and Latest hasn't moved into the place just pressed.
-    await expect(ask).toHaveCount(0);
-    if (await latest.count()) expect(await placed(page, latest)).toEqual(lower);
-    await scrollUp(page, 2000);
-    await expect(latest).toHaveCount(1);
-    await press(page, await placed(page, latest));
-    await expect(latest).toHaveCount(0);
-  });
-
   test(`every kind of step has its picture first and its arrow at the end, ${size.name}`, async ({
     newPage,
   }) => {
@@ -186,28 +162,6 @@ for (const size of sizes) {
       tools.length + 1 + 1 + notices.length + 1 + 1 + 3,
     );
     await atTheEnd(rows);
-    // A patch in a question for approval lists its files the same way.
-    await page.goto("/a/devbox/permission?mock=1&scenario=exact-bash");
-    await expect(page.getByTestId("ask-card")).toBeVisible();
-    await page.evaluate(() =>
-      window.__mockHub!.patchAsk({
-        tool: { name: "apply_patch", kind: "codex_patch" },
-        input: {
-          files: [
-            { path: "a.ts", op: "modify", added: 1, removed: 0, hunks: [] },
-            { path: "b.ts", op: "delete", added: 0, removed: 1, hunks: [] },
-          ],
-        },
-      }),
-    );
-    const files = page.getByTestId("ask-card").locator(".step");
-    await expect(files).toHaveCount(2);
-    await atTheEnd(files);
-    // What agents write to each other.
-    await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states");
-    const messages = page.getByTestId("transcript").locator(".step--msg");
-    await expect(messages.first()).toBeVisible();
-    await atTheEnd(messages);
   });
 }
 
@@ -362,10 +316,12 @@ for (const size of sizes) {
     newPage,
   }) => {
     const page = await opened(newPage, size);
-    await page.goto("/a/sandbox-2/unknown?mock=1");
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-later",
+    );
     const message = page
       .locator("hub-transcript [role=status]")
-      .filter({ hasText: "sandbox-2 isn't connected" });
+      .filter({ hasText: "can't show conversations with Codex" });
     await expect(message).toBeVisible();
     const said = (await message.boundingBox())!;
     const field = (await page.locator(".composer").boundingBox())!;
@@ -400,65 +356,6 @@ for (const size of sizes) {
     );
   });
 }
-
-test("the question's button doesn't stay after Screen with its card in sight", async ({
-  page,
-}) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      document.querySelector("hub-transcript")!.model.setView(view);
-    }, view);
-  const ask = page.getByTestId("chat-jump");
-  await expect(page.locator("[data-chat-msg]").first()).toBeAttached();
-  await page.waitForTimeout(500);
-  await expect(ask).toHaveCount(0);
-  await view("screen");
-  // Something that draws the transcript while it's out of sight.
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "builder", "working"),
-  );
-  await page.waitForTimeout(200);
-  await view("transcript");
-  await page.waitForTimeout(200);
-  await expect(ask).toHaveCount(0);
-});
-
-test("a question asked under Screen has its button once back", async ({
-  page,
-}) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      document.querySelector("hub-transcript")!.model.setView(view);
-    }, view);
-  const ask = page.getByTestId("chat-jump"),
-    log = page.getByTestId("transcript");
-  await expect(page.locator("[data-chat-msg]").first()).toBeAttached();
-  await page.waitForTimeout(500);
-  // Not asked yet, and the reader far above where its card stands.
-  const question = await page.evaluate(() => {
-    const { agent } = document.querySelector("hub-transcript")!.model;
-    const question = agent!.chatQuestion;
-    window.__mockHub!.patchAgent("local", "builder", {
-      chatQuestion: undefined,
-    } as never);
-    return question;
-  });
-  await log.evaluate((el) => (el.scrollTop = 0));
-  await page.waitForTimeout(200);
-  await view("screen");
-  await page.evaluate(
-    (chatQuestion) =>
-      window.__mockHub!.patchAgent("local", "builder", {
-        chatQuestion,
-      } as never),
-    question,
-  );
-  await page.waitForTimeout(200);
-  await view("transcript");
-  await expect(ask).toHaveCount(1);
-});
 
 for (const size of sizes) {
   test(`a change's line numbers stay whole, ${size.name}`, async ({
@@ -1247,3 +1144,165 @@ for (const size of sizes) {
     );
   });
 }
+
+test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and failure count", async ({
+  page,
+}) => {
+  const tools = [
+    "exec",
+    "exec",
+    "edit",
+    "read",
+    "search",
+    "search",
+    "fetch",
+    "delete",
+    "move",
+    "task",
+    "plan",
+    "other",
+  ] as const;
+  const events: TranscriptEvent[] = tools.map((tool, i) => ({
+    kind: "call",
+    id: `${i}:0`,
+    callId: `call-${i}`,
+    tool,
+    name: tool,
+    title: tool,
+  }));
+  events.push(
+    { kind: "thinking", id: "20:0", text: "one" },
+    { kind: "thinking", id: "21:0", text: "two" },
+  );
+  events.push(
+    {
+      kind: "result",
+      id: "22:0",
+      callId: "call-0",
+      status: "error",
+      exit: 1,
+      lines: 1,
+      text: "failed",
+    },
+    {
+      kind: "result",
+      id: "23:0",
+      callId: "call-1",
+      status: "error",
+      exit: 1,
+      lines: 1,
+      text: "failed",
+    },
+  );
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  const summary = page.locator("summary.step--summary");
+  await expect(summary.locator(".tool")).toHaveText("14 steps");
+  await expect(summary.locator(".target")).toHaveText(
+    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 2 others, 2 thoughts",
+  );
+  // Once, whole at any width, and quiet: a failed step is red on its own row.
+  await expect(summary.locator(".chip")).toHaveText("2 failed");
+  await expect(summary.locator(".chip--danger")).toHaveCount(0);
+  await summary.click();
+  await expect(summary).toHaveCSS("border-bottom-width", "0px");
+  expect(
+    await summary
+      .locator(".chev")
+      .evaluate((e) => getComputedStyle(e).transform),
+  ).not.toBe("none");
+  // Each row has a picture of its kind in the colour of its words, and its arrow at the end.
+  const rows = page.locator(".folded-steps .step");
+  await expect(rows).toHaveCount(15);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rows.last().locator(".chev")).toBeVisible();
+  const looks = await rows.evaluateAll((all) =>
+    all.map((row) => {
+      const picture = row.querySelector(".step-icon svg")!;
+      const arrow = row.querySelector(".chev")!.getBoundingClientRect();
+      return {
+        size: picture.getBoundingClientRect().width,
+        colour: getComputedStyle(picture).color === getComputedStyle(row).color,
+        // Turned or not, it's as far from the end.
+        end: Math.round(
+          row.getBoundingClientRect().right - (arrow.left + arrow.right) / 2,
+        ),
+        last: row.lastElementChild!.classList.contains("chev"),
+      };
+    }),
+  );
+  for (const look of looks)
+    expect(look).toEqual({ size: 16, colour: true, end: 15, last: true });
+  const count = summary.locator(".chip");
+  await expect(count).toBeInViewport({ ratio: 1 });
+  expect(await count.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
+
+/** Turns on "Show unsupported records" in Settings, and comes back. */
+async function showRecords(page: Page) {
+  const here = page.url();
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { navigate(route: string): void };
+    };
+    hub.navigate("/settings");
+  });
+  await page
+    .getByRole("checkbox", { name: "Show unsupported records" })
+    .check();
+  await page.goBack();
+  await expect(page).toHaveURL(here);
+}
+
+test("system and orphan-result disclosures use step rows", async ({ page }) => {
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({
+      json: {
+        ...claude,
+        events: [
+          {
+            id: "0:0",
+            kind: "notice",
+            code: "background",
+            text: "background output",
+          },
+          {
+            id: "1:0",
+            kind: "result",
+            callId: "missing",
+            status: "ok",
+            lines: 1,
+            text: "orphan output",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  await expect(
+    page.locator("summary.step").filter({ hasText: "Background task" }),
+  ).toBeVisible();
+  // A result whose call isn't loaded is left out until ⋯ asks for it.
+  const orphan = page.locator("summary.step").filter({ hasText: "Result" });
+  await expect(orphan).toHaveCount(0);
+  await showRecords(page);
+  await orphan.click();
+  await expect(page.getByText("orphan output")).toBeVisible();
+});
+
+test("an oversized record is a plain system note", async ({ page }) => {
+  const events: TranscriptEvent[] = [
+    { id: "0:0", kind: "notice", code: "row-too-large", text: "" },
+  ];
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  await expect(page.locator("p.system-note")).toHaveText(
+    "Record too large to show",
+  );
+  await expect(page.locator("p.system-note")).toBeVisible();
+  await expect(page.locator("summary.step, .step.tool-toggle")).toHaveCount(0);
+});

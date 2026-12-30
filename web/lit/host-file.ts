@@ -1,5 +1,5 @@
 /** Files named in an agent’s conversation. */
-import type { FileContents, FilePlace } from "../shared/chat.ts";
+import type { FileContents, FilePlace } from "../shared/files.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import type { Box } from "../shared/protocol.ts";
@@ -140,7 +140,7 @@ export function openAgentFile(
   // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
   const at = document.activeElement;
   from.dispatchEvent(
-    new CustomEvent<FileSelection>("chat-file", {
+    new CustomEvent<FileSelection>("open-file", {
       bubbles: true,
       detail: {
         link: { ...file, machine },

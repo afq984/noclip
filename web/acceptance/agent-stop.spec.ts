@@ -82,7 +82,6 @@ test("promises no Resume to an agent that hasn't started yet", async ({
 
 for (const [what, path] of [
   ["an ended agent", "/a/box:host/a-1-stopped?mock=1&scenario=box-host-mixed"],
-  ["a terminal agent", "/a/local/claude?mock=1"],
   [
     "one that's stopping",
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-stopping",

@@ -57,7 +57,7 @@ func TestStartAgentOnHost(t *testing.T) {
 	check(t, err)
 	link := filepath.Join(f.s.Home, "link")
 	check(t, os.Symlink(outside, link))
-	t.Setenv("HERDR_PANE_ID", "7")
+	t.Setenv("TEST_PARENT_ID", "7")
 
 	q := AgentStart{Device: "dev_phone", Key: "one", Box: launch.HostID, Harness: "claude", Folder: "link"}
 	off := f.s
@@ -85,8 +85,8 @@ func TestStartAgentOnHost(t *testing.T) {
 			t.Fatalf("no %s in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(string(out), "HERDR_") {
-		t.Fatalf("herdr's:\n%s", out)
+	if strings.Contains(string(out), "TEST_PARENT_") {
+		t.Fatalf("inherited from parent:\n%s", out)
 	}
 	agents, bad, err := Agents(t.Context(), f.db, launch.HostID, untold)
 	check(t, errors.Join(bad, err))

@@ -1,12 +1,12 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
-const grows = '[data-event-id="900000000:0"]';
+const grows = '[data-event-id="u-900000000:0"]';
 
 /** A conversation long enough to be shown through a window of turns, and `write`, which adds a
  * paragraph to its last entry as a hub does while the agent writes. */
 async function open(page: Page) {
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
   await page.evaluate(() => {
     const view = document.querySelector("hub-transcript")!;
@@ -18,7 +18,7 @@ async function open(page: Page) {
     const events: object[] = [];
     let at = 0;
     const add = (event: object) =>
-      events.push({ id: `${(at += 500)}:0`, ...event });
+      events.push({ id: `${(at += 500)}:0`, uid: `u-${at}:0`, ...event });
     for (let turn = 0; turn < 30; turn++) {
       add({ kind: "user", source: "prompt", text: `Part ${turn}` });
       for (let k = 0; k < 3; k++) {
@@ -46,7 +46,12 @@ async function open(page: Page) {
     let n = 0;
     (window as unknown as { write(): void }).write = () => {
       text += `Paragraph ${++n}.\n\n`;
-      const event = { id: "900000000:0", kind: "text", text };
+      const event = {
+        id: "900000000:0",
+        uid: "u-900000000:0",
+        kind: "text",
+        text,
+      };
       model.receive({
         t: "conv.events",
         m,
@@ -155,6 +160,7 @@ function talk(name: string, from: number, to: number) {
     const turn = from + Math.floor(i / 6);
     return {
       id: `${(from * 6 + i + 1) * 500}:0`,
+      uid: `u-${(from * 6 + i + 1) * 500}:0`,
       ...(i % 6
         ? { kind: "text", text: `${name} answer ${turn}.` }
         : { kind: "user", source: "prompt", text: `${name} part ${turn}` }),
@@ -219,31 +225,31 @@ const atEnd = async (page: Page, last: string) => {
 test("a long conversation and a short or unloaded one take turns on screen", async ({
   page,
 }) => {
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
-  await go(page, "local/claude");
+  await go(page, "box:host/a-2-idle");
   await hears(page, "conv.page", talk("Long", 0, 100));
   await atEnd(page, "Long answer 99");
   // Not loaded yet, then short, then long enough for a window of turns.
-  await go(page, "devbox/codex");
+  await go(page, "box:host/a-6-working");
   await expect(page.getByTestId("event")).toHaveCount(0);
   await hears(page, "conv.page", talk("Other", 0, 2));
   await atEnd(page, "Other answer 1");
   await hears(page, "conv.events", talk("Other", 2, 30));
   await atEnd(page, "Other answer 29");
   // Back again, both ways, with the IDs the two conversations share.
-  await go(page, "local/claude");
+  await go(page, "box:host/a-2-idle");
   await atEnd(page, "Long answer 99");
-  await go(page, "devbox/codex");
+  await go(page, "box:host/a-6-working");
   await atEnd(page, "Other answer 29");
 });
 
 test("a long catch-up isn't built whole, and ends at the end", async ({
   page,
 }) => {
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("event").first()).toBeVisible();
-  await go(page, "local/claude");
+  await go(page, "box:host/a-2-idle");
   await hears(page, "conv.page", talk("Long", 0, 30));
   await atEnd(page, "Long answer 29");
   await page.getByTestId("transcript").evaluate((log) => {

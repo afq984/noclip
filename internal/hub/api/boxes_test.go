@@ -17,6 +17,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/history"
+	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/coder/websocket"
 )
 
@@ -294,41 +295,6 @@ func TestBoxState(t *testing.T) {
 	}
 }
 
-// A send naming a box or an agent reaches neither a terminal nor the send log,
-// Without either member it is accepted.
-func TestSendNamingABoxIsNeverTyped(t *testing.T) {
-	f := newAPI(t)
-	f.s.Boxes = &Boxes{}
-	c, _ := connectWelcome(t, f)
-	message := func(id string) map[string]any {
-		return map[string]any{"t": "send", "id": id, "rid": "rid-0000" + id, "m": "local", "term": "t1", "kind": "text",
-			"aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "hi"}}
-	}
-	send(t, c, message("c"))
-	if r := until(t, c, "send.state"); get[string](r, "re") != "c" {
-		t.Fatal("the message without a box:", r)
-	}
-	for i, member := range []string{"box", "agent"} {
-		for j, value := range []any{"b-1", "", nil, map[string]string{"box": "b-1"}} {
-			id := fmt.Sprint(i, j)
-			q := message(id)
-			q[member] = value
-			send(t, c, q)
-			r := read(t, c)
-			for get[string](r, "re") != id { // the accepted send's own progress
-				r = read(t, c)
-			}
-			if get[string](r, "code") != "bad_request" {
-				t.Fatal(member, value, r)
-			}
-		}
-	}
-	var saved int
-	if err := f.s.Store.DB.QueryRow("SELECT count(*) FROM sends").Scan(&saved); err != nil || saved != 1 {
-		t.Fatal("only the one without a box is saved:", saved, err)
-	}
-}
-
 func TestWelcomeSendVersion(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
@@ -345,7 +311,7 @@ func TestWelcomeSendVersion(t *testing.T) {
 	}
 }
 
-// An app keeps its terminals when the box messages can't be read.
+// A box send failure still allows the app to connect and request its snapshot.
 func TestUnreadableBoxMessages(t *testing.T) {
 	for _, tc := range []struct{ off, says string }{
 		{"", "the hub can't read its box messages; its log says why"},
@@ -365,8 +331,8 @@ func TestUnreadableBoxMessages(t *testing.T) {
 			t.Fatalf("welcome.boxes: %s", welcome["boxes"])
 		}
 		send(t, c, map[string]any{"t": "resume", "id": "r"})
-		if agents := get[[]hub.Agent](read(t, c), "agents"); len(agents) != 1 {
-			t.Fatal(agents)
+		if got := get[string](read(t, c), "t"); got != "agents.snapshot" {
+			t.Fatal(got)
 		}
 	}
 }
@@ -438,20 +404,6 @@ func TestUnknownProtocolCloses(t *testing.T) {
 	defer cancel()
 	if _, msg, err := c.Read(ctx); websocket.CloseStatus(err) != 4426 {
 		t.Fatalf("got %s, %v", msg, err)
-	}
-}
-
-// A message without an id that names a box's agent gets no answer: no frame, and
-// no error to reply to.
-func TestBoxAddressWithoutAnID(t *testing.T) {
-	f := newAPI(t)
-	c, _ := connectWelcome(t, f)
-	for _, kind := range []string{"screen.view", "chat.seen"} {
-		send(t, c, map[string]any{"t": kind, "m": "box:b-1", "term": "a-1", "seq": 1})
-		send(t, c, map[string]any{"t": "ping", "id": kind})
-		if r := read(t, c); get[string](r, "t") != "pong" {
-			t.Fatal(kind, r)
-		}
 	}
 }
 
@@ -863,8 +815,8 @@ func TestBoxDelete(t *testing.T) {
 	b.Phase = "deleting"
 	f.s.State.Box(b)
 	f.s.State.BoxAgents(b.Box, []hub.Agent{a})
-	_, listed, _ := f.s.State.Get(a.M, a.Term)
-	if d := read(t, c); len(get[[]hub.AgentRef](d, "remove")) != 1 || listed {
+	_, listed := f.s.State.Get(a.M, a.Term)
+	if d := read(t, c); len(get[[]state.Removed](d, "remove")) != 1 || listed {
 		t.Fatal(d)
 	}
 	b.Phase = "removed"

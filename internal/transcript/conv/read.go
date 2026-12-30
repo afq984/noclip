@@ -2,16 +2,13 @@
 package conv
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
-	"math"
 	"os"
-	"time"
 )
 
 type Stream struct {
@@ -40,25 +37,22 @@ type Subagent struct {
 	Nested bool   `json:"nested,omitempty"` // another subagent started it
 }
 type Reply struct {
-	Stream         Stream               `json:"stream"`
-	Liveness       Liveness             `json:"liveness"`
-	Events         []transcript.Event   `json:"events"`
-	Agents         map[string]AgentInfo `json:"agents,omitzero"`
-	Subagent       *Subagent            `json:"subagent,omitempty"`
-	PreviousPrompt string               `json:"previousPrompt,omitempty"`
-	Start          transcript.Pos       `json:"start"`
-	Cursor         transcript.Cursor    `json:"cursor"`
-	FromStart      bool                 `json:"fromStart"`
-	More           bool                 `json:"more"`
-	Reset          *Reset               `json:"reset,omitempty"`
-	ChatTimes      *[2]int64            `json:"chatTimes,omitempty"`
+	Stream    Stream               `json:"stream"`
+	Liveness  Liveness             `json:"liveness"`
+	Events    []transcript.Event   `json:"events"`
+	Agents    map[string]AgentInfo `json:"agents,omitzero"`
+	Subagent  *Subagent            `json:"subagent,omitempty"`
+	Start     transcript.Pos       `json:"start"`
+	Cursor    transcript.Cursor    `json:"cursor"`
+	FromStart bool                 `json:"fromStart"`
+	More      bool                 `json:"more"`
+	Reset     *Reset               `json:"reset,omitempty"`
 }
 type Budget struct {
 	Bytes int `json:"bytes"`
 	// EnvelopeBytes is set by the hub from its actual JSON routing fields.
 	EnvelopeBytes int `json:"envelopeBytes,omitempty"`
 	Turns         int `json:"turns"`
-	ChatTimes     int `json:"chatTimes,omitempty"`
 }
 
 func (b Budget) defaults() Budget {
@@ -75,15 +69,14 @@ func (b Budget) defaults() Budget {
 }
 
 type Service struct {
-	Path, Key  string
-	Root       string
-	Subagent   bool
-	Parser     transcript.Parser
-	PV         string
-	Liveness   Liveness
-	AgentMap   func() map[string]AgentInfo
-	Self       func() *Subagent // for a subagent's
-	promptHash bool
+	Path, Key string
+	Root      string
+	Subagent  bool
+	Parser    transcript.Parser
+	PV        string
+	Liveness  Liveness
+	AgentMap  func() map[string]AgentInfo
+	Self      func() *Subagent // for a subagent's
 	// repeated says that another row near this one tells what it does, and more.
 	// A page leaves it out.
 	repeated func(context.Context, *jsonl.Reader, jsonl.Row) (bool, error)
@@ -114,7 +107,7 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	if parse == nil {
 		parse = claude.Parse
 	}
-	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent, PromptHash: s.promptHash})
+	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent})
 }
 
 // shown is a row's events as a page has them, but for their length.
@@ -187,8 +180,6 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	// Reserve the largest reset reason even on ordinary pages. Since may add it.
 	out.Reset = &Reset{Reason: "truncated"}
 	if anchor {
-		// Reserve space for an off-page prompt ID in the same frame budget.
-		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
 		out.Subagent = s.self()
 	}
 	pos, turns := end, 0
@@ -239,46 +230,7 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		}
 	}
 	out.Reset = nil
-	out.PreviousPrompt = ""
-	setChatTimes(r, &out, b)
-	// Nobody writes to a subagent, which is what the prompt is for, and its only one is the first
-	// row: the search would read the whole file.
-	if anchor && turns == 0 && !s.Subagent {
-		var err error
-		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
-		return out, err
-	}
 	return out, nil
-}
-
-// Neighboring pages use the same boundary timestamp. Unknown edges are open
-// so rows without timestamps cannot make retained messages disappear.
-func setChatTimes(r *jsonl.Reader, out *Reply, b Budget) {
-	if b.ChatTimes == 0 || out.Start.Off >= out.Cursor.Off {
-		return
-	}
-	boundary := func(off int64) int64 {
-		if off == 0 || off >= r.End {
-			return 0
-		}
-		buf := make([]byte, min(r.End-off, 32<<10))
-		n, _ := r.ReadAt(buf, off)
-		line, _, _ := bytes.Cut(buf[:n], []byte{'\n'})
-		v, err := transcript.Decode(line)
-		if err != nil {
-			return 0
-		}
-		ts, err := time.Parse(time.RFC3339Nano, v.Get("timestamp").String())
-		if err != nil {
-			return 0
-		}
-		return ts.UnixMilli()
-	}
-	start, end := boundary(out.Start.Off), boundary(out.Cursor.Off)
-	if end != 0 && start > end {
-		start = 0
-	}
-	out.ChatTimes = &[2]int64{start, end}
 }
 
 func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
@@ -367,7 +319,6 @@ func (s Service) Since(c transcript.Cursor, b Budget) (Reply, error) {
 			break
 		}
 	}
-	setChatTimes(r, &out, b)
 	return out, nil
 }
 func (s Service) Header() (Stream, error) {

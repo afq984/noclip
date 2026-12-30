@@ -10,9 +10,9 @@ build --@rules_go//go/config:pure
 test --@rules_go//go/config:pure=false
 test --@rules_go//go/config:race
 test --test_output=errors
-# Herdr opens PTYs; linux-sandbox otherwise makes /dev/pts read-only.
+# Escape and session ownership tests open PTYs in the sandbox.
 test --sandbox_writable_path=/dev/pts
 try-import %workspace%/user.bazelrc
 
-# The hub embeds generated coordinator assets only in Bazel builds.
+# The hub embeds the box and messaging programs only in Bazel builds.
 build --@rules_go//go/config:tags=bazel

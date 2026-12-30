@@ -94,7 +94,7 @@ for (const [device, viewport] of [
       );
       // Stop agent… is under the line. Where nothing is, there's no line either.
       await expect(sheet.locator(".sheet-end > *")).not.toHaveCount(0);
-      await open(page, "/a/local/claude?mock=1");
+      await open(page, "/c/local/claude/fixture?mock=1&scenario=box-host");
       await page.getByRole("button", { name: "More" }).click();
       await expect(sheet).toContainText("Jump to prompt");
       await expect(sheet.locator(".sheet-end")).toHaveCount(0);
@@ -106,7 +106,7 @@ for (const [device, viewport] of [
       await open(page, "/?mock=1&scenario=box-host-mixed");
       const plus = page
         .locator("hub-agents")
-        .getByRole("button", { name: "New agent" });
+        .getByRole("button", { name: "New agent", exact: true });
       await plus.click();
       const first = page.locator("hub-new-agent textarea");
       await first.fill("Look at the build");
@@ -219,7 +219,7 @@ async function expectPlace(page: Page, at: { id: string; offset: number }) {
     .poll(async () => Math.abs((await place(page)).offset - at.offset))
     .toBeLessThanOrEqual(2);
 }
-const long = "/a/local/claude?mock=1&scenario=long";
+const long = "/a/box:host/a-2-idle?mock=1&scenario=host-long";
 
 test("the reader's place in a conversation is kept", async ({ page }) => {
   await open(page, long);
@@ -233,7 +233,7 @@ test("the place is kept too for a reload from the list", async ({ page }) => {
   const at = await scrolledUp(page);
   await page.getByTestId("back-agents").click();
   await reloadBy(page, () => header(page).click());
-  await page.locator('[data-agent="local/claude"]').first().click();
+  await page.locator('[data-agent="box:host/a-2-idle"]').first().click();
   await expectPlace(page, at);
 });
 
@@ -316,30 +316,6 @@ test("Settings left and opened again while it waits still says why", async ({
   answer();
   await expect(page.locator(".app-error")).toContainText(unreached);
   await page.unrouteAll({ behavior: "ignoreErrors" });
-});
-
-test("files attached in Chat are asked about first", async ({ page }) => {
-  await open(page, "/a/local/builder?mock=1&scenario=chat");
-  await page.route("**/v1/blob/**", (route) =>
-    route.fulfill({ status: 201, contentType: "application/json", body: "{}" }),
-  );
-  await page.locator("input[type=file]").setInputFiles(notes("a.log", "a"));
-  await mark(page);
-  const asked: string[] = [];
-  page.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.dismiss();
-  });
-  await settings(page);
-  await inSettings(page).click();
-  await expect
-    .poll(() => asked)
-    .toEqual([
-      "Files attached in Chat aren't kept over a reload. Reload anyway?",
-    ]);
-  expect(await marked(page)).toBe(true);
-  page.once("dialog", (dialog) => void dialog.accept());
-  await reloadBy(page, () => inSettings(page).click());
 });
 
 /** Where the list's Reload stands, and which icons the word on the connection lies over. */

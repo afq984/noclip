@@ -7,16 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/afq984/noclip/internal/agentwire"
-	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/coder/websocket"
 	"io"
 	"io/fs"
@@ -36,29 +35,20 @@ type socketState struct {
 }
 
 type Server struct {
-	Approvals   ApprovalService
-	frameRevs   map[string]int64
-	frameHashes map[string]string
-	connMu      sync.Mutex
-	conns       map[*websocket.Conn]socketState
-	fileSends   map[[2]string]context.CancelFunc // device and RID, across reconnects
-	connWG      sync.WaitGroup
-	closed      bool
-	rateMu      sync.Mutex
-	rates       map[string]*deviceRate
-	Auth        *auth.Auth
-	Store       *store.Store
-	State       *state.Registry
-	Limits      hub.SendLimits
-	Uploads     *uploads.Store
-	Queue       *sendq.Queue
-	Notify      *notify.Manager
-	Chat        *channel.Service
-	Coords      hub.Coordinators
-	// Local reads this computer's conversations while "local" isn't linked. Nil
-	// for a hub that doesn't.
-	Local hub.Coordinator
-	// Files lists this computer's conversations, for while it isn't linked.
+	connMu          sync.Mutex
+	conns           map[*websocket.Conn]socketState
+	fileSends       map[[2]string]context.CancelFunc // device and RID, across reconnects
+	connWG          sync.WaitGroup
+	closed          bool
+	rateMu          sync.Mutex
+	rates           map[string]*deviceRate
+	Auth            *auth.Auth
+	Store           *store.Store
+	State           *state.Registry
+	Limits          hub.SendLimits
+	Uploads         *uploads.Store
+	Notify          *notify.Manager
+	Local           localReader
 	Files           Conversations
 	PublicURL       string
 	TailscaleLogins []string
@@ -67,8 +57,6 @@ type Server struct {
 	Boxes           *Boxes
 	previews        boxes.PreviewSlots
 	authTimeout     time.Duration // zero uses the protocol's ten-second authentication window
-	screensMu       sync.Mutex
-	screens         map[string]*screenWatch
 }
 
 //go:embed csp.txt
@@ -253,9 +241,6 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 
 type connection struct {
 	listed       chan struct{} // closed when the last history page asked for is sent
-	sendPaused   bool
-	chatPaused   bool
-	chatVersion  int64
 	s            *Server
 	c            *websocket.Conn
 	out          *outbound
@@ -266,13 +251,12 @@ type connection struct {
 	mu           sync.Mutex
 	resumed      bool
 	epoch        string
-	av, sv       int64
+	av           int64
 	boxSends     *int64           // the last box message pushed; nil until the app asks
 	unsent       []state.Snapshot // pages of the list not yet queued; no delta goes before them
 	watches      map[string]context.CancelFunc
 	boxConvs     map[string]*boxConversation // by the same keys, under mu
 	order        []string
-	screenStops  map[string]func()
 	ids          map[string]bool
 	sends, convs []time.Time
 	opens        chan struct{} // one place for each file.open under way
@@ -352,16 +336,13 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
-	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, screenStops: map[string]func(){}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
+	x := &connection{s: s, c: c, out: newOutbound(c), ctx: ctx, cancel: cancel, device: d.ID, id: hub.ID("conn_", 10), watches: map[string]context.CancelFunc{}, ids: map[string]bool{}, opens: make(chan struct{}, 8)}
 	x.ctx = boxes.WithBlobURLs(ctx, x.blobURL)
 	defer func() {
 		s.Notify.Drop(x.id)
 		x.mu.Lock()
 		for _, cancel := range x.watches {
 			cancel()
-		}
-		for _, stop := range x.screenStops {
-			stop()
 		}
 		x.mu.Unlock()
 	}()
@@ -453,7 +434,7 @@ func publicError(e error) string {
 	if e == nil {
 		return ""
 	}
-	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required", "approvals_unavailable", "manager_required", "other_machine", "self", "unknown_manager", "cycle"} {
+	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable"} {
 		if e.Error() == s {
 			return s
 		}
@@ -469,7 +450,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 	}
-	needsID := t != "ping" && t != "presence" && t != "screen.view" && t != "conv.close" && t != "chat.seen"
+	needsID := t != "ping" && t != "presence" && t != "conv.close"
 	if needsID && id == "" {
 		x.err("", "bad_request")
 		return
@@ -485,7 +466,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		x.ids[id] = true
 	}
-	// A box's address never reaches a handler written for terminals.
 	boxFile := (t == "file.open" || t == "file.ticket") && x.s.listedFile(get[string](req, "m"))
 	if t != "presence" && t != "box.send" && !strings.HasPrefix(t, "conv.") && !boxFile && namesBox(req) {
 		if id != "" {
@@ -493,10 +473,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		return
 	}
-	m, term := get[string](req, "m"), get[string](req, "term")
-	if x.chatRequest(t, id, m, term, req) {
-		return
-	}
+	m := get[string](req, "m")
 	switch t {
 	case "blob.begin", "blob.query":
 		x.uploadRequest(t, id, req)
@@ -509,7 +486,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 				x.openLinkedFile(id, req)
 			}()
 		default:
-			x.reply(id, map[string]any{"t": "file.content", "file": coordapi.FileContents{Error: "busy"}}, 0)
+			x.reply(id, map[string]any{"t": "file.content", "file": fileview.FileContents{Error: "busy"}}, 0)
 		}
 	case "file.ticket":
 		x.linkedFileTicket(id, req)
@@ -532,13 +509,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			Epoch string `json:"epoch"`
 			V     int64  `json:"v"`
 		}](req, "agents")
-		sr := get[struct {
-			Since int64 `json:"since"`
-		}](req, "sends")
-		// What was sent arrives unless the socket closes, and a later resume can
-		// overtake what is still queued: it moves no cursor back. Its sends
-		// cursor isn't taken at all, as a reply can put the app's ahead of pages
-		// still to come. Leaving agents or sends out asks for all of it again.
+		// A later resume can overtake what is queued. Never move a cursor back.
 		// A list only part queued is dropped, and where the app says it is counts again.
 		if len(x.unsent) > 0 {
 			x.unsent, x.epoch = nil, ""
@@ -546,14 +517,9 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		if ar.Epoch != x.epoch || ar.V > x.av {
 			x.epoch, x.av = ar.Epoch, ar.V
 		}
-		if _, named := req["sends"]; !named || !x.resumed {
-			x.sv = sr.Since
-		}
 		if x.boxSends == nil { // a later resume moves this one no more than the others
 			x.boxSends = boxSends
 		}
-		x.sendPaused = false
-		x.resumeChat(req)
 		x.resumed = true
 		x.catchup(x.s.State.Resume)
 		x.mu.Unlock()
@@ -562,25 +528,8 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			json.Unmarshal(p, &presence)
 			x.s.Notify.Presence(x.id, presence)
 		}
-	case "agent.manage":
-		var managed *bool
-		raw, ok := req["managed"]
-		if !ok || json.Unmarshal(raw, &managed) != nil || managed == nil || m == "" || term == "" {
-			x.err(id, "bad_request")
-			return
-		}
-		var by *hub.AgentRef
-		if raw, ok := req["by"]; ok && (!*managed || json.Unmarshal(raw, &by) != nil) {
-			x.err(id, "bad_request")
-			return
-		}
-		if err := x.s.State.Manage(x.ctx, hub.AgentRef{M: m, Term: term}, *managed, by); err != nil {
-			x.err(id, publicError(err))
-			return
-		}
-		x.reply(id, map[string]any{"t": "ok"}, 0)
-	case "ask.fetch", "ask.release", "approvals.set", "approvals.default.set":
-		x.asks(id, t, m, term, req)
+	case "ask.fetch":
+		x.ask(id, req)
 	case "elsewhere.fetch", "elsewhere.dismiss":
 		x.elsewhere(id, t, req)
 	case "box.create", "box.start", "box.stop", "box.delete", "box.copyLogin", "box.bindMounts.add", "box.bindMounts.remove", "agent.start", "agent.stop", "agent.endLeft", "agent.resume", "agent.discard", "agent.models", "agent.commands", "agent.configure", "agent.rename", "agent.remove":
@@ -591,52 +540,13 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.changeRequest(id, t, req)
 	case "box.send":
 		x.boxSend(id, req)
-	case "send":
-		// A box is prompted with box.send. A send naming one is never typed into a terminal.
-		_, box := req["box"]
-		if _, agent := req["agent"]; box || agent {
-			x.err(id, "bad_request")
-			return
-		}
-		if !x.limit(false) {
-			x.err(id, "rate_limited")
-			return
-		}
-		var r sendq.Request
-		b, _ := json.Marshal(req)
-		if json.Unmarshal(b, &r) != nil {
-			x.err(id, "bad_request")
-			return
-		}
-		s, e := x.s.Queue.Submit(x.ctx, x.device, r)
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
-	case "send.verify":
-		if !x.limit(false) {
-			x.err(id, "rate_limited")
-			return
-		}
-		s, e := x.s.Queue.Verify(x.ctx, x.device, get[string](req, "rid"))
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
 	case "send.cancel":
 		rid := get[string](req, "rid")
 		if boxes.IsSendRID(rid) && x.s.Boxes != nil && x.s.Boxes.Cancel != nil {
 			x.cancelBoxSend(id, rid)
 			return
 		}
-		s, e := x.s.Queue.Cancel(x.ctx, x.device, rid)
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
+		x.err(id, "not_found")
 	case "send.query":
 		rids := get[[]string](req, "rids")
 		if len(rids) > 50 {
@@ -644,19 +554,14 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 		for _, rid := range rids {
-			if boxes.IsSendRID(rid) {
-				if e := x.queryBoxSend(id, rid); e != nil {
-					x.err(id, "internal")
-					return
-				}
-				continue
+			if !boxes.IsSendRID(rid) {
+				x.err(id, "bad_request")
+				return
 			}
-			s, e := x.s.Queue.Query(x.ctx, x.device, rid)
-			if e != nil {
+			if err := x.queryBoxSend(id, rid); err != nil {
 				x.err(id, "internal")
 				return
 			}
-			x.reply(id, s, 0)
 		}
 	case "devices.list":
 		devices, e := x.s.Auth.Devices(x.ctx, x.device)
@@ -711,22 +616,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 				x.reply(id, map[string]string{"t": "ok"}, 0)
 			}
 		}()
-	case "screen.view":
-		x.screenView(m, term, get[bool](req, "on"), get[string](req, "rate"))
-	case "screen.refresh":
-		c, up := x.s.Coords.Get(m)
-		if !up {
-			x.err(id, "machine_unreachable")
-			return
-		}
-		var rawFrame coordapi.CFrame
-		if e := x.call(c, "screen.read", coordapi.ScreenReadParams{Terminal: term}, &rawFrame); e != nil {
-			x.err(id, "coordinator")
-			return
-		}
-		f := hub.FrameFromCoordinator(rawFrame)
-		f.Rev = x.s.stampFrame(m, term, f.Hash)
-		x.out.screen(m, term, f, true, id)
 	case "history.query":
 		// Off the read loop, as the files take a while to look through, and one
 		// after another: the app shows the page it got last.
@@ -812,7 +701,6 @@ func (x *connection) publisher() {
 // Subscribe-before-read is provided by the publisher's serialized cursor: any
 // state committed during catch-up is included by this read or the next read.
 func (x *connection) catchup(agents func(epoch string, v int64) []any) {
-	x.catchupChat()
 	if len(x.unsent) == 0 {
 		for _, v := range agents(x.epoch, x.av) {
 			x.pushState(v)
@@ -820,21 +708,6 @@ func (x *connection) catchup(agents func(epoch string, v int64) []any) {
 	}
 	x.sendPages()
 	x.catchupBoxSends()
-	if x.sendPaused {
-		return
-	}
-	rows, more, e := x.s.Queue.Since(x.ctx, x.device, x.sv)
-	if e != nil {
-		return
-	}
-	for _, s := range rows {
-		x.out.push(s, 0)
-		x.sv = s.Version
-	}
-	if more {
-		x.sendPaused = true
-		x.out.push(map[string]any{"t": "sends.more", "since": x.sv}, 0)
-	}
 }
 
 func (x *connection) summaries(req map[string]json.RawMessage, id string) {
@@ -853,25 +726,21 @@ func (x *connection) summaries(req map[string]json.RawMessage, id string) {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "unreachable"})
 			continue
 		}
-		var reply coordapi.SummariesResult
-		if e := x.call(c, "transcript.summaries", coordapi.SummariesParams{Keys: []string{item.Key}}, &reply); e != nil {
+		ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
+		reply, e := c.Summaries(ctx, []string{item.Key})
+		cancel()
+		if e != nil {
 			out = append(out, map[string]string{"m": item.M, "key": item.Key, "state": "missing"})
 			continue
 		}
-		for _, v := range reply.Items {
+		for _, v := range reply {
 			out = append(out, struct {
 				M string `json:"m"`
-				coordapi.Summary
+				conv.Summary
 			}{item.M, v})
 		}
 	}
 	x.reply(id, map[string]any{"t": "history.summaries", "items": out}, 2)
-}
-
-func (x *connection) call(c hub.Coordinator, method string, params, out any) error {
-	ctx, cancel := context.WithTimeout(x.ctx, 10*time.Second)
-	defer cancel()
-	return c.Call(ctx, method, params, out)
 }
 
 func decodeRequest(req map[string]json.RawMessage, v any) error {

@@ -30,16 +30,13 @@ const layouts = [
 ];
 
 const cards = [
-  { name: "screen approval", path: "/a/devbox/approval?mock=1" },
-  { name: "screen permission", path: "/a/devbox/permission?mock=1" },
   {
-    name: "exact approval",
-    path: "/a/devbox/permission?mock=1&scenario=exact-bash",
+    name: "one question",
+    path: "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
   },
-  { name: "one question", path: "/a/devbox/question?mock=1" },
   {
     name: "several questions",
-    path: "/a/devbox/question?mock=1&scenario=exact-question",
+    path: "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question-long",
   },
 ];
 
@@ -54,9 +51,6 @@ async function arrange(page: Page, earlier: Earlier) {
       updateComplete: Promise<unknown>;
     };
     Object.assign(host, {
-      selected: "",
-      text: "",
-      reason: "",
       choices: [],
       hint: false,
       prompt: undefined,
@@ -67,7 +61,7 @@ async function arrange(page: Page, earlier: Earlier) {
     ];
     if (typeof earlier === "number") options()[earlier]!.click();
     if (earlier === "answered")
-      for (const name of ["Hugo", "Search"])
+      for (const name of ["Docusaurus", "Light"])
         options()
           .find((o) => o.closest("label")?.textContent?.includes(name))!
           .click();

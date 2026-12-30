@@ -74,7 +74,7 @@ const arrived = (page: Page, words: string) =>
 /** The New agent screen with the host ticked and a message typed. */
 async function newStart(page: Page) {
   await page.goto(hostStart);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const screen = page.getByTestId("new-agent");
   await screen.getByRole("button", { name: /Home/ }).click();
   await screen.getByRole("textbox", { name: "Message" }).fill("Look around");
@@ -116,7 +116,7 @@ test("a Start says Starting… once it's saved, and its message is never lost", 
   const field = screen.getByRole("textbox", { name: "Message" });
   const start = screen.getByRole("button", { name: /^Start(ing…)?$/ });
   const write = async () => {
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     await screen.getByRole("button", { name: /Home/ }).click();
   };
   await write();
@@ -237,7 +237,7 @@ for (const [whose, url] of [
     "an ended box",
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-ended",
   ],
-  ["a terminal", "/a/local/live?mock=1"],
+  ["a Host", "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed"],
 ] as const)
   test(`a message to ${whose} agent stays in its field until it's saved`, async ({
     page,
@@ -271,7 +271,7 @@ test("a Start whose write is given up on keeps its message until the hub answers
   await screen.getByRole("button", { name: "Start", exact: true }).click();
   await expect(screen.getByRole("button", { name: "Starting…" })).toBeVisible();
   await page.goto(hostStart);
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await screen.getByRole("button", { name: /Home/ }).click();
   await expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
     "Look around",
@@ -308,8 +308,7 @@ const messageFields = [
     "a box agent",
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
   ],
-  ["a terminal agent", "/a/local/live?mock=1"],
-  ["a chat", "/a/local/builder?mock=1&scenario=chat"],
+  ["a Host agent", "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed"],
 ] as const;
 for (const [whose, url] of messageFields)
   for (const [how, spoil] of [
@@ -332,10 +331,8 @@ for (const [whose, url] of messageFields)
         ),
       ).toBeVisible();
       await expect(field).toHaveValue("Precious words");
-      // The chat has messages of its own waiting: only one with these words would be this one.
       const queued = page
         .getByTestId("pending-message")
-        .or(page.getByTestId("chat-pending"))
         .filter({ hasText: "Precious words" });
       await expect(queued).toHaveCount(0);
       await page.reload();
@@ -347,7 +344,7 @@ for (const [whose, url] of messageFields)
 test("online, a message the store refuses is sent, and its field cleared", async ({
   page,
 }) => {
-  await page.goto("/a/local/live?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const field = page.getByTestId("composer-input");
   await field.fill("Precious words");

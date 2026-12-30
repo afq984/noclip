@@ -21,7 +21,7 @@ import (
 // turnOf is the open turn of a box's agent as the app has it.
 func (f *fixture) turnOf(t *testing.T, box, agent string) string {
 	t.Helper()
-	all, bad, err := Agents(t.Context(), f.db, box, func(string, string) (hub.Agent, bool, bool) { return hub.Agent{}, false, false })
+	all, bad, err := Agents(t.Context(), f.db, box, func(string, string) (hub.Agent, bool) { return hub.Agent{}, false })
 	check(t, errors.Join(bad, err))
 	for _, a := range all {
 		if a.Term == agent {

@@ -17,13 +17,7 @@ import {
   stopWarning,
   toggleStopped,
 } from "./boxes.ts";
-import {
-  HubStore,
-  echoCovered,
-  lastPrompt,
-  mergeEvents,
-  transcriptRange,
-} from "./model.ts";
+import { HubStore, mergeEvents, transcriptRange } from "./model.ts";
 import { driverShown } from "./driver-word.ts";
 import { plainFolder } from "./start-refused.ts";
 import { classifyHref, parseMarkdown, spansText } from "./markdown.ts";
@@ -36,10 +30,24 @@ const read = (name: string): unknown =>
     ),
   );
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "screens", "fetch"].map(
-    (name) => [name, read(name)],
-  ),
+  ["agents", "claude", "codex", "long", "fetch"].map((name) => [
+    name,
+    read(name),
+  ]),
 ) as unknown as Fixtures;
+const idleAgent: Agent = {
+  m: "box:host",
+  term: "a",
+  name: "a",
+  kind: "claude",
+  box: { box: "host", agent: "a" },
+  status: "idle",
+  asOf: 1,
+  since: 1,
+  stale: false,
+  queued: 0,
+  completionSeq: 1,
+};
 test("transcriptRange reads the six-field cursor and ignores older ones", () => {
   const start = "ffebe1cd:0123456789abcdef:10";
   assert.deepEqual(
@@ -67,7 +75,7 @@ const arrived = async (model: HubStore) => {
 };
 async function setup(
   t: { after: (fn: () => void) => void },
-  route = "/a/local/claude",
+  route = `/c/local/${fixtures.claude.key}`,
 ) {
   const hub = new MockHub(fixtures);
   const transport = hub.transport();
@@ -79,18 +87,70 @@ async function setup(
   return { model, hub, transport };
 }
 
+test("only Host and box agents are reachable from the saved list before connecting", async (t) => {
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  const hub = new MockHub(fixtures);
+  hub.boxes.load("host-mixed");
+  const live = hub.inspect().agents.filter((a) => a.box);
+  const box = { ...idleAgent, m: "box:b", box: { box: "b", agent: "a" } };
+  const saved = {
+    agents: [
+      {
+        m: "local",
+        term: "claude",
+        name: "claude",
+        kind: "claude",
+        status: "idle",
+        asOf: 1794016800000,
+        since: 1794016740000,
+        stale: false,
+        queued: 0,
+        completionSeq: 1,
+      },
+      {
+        m: "devbox",
+        term: "permission",
+        name: "permission",
+        kind: "claude",
+        status: "blocked",
+        asOf: 1794016800000,
+        since: 1794016620000,
+        stale: false,
+        queued: 0,
+        completionSeq: 1,
+      },
+      ...live,
+      box,
+    ],
+    machines: [{ m: "local" }, { m: "devbox" }],
+    boxes: [{ box: "host", kind: "host" }, { box: "b" }],
+    approvalDefaults: [],
+  };
+  model.storage.get = async <T>(key: string) =>
+    (key === "agents" ? structuredClone(saved) : undefined) as T;
+  const transport = hub.transport();
+  transport.connect = () => {};
+  model.route = "/a/devbox/permission";
+  await model.start(new Session(transport, mockAuth, model.resume));
+  assert.equal(model.agent, undefined);
+  assert.deepEqual(model.agents, [...live, box]);
+  assert.equal(model.listed.length, live.length + 1);
+  assert.deepEqual(model.boxes, saved.boxes);
+});
+
 test("a page cached under the older cursor is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
+  hub.boxes.load("host-mixed");
   const storage = new Map<string, unknown>();
-  const cacheKey = "page:local/claude/builder";
+  const cacheKey = "page:box:host/claude/a-2-idle";
   const cached = () => storage.get(cacheKey) as Page | undefined;
   const sent: string[] = [];
   async function start() {
     const model = new HubStore();
     const transport = hub.transport();
     const send = transport.send.bind(transport);
-    model.route = "/a/local/builder";
+    model.route = "/a/box:host/a-2-idle";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
       return true;
@@ -105,13 +165,12 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
     await settle();
     return model;
   }
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [
       { id: "10:0", kind: "text", text: "Cached event" },
       { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
     ],
-    [],
-    { start: 0 },
+    0,
   );
   (await start()).dispose();
   const old = cached()!;
@@ -122,10 +181,9 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
     cursor: "c2:fixture:gen:pv:identity1:100:anchor",
   });
 
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [{ id: "300:0", kind: "text", text: "Fresh tail" }],
-    [],
-    { start: 300 },
+    300,
   );
   const model = await start();
   const page = model.page!;
@@ -135,7 +193,6 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
   );
   assert.equal(page.start, "fixture:gen:300");
   assert.equal(page.fromStart, false);
-  assert.equal(page.previousPrompt, undefined);
   assert.deepEqual(transcriptRange(page), { start: 300, end: 301 });
   assert.deepEqual(cached(), page);
 
@@ -147,13 +204,13 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
 
 test("a page cached under another parser version is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
+  hub.boxes.load("host-mixed");
   const storage = new Map<string, unknown>();
-  const cacheKey = "page:local/claude/builder";
+  const cacheKey = "page:box:host/claude/a-2-idle";
   const cached = () => storage.get(cacheKey) as Page | undefined;
   async function start() {
     const model = new HubStore();
-    model.route = "/a/local/builder";
+    model.route = "/a/box:host/a-2-idle";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
       return true;
@@ -164,13 +221,12 @@ test("a page cached under another parser version is replaced by the fresh tail",
     await settle();
     return model;
   }
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [
       { id: "10:0", kind: "text", text: "Cached event" },
       { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
     ],
-    [],
-    { start: 0 },
+    0,
   );
   (await start()).dispose();
   const old = cached()!;
@@ -183,10 +239,9 @@ test("a page cached under another parser version is replaced by the fresh tail",
     cursor: `c3:fixture:gen:${pv}:301:anchor`,
   });
 
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [{ id: "300:0", kind: "text", text: "Fresh tail" }],
-    [],
-    { start: 300 },
+    300,
   );
   const page = (await start()).page!;
   assert.deepEqual(
@@ -196,20 +251,17 @@ test("a page cached under another parser version is replaced by the fresh tail",
   assert.equal(page.stream.pv, old.stream.pv);
   assert.equal(page.start, "fixture:gen:300");
   assert.equal(page.fromStart, false);
-  assert.equal(page.previousPrompt, undefined);
   assert.deepEqual(cached(), page);
 });
 
 test("an earlier page read by another parser version is dropped", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);
     const tail = model.page!;
@@ -235,156 +287,6 @@ test("an earlier page read by another parser version is dropped", async (t) => {
     ["300:0"],
   );
   assert.equal(model.page!.fromStart, false);
-});
-
-test("earlier page saves pending peer facts across a failed batch, disconnect and cache restore", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  const storage = new Map<string, unknown>();
-  const cacheKey = "page:local/claude/builder";
-  const msg = "msg_pppppppppppppppp";
-  const cached = () => storage.get(cacheKey) as Page | undefined;
-  let attempts = 0;
-  async function start() {
-    const model = new HubStore();
-    const transport = hub.transport();
-    const send = transport.send.bind(transport);
-    model.route = "/a/local/builder";
-    model.storage.set = async (key, data) => {
-      storage.set(key, structuredClone(data));
-      return true;
-    };
-    model.storage.get = async <T>(key: string) => storage.get(key) as T;
-    transport.send = (q) => {
-      if (q.t === "conv.before") {
-        const tail = model.page!;
-        const cursor = "cursor:fixture:gen:pv:80:anchor";
-        transport.emit({
-          t: "chat.peerRefs",
-          m: q.m,
-          key: q.key,
-          forCursor: cursor,
-          forRequest: q.id,
-          msgs: [msg],
-        });
-        transport.emit({
-          t: "conv.page",
-          ...tail,
-          re: q.id,
-          fromStart: true,
-          start: "fixture:gen:0",
-          cursor,
-          events: [
-            {
-              id: "20:0",
-              kind: "result",
-              callId: "older",
-              status: "ok",
-              lines: 0,
-              text: "",
-              channel: { msgs: [{ msg, by: "agent" }] },
-            },
-          ],
-        });
-      } else if (q.t === "chat.get" && q.peer) {
-        assert.deepEqual(q.msgs, [msg]);
-        attempts++;
-        if (attempts === 1)
-          transport.emit({
-            t: "err",
-            re: q.id,
-            code: "internal",
-            msg: "retry",
-          });
-        if (attempts === 3)
-          transport.emit({
-            t: "chat.page",
-            re: q.id,
-            msgs: [],
-            more: false,
-            peerChat: {
-              [msg]: {
-                dir: "out",
-                from: "Builder",
-                to: "Reviewer",
-                state: "read",
-              },
-            },
-          });
-      } else send(q);
-    };
-    t.after(() => model.dispose());
-    await model.start(new Session(transport, mockAuth, model.resume));
-    await settle();
-    return { model, transport };
-  }
-  hub.replayChatTranscript([{ id: "90:0", kind: "text", text: "Tail" }], [], {
-    start: 80,
-  });
-  const { model, transport } = await start();
-  const tailCursor = model.page?.cursor;
-  assert.ok(tailCursor);
-
-  model.earlier();
-  await settle();
-  assert.equal(attempts, 1);
-  assert.equal(cached()?.fromStart, true);
-  assert.equal(cached()?.cursor, tailCursor);
-  assert.deepEqual(cached()?.peerChatMissing, [msg]);
-
-  t.mock.timers.tick(1_000);
-  await settle();
-  assert.equal(attempts, 2, "failed batch retried while online");
-  transport.setOnline(false);
-  await settle();
-  assert.deepEqual(cached()?.peerChatMissing, [msg]);
-  model.dispose();
-
-  const restored = await start();
-  assert.equal(
-    attempts,
-    3,
-    "cached earlier rows retried without receiving their refs again",
-  );
-  assert.equal(restored.model.page?.peerChat?.[msg]?.state, "read");
-  assert.equal(restored.model.page?.fromStart, true);
-  assert.equal(restored.model.page?.cursor, tailCursor);
-  assert.deepEqual(cached()?.peerChatMissing, []);
-});
-
-test("a live page replaces stale peer facts for its own references", async (t) => {
-  const { model, transport } = await setup(t);
-  const page = model.page!;
-  const msg = "msg_pppppppppppppppp";
-  const event: TranscriptEvent = {
-    id: "999:0",
-    kind: "result",
-    callId: "latest",
-    status: "ok",
-    lines: 0,
-    text: "",
-    channel: { msgs: [{ msg, by: "agent" }] },
-  };
-  // An updated transcript result can refer to a record that has been removed.
-  const first = {
-    ...page,
-    peerChat: {
-      [msg]: { dir: "out", from: "Builder", to: "Reviewer", state: "read" },
-      retained: { dir: "in", from: "Reviewer", to: "Builder", state: "queued" },
-    },
-  } as Page;
-  model.pages = new Map(model.pages).set(model.draftKey, first);
-  transport.emit({
-    t: "conv.events",
-    m: page.m,
-    key: page.key,
-    events: [event],
-    cursor: page.cursor,
-  });
-  await settle();
-  assert.equal(model.page?.peerChat?.[msg], undefined);
-  assert.equal(model.page?.peerChat?.retained?.state, "queued");
 });
 
 test("a new hub's page replaces the event of a joined row by one for each message", async (t) => {
@@ -421,7 +323,7 @@ test("a new hub's page replaces the event of a joined row by one for each messag
   assert.deepEqual(model.page!.events, split);
 });
 
-test("positions merge numerically without duplicates; only actual prompts form an aim", () => {
+test("positions merge numerically without duplicates", () => {
   const a: TranscriptEvent = {
     id: "90:0",
     kind: "user",
@@ -445,31 +347,6 @@ test("positions merge numerically without duplicates; only actual prompts form a
     merged.map((e) => e.id),
     ["90:0", "100:0", "100:1"],
   );
-  assert.equal(lastPrompt(merged), "100:1");
-  assert.equal(lastPrompt([b]), null);
-});
-test("refused stale prompt stays retained; recovery uses a new rid and the latest aim", async (t) => {
-  const { model, hub } = await setup(t);
-  model.setDraft("keep my message");
-  hub.stalePrompt();
-  await model.compose();
-  await settle();
-  const first = model.sends[0]!;
-  assert.equal(
-    first.result?.state === "done" && first.result.reason,
-    "conversation_moved",
-  );
-  assert.equal(first.label, "keep my message");
-  model.retry(first);
-  await settle();
-  const sends = hub.inspect().sends;
-  assert.equal(sends.length, 2);
-  assert.notEqual(sends[0]!.request.rid, sends[1]!.request.rid);
-  assert.equal(
-    sends[1]!.state.state === "done" && sends[1]!.state.outcome,
-    "delivered",
-  );
-  assert.ok(echoCovered(model.sends[0]!, model.page));
 });
 test("boxUpsert adds a box last and replaces one in its place", async (t) => {
   const { model, hub } = await setup(t);
@@ -495,180 +372,16 @@ test("boxUpsert adds a box last and replaces one in its place", async (t) => {
   );
 });
 
-// The mock's own lists, and the delta it sends when something changes. The hub
-// puts only the changed machine in one.
-type MockLists = {
-  agents: Fixtures["agents"]["agents"];
-  agentDelta(changes: {
-    upsert: Fixtures["agents"]["agents"];
-    machines?: Fixtures["agents"]["machines"];
-  }): void;
-};
-async function machineList(t: { after: (fn: () => void) => void }) {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  const lists = hub as unknown as MockLists;
-  const ids = () => model.machines.map((machine) => machine.m);
-  assert.ok(ids().length > 2);
-  return { own, hub, model, lists, ids };
-}
-
-test("a delta with one machine keeps the others, in their order", async (t) => {
-  const { own, model, lists, ids } = await machineList(t);
-  const before = ids();
-  const changed = { ...own.agents.machines[1]!, state: "down" as const };
-  lists.agentDelta({ upsert: [], machines: [changed] });
-  await settle();
-  assert.deepEqual(ids(), before);
-  assert.deepEqual(model.machines[1], changed);
-});
-
-test("a snapshot drops a machine it no longer names", async (t) => {
-  const { own, hub, ids } = await machineList(t);
-  const gone = own.agents.machines.pop()!.m;
-  hub.restart();
-  hub.online(true);
-  await settle();
-  assert.deepEqual(
-    ids(),
-    own.agents.machines.map((machine) => machine.m),
-  );
-  assert.ok(!ids().includes(gone));
-});
-
-test("a restarted hub's machines, one delta each, all reach the list", async (t) => {
-  const { own, hub, model, lists, ids } = await machineList(t);
-  // The app is back before the hub has registered any machine.
-  const machines = own.agents.machines.splice(0);
-  const agents = lists.agents;
-  lists.agents = [];
-  hub.restart();
-  hub.online(true);
-  await settle();
-  assert.deepEqual([ids(), model.agents], [[], []]);
-  for (const machine of machines) {
-    const own = agents.filter((a) => a.m === machine.m);
-    lists.agents.push(...own);
-    lists.agentDelta({ upsert: own, machines: [machine] });
-  }
-  await settle();
-  // In the order of a snapshot from the real hub, which lists them by ID.
-  assert.deepEqual(ids(), machines.map((machine) => machine.m).sort());
-  assert.equal(model.agents.length, agents.length);
-});
-
-const said = (model: HubStore, text: string) =>
-  !!model.page?.events.some((e) => e.kind === "text" && e.text === text);
-
-test("a conversation asked for before its machine is there is asked for again", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  // A link or a notification, opened right after a hub restart.
-  const machines = own.agents.machines.splice(0);
-  const lists = hub as unknown as MockLists;
-  const agents = lists.agents;
-  lists.agents = [];
-  const model = new HubStore();
-  model.route = `/c/local/${own.claude.key}`;
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  assert.equal(!!model.page, false);
-  for (const machine of machines) own.agents.machines.push(machine);
-  lists.agents = agents;
-  lists.agentDelta({ upsert: agents, machines });
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
-test("a link to a machine that is away opens once it is back", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  hub.setMachine("devbox", "down");
-  await settle();
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  assert.equal(!!model.page, false);
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
-test("a conversation follows again once its machine's link is back", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/a/local/claude";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  const opens = () => hub.inspect().conversationReads;
-  assert.equal(opens(), 1);
-  hub.setMachine("local", "down");
-  await settle();
-  hub.say("local", model.key!, "Written while the link was down");
-  await settle();
-  assert.ok(!said(model, "Written while the link was down"));
-  hub.setMachine("local", "up");
-  await settle();
-  assert.ok(said(model, "Written while the link was down"));
-  hub.say("local", model.key!, "Written after it came back");
-  await settle();
-  assert.ok(said(model, "Written after it came back"));
-  // Another machine's link says nothing about this conversation.
-  const before = opens();
-  hub.setMachine("devbox", "down");
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.equal(opens(), before);
-});
-
-test("a machine listed as up that the hub can't reach isn't asked at every update", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  // The hub refuses for want of a link, but its list still shows the machine up.
-  own.agents.machines.find((x) => x.m === "devbox")!.state = "down";
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  const asked = hub.inspect().conversationReads;
-  for (let i = 0; i < 25; i++)
-    (hub as unknown as MockLists).agentDelta({ upsert: [] });
-  await settle();
-  assert.equal(hub.inspect().conversationReads, asked);
-  // The list catches up, and the page loads when the machine returns.
-  hub.setMachine("devbox", "down");
-  await settle();
-  hub.setMachine("devbox", "up");
-  await settle();
-  assert.ok(model.page?.events.length);
-});
-
 test("a saved card answer goes with a removed agent, and waits a day for a missing one", async (t) => {
   const hub = new MockHub(structuredClone(fixtures));
+  hub.boxes.load("agent-question");
   const model = new HubStore();
   model.route = "/";
   t.after(() => model.dispose());
   await model.start(new Session(hub.transport(), mockAuth, model.resume));
   await settle();
-  const asked = model.agents.find((a) => a.ask)!;
-  const here = `ask:${asked.m}/${asked.term}/${asked.ask!.id}/`;
+  const asked = model.agents.find((a) => a.questions?.length)!;
+  const here = `ask:${asked.m}/${asked.term}/${asked.questions![0]!.id}/`;
   // For an agent that ended while the app was closed: no list has it, no delta removes it.
   const ended = `ask:${asked.m}/ended/dlg_old/`;
   model.keepAnswer(here, { text: "half written" });
@@ -693,60 +406,6 @@ test("a saved card answer goes with a removed agent, and waits a day for a missi
   assert.deepEqual(model.drafts, {});
 });
 
-test("a conversation that can't be read raises no banner, also once it was left", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  const model = new HubStore();
-  model.route = "/";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  hub.setMachine("devbox", "down");
-  await settle();
-  const asked = hub.inspect().conversationReads;
-  // The first is left again before the hub has answered.
-  for (const key of [own.claude.key, "claude/another"]) {
-    model.route = `/c/devbox/${key}`;
-    model.openRoute();
-  }
-  await settle();
-  assert.equal(hub.inspect().conversationReads, asked + 2);
-  assert.equal(model.error, "");
-});
-
-test("a machine the list doesn't have is named as that, once the list is here", async (t) => {
-  const own = structuredClone(fixtures);
-  const hub = new MockHub(own);
-  // The mock has the machine's conversations, and doesn't list it yet.
-  const machines = own.agents.machines;
-  const [devbox] = machines.splice(
-    machines.findIndex((x) => x.m === "devbox"),
-    1,
-  );
-  const model = new HubStore();
-  t.after(() => model.dispose());
-  model.route = `/c/devbox/${own.claude.key}`;
-  assert.equal(model.away(), undefined);
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  assert.deepEqual(model.away(), ["devbox", "isn't connected to this hub"]);
-  assert.equal(model.error, "");
-  model.route = `/c/box:one/${own.claude.key}`;
-  assert.equal(model.away(), undefined);
-  // It registers: the line goes by itself, and the page is asked for again.
-  model.route = `/c/devbox/${own.claude.key}`;
-  model.openRoute();
-  await settle();
-  machines.push(devbox!);
-  (hub as unknown as MockLists).agentDelta({
-    upsert: [],
-    machines: [devbox!],
-  });
-  await settle();
-  assert.equal(model.away(), undefined);
-  assert.ok(model.page?.events.length);
-});
-
 test("a stored page never replaces the hub's, and is read only while signed in", async (t) => {
   const own = structuredClone(fixtures);
   const hub = new MockHub(own);
@@ -763,7 +422,7 @@ test("a stored page never replaces the hub's, and is read only while signed in",
       : Promise.resolve(undefined),
   );
   const open = async (key: string) => {
-    model.route = `/c/devbox/${key}`;
+    model.route = `/c/local/${key}`;
     model.openRoute();
     await settle();
   };
@@ -775,7 +434,6 @@ test("a stored page never replaces the hub's, and is read only while signed in",
   await settle();
   assert.equal(model.page, fresh);
   // A read that ends after unpairing belongs to the hub left behind, and nothing is read then.
-  hub.setMachine("devbox", "down");
   await settle();
   await open("claude/unseen");
   assert.equal(reads.length, 2);
@@ -789,6 +447,8 @@ test("a stored page never replaces the hub's, and is read only while signed in",
 
 test("a list the hub cuts into pages reaches the model as one", async (t) => {
   const hub = new MockHub(fixtures);
+  hub.boxes.load("host-mixed");
+  const expected = hub.inspect().agents.length;
   hub.pageBytes = 600;
   const model = new HubStore();
   model.route = "/";
@@ -801,9 +461,8 @@ test("a list the hub cuts into pages reaches the model as one", async (t) => {
   });
   await model.start(session);
   await settle();
-  assert.ok(fixtures.agents.agents.length > 2);
-  assert.deepEqual(counts, [fixtures.agents.agents.length]);
-  assert.equal(model.agents.length, fixtures.agents.agents.length);
+  assert.deepEqual(counts, [expected]);
+  assert.equal(model.agents.length, expected);
 });
 
 test("what the welcome says of boxes is there on the next load, with no connection", async (t) => {
@@ -851,28 +510,26 @@ test("a box's rows go newest first, whatever order they came in", () => {
     phase: "running",
   });
   const agent = (term: string, at?: string): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     term,
     ...(at ? { box: { box: at, agent: term } } : {}),
   });
   model.boxes = [box("b-2"), box("b-1")];
   model.agents = [
-    agent("t-9"),
     agent("a-03", "b-1"),
     agent("a-02", "b-2"),
-    agent("t-1"),
     agent("a-01", "b-1"),
   ];
   assert.deepEqual(
     listOrder(model).map((a) => a.term),
-    ["a-02", "a-03", "a-01", "t-9", "t-1"],
+    ["a-02", "a-03", "a-01"],
   );
 });
 
 test("an agent goes by the time it was created, or the hub's last start", async (t) => {
   const { model } = await setup(t);
   const agent = (term: string, startedAt?: number): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:b-1",
     term,
     box: { box: "b-1", agent: term },
@@ -903,7 +560,7 @@ test("stopped agents go after their box's others, newest first, but not the one 
     state: "live" | "stopped",
     more: Partial<Agent> = {},
   ): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:b-1",
     term,
     box: { box: "b-1", agent: term },
@@ -933,7 +590,7 @@ test("a host agent's row reads done until its result has been on screen", async 
   const receive = (message: object) =>
     model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
   const agent = (completionSeq: number): Agent => ({
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:host",
     term: "a",
     box: { box: "host", agent: "a" },
@@ -957,7 +614,6 @@ test("a host agent's row reads done until its result has been on screen", async 
       epoch: "e",
       v: 1,
       agents: [a],
-      machines: model.machines,
     });
   // A device that has had no list says Done of nothing, and takes its first as seen.
   model.read = {};
@@ -1007,7 +663,7 @@ test("a box with nothing but ended agents shows them, and goes on showing them",
   const { model } = await setup(t);
   const agent = (term: string, state: "live" | "stopped" | "failed") =>
     ({
-      ...fixtures.agents.agents[0]!,
+      ...idleAgent,
       m: "box:b-1",
       term,
       box: { box: "b-1", agent: term },
@@ -1038,74 +694,6 @@ test("a box with nothing but ended agents shows them, and goes on showing them",
   assert.ok(shows());
 });
 
-test("offline sends retain their rid and original aim across reconnect", async (t) => {
-  const { model, hub } = await setup(t);
-  hub.online(false);
-  model.setDraft("held safely");
-  await model.compose();
-  await settle();
-  const pending = model.sends[0]!,
-    rid = pending.request.rid;
-  const aim = structuredClone(pending.request.aim);
-  assert.equal(pending.state, "held");
-  assert.equal(hub.inspect().sends.length, 0);
-  hub.stalePrompt();
-  hub.online(true);
-  await settle();
-  const sent = hub.inspect().sends[0]!;
-  assert.equal(sent.request.rid, rid);
-  assert.deepEqual(sent.request.aim, aim);
-  assert.equal(
-    sent.state.state === "done" && sent.state.reason,
-    "conversation_moved",
-  );
-});
-test("another device wins an offline Ask without altering the unrelated draft", async (t) => {
-  const { model, hub } = await setup(t, "/a/devbox/permission");
-  model.setDraft("unrelated draft");
-  hub.online(false);
-  hub.raceAsk();
-  await model.answer(model.agent!.ask!, "1", "Yes");
-  await settle();
-  assert.equal(model.askLocked, true);
-  hub.online(true);
-  await settle();
-  assert.equal(model.draft, "unrelated draft");
-  assert.equal(
-    model.sends[0]!.result?.state === "done" && model.sends[0]!.result.reason,
-    "dialog_gone",
-  );
-  assert.equal(model.agent!.answered?.by, "Work laptop");
-});
-test("key sends use live exact dialog aim and do not count storage latency as offline holding", async (t) => {
-  const { model, hub } = await setup(t, "/a/devbox/permission");
-  model.keypress("Down");
-  await settle();
-  const send = hub.inspect().sends[0]!;
-  assert.equal(send.request.kind, "keys");
-  assert.equal(send.request.heldMs, 0);
-  assert.equal(send.state.state === "done" && send.state.outcome, "delivered");
-  hub.online(false);
-  model.keypress("Enter");
-  await settle();
-  assert.equal(hub.inspect().sends.length, 1);
-});
-test("a crash after durable enqueue recovers by querying and replaying the original request", async (t) => {
-  const { model, hub } = await setup(t);
-  hub.online(false);
-  model.setDraft("crash recovery");
-  await model.compose();
-  await settle();
-  const p = model.sends[0]!;
-  p.state = "sending";
-  hub.online(true);
-  await settle();
-  assert.equal(hub.inspect().sends[0]!.request.rid, p.request.rid);
-  assert.equal(
-    model.sends[0]!.result?.state === "done" && model.sends[0]!.result.outcome,
-    "delivered",
-  );
-});
 test("Markdown keeps markup as prose and rejects executable or obfuscated URL schemes", () => {
   for (const bad of [
     "javascript:alert(1)",
@@ -1129,64 +717,9 @@ test("Markdown keeps markup as prose and rejects executable or obfuscated URL sc
   );
 });
 
-test("unknown resend needs completed verification and explicit confirmation", async (t) => {
-  const hub = new MockHub(fixtures),
-    transport = hub.transport();
-  const posted: import("../shared/protocol.ts").ClientMessage[] = [],
-    post = transport.send.bind(transport);
-  transport.send = (q) => {
-    posted.push(q);
-    post(q);
-  };
-  const model = new HubStore();
-  model.route = "/a/local/claude";
-  t.after(() => model.dispose());
-  await model.start(new Session(transport, mockAuth, model.resume));
-  await settle();
-  model.setDraft("uncertain message");
-  await model.compose();
-  await settle();
-  const row = model.sends[0]!;
-  const result = (
-    verification: import("../shared/protocol.ts").Verification,
-    version: number,
-  ) =>
-    transport.emit({
-      t: "send.state",
-      rid: row.request.rid,
-      version,
-      at: Date.now(),
-      state: "done",
-      outcome: "unknown",
-      verification,
-    });
-  result("pending", 1000);
-  await settle();
-  await model.resend(row, true);
-  assert.equal(hub.inspect().sends.length, 1);
-  result("exhausted", 1001);
-  await settle();
-  await model.resend(row, true);
-  assert.equal(hub.inspect().sends.length, 1);
-  model.checkDelivery(row);
-  assert.equal(posted.at(-1)?.t, "send.verify");
-  result("not_found", 1002);
-  await settle();
-  model.setDraft("another draft");
-  await model.resend(row);
-  assert.equal(hub.inspect().sends.length, 1);
-  await model.resend(row, true);
-  await settle();
-  const sends = hub.inspect().sends;
-  assert.equal(sends.length, 2);
-  assert.notEqual(sends[1]!.request.rid, row.request.rid);
-  assert.equal(sends[1]!.request.resendOf, row.request.rid);
-  assert.equal(model.draft, "another draft");
-});
-
-test("signal consumers observe fetch and outbox snapshots without a DOM or render heartbeat", async (t) => {
+test("signal consumers observe fetch and draft snapshots without a DOM or render heartbeat", async (t) => {
   const { Signal } = await import("signal-polyfill");
-  const { model, hub } = await setup(t, "/a/devbox/codex");
+  const { model } = await setup(t, `/c/local/${fixtures.codex.key}`);
   const clip = new Signal.Computed(
     () => model.fetched.get("c2eca742:0123456789abcdef:308:0/text")?.text,
   );
@@ -1197,116 +730,13 @@ test("signal consumers observe fetch and outbox snapshots without a DOM or rende
   const drafts = new Signal.Computed(() => model.draft);
   model.setDraft("held signal");
   assert.equal(drafts.get(), "held signal");
-  hub.online(false);
-  const count = new Signal.Computed(() => model.sends.length);
-  assert.equal(count.get(), 0);
-  await model.compose();
-  assert.equal(count.get(), 1);
-  const before = model.pending;
-  model.cancel(model.sends[0]!);
-  assert.notEqual(model.pending, before);
-  assert.equal(count.get(), 0);
-});
-
-test("enqueues arriving during an asynchronous outbox flush are also delivered", async (t) => {
-  const { model, hub } = await setup(t);
-  const write = model.storage.set.bind(model.storage);
-  let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  let waiting = false;
-  model.storage.set = async (key, value) => {
-    if (
-      key === "pending" &&
-      !waiting &&
-      model.sends.some((p) => p.state === "sending")
-    ) {
-      waiting = true;
-      await blocked;
-    }
-    return write(key, value);
-  };
-  await model.compose("first");
-  await model.compose("second");
-  release();
-  await settle();
-  assert.equal(hub.inspect().sends.length, 2);
-});
-
-test("a push answer is inert for three seconds, then held until a fresh snapshot confirms its aim", async (t) => {
-  const { model, hub } = await setup(t, "/a/devbox/permission");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  hub.online(false);
-  const ask = model.agent!.ask!;
-  model.push.open({ t: "push.open", url: "/a/devbox/permission", ask });
-  assert.equal(model.answer(ask, "1", "Yes"), undefined);
-  assert.equal(model.pending.length, 0);
-  t.mock.timers.tick(3000);
-  await model.answer(ask, "1", "Yes");
-  await settle();
-  assert.equal(model.pending[0]!.state, "held");
-  assert.equal(hub.inspect().sends.length, 0);
-  hub.online(true);
-  await settle();
-  const sent = hub.inspect().sends[0]!;
-  assert.equal(sent.request.kind, "ask");
-  assert.deepEqual(sent.request.aim, { dialog: ask.id, hash: ask.hash });
-  assert.equal(sent.state.state === "done" && sent.state.outcome, "delivered");
-});
-
-test("interrupts share a synchronous guard and no key rows enter storage", async (t) => {
-  const { model, hub } = await setup(t, "/a/local/live");
-  const writes: { request: { kind: string } }[][] = [];
-  const save = model.storage.set.bind(model.storage);
-  model.storage.set = async (key, value) => {
-    if (key === "pending")
-      writes.push(structuredClone(value) as { request: { kind: string } }[]);
-    return save(key, value);
-  };
-  const first = model.keypress("Escape", "stop");
-  assert.equal(model.keypress("Escape", "ask"), undefined);
-  await first;
-  await settle();
-  assert.equal(hub.inspect().sends.length, 1);
-  assert.equal(model.interruptPending, true);
-  assert.equal(
-    model.pending.some((p) => p.request.kind === "interrupt"),
-    false,
-  );
-  assert.ok(writes.length > 0);
-  assert.ok(
-    writes.every((rows) =>
-      rows.every((p) => !["keys", "interrupt"].includes(p.request.kind)),
-    ),
-  );
-  hub.setStatus("local", "live", "idle");
-  await settle();
-  assert.equal(model.interruptPending, false);
-});
-
-test("an input receipt from a previous status never creates a new refusal notice", async (t) => {
-  const { model, hub } = await setup(t, "/a/local/live");
-  hub.holdSendRequests(true);
-  hub.inputFailure("input_busy");
-  await model.keypress("Escape", "stop");
-  await settle();
-  hub.setStatus("local", "live", "done");
-  await settle();
-  hub.holdSendRequests(false);
-  await settle();
-  assert.equal(model.inputNotice, undefined);
-  assert.equal(
-    model.pending.some((p) => p.request.kind === "interrupt"),
-    false,
-  );
 });
 
 test("earlier pages retain the live cursor and merge scoped agent metadata", async (t) => {
   const hub = new MockHub(fixtures);
   hub.pageRows = 2;
   const model = new HubStore();
-  model.route = "/a/local/claude";
+  model.route = `/c/local/${fixtures.claude.key}`;
   t.after(() => model.dispose());
   await model.start(new Session(hub.transport(), mockAuth, model.resume));
   await settle();
@@ -1320,32 +750,6 @@ test("earlier pages retain the live cursor and merge scoped agent metadata", asy
     assert.equal(model.page!.cursor, cursor);
   }
   assert.deepEqual(model.page!.events, fixtures.claude.events);
-});
-
-test("a prompt-free tail supplies the composer anchor across earlier pages", async (t) => {
-  const hub = new MockHub(fixtures);
-  hub.pageRows = 1;
-  const model = new HubStore();
-  model.route = "/a/local/claude";
-  t.after(() => model.dispose());
-  await model.start(new Session(hub.transport(), mockAuth, model.resume));
-  await settle();
-  const anchor = lastPrompt(fixtures.claude.events);
-  assert.ok(anchor);
-  assert.equal(lastPrompt(model.page!.events), null);
-  assert.equal(model.page!.previousPrompt, anchor);
-  model.setDraft("send from a partial turn");
-  await model.compose();
-  await settle();
-  const send = hub.inspect().sends[0]!;
-  assert.equal(
-    send.request.kind === "text" && send.request.aim.lastPrompt,
-    anchor,
-  );
-  assert.equal(send.state.state === "done" && send.state.outcome, "delivered");
-  model.earlier();
-  await arrived(model);
-  assert.equal(model.page!.previousPrompt, anchor);
 });
 
 test("read errors use recovery sentences and failed text fetches can retry", async (t) => {
@@ -1363,7 +767,7 @@ test("read errors use recovery sentences and failed text fetches can retry", asy
 });
 
 test("a part of a cut text asked for twice is added once", async (t) => {
-  const { model, hub } = await setup(t, "/a/devbox/codex");
+  const { model, hub } = await setup(t, `/c/local/${fixtures.codex.key}`);
   const whole = ["a", "b", "c"].map((c) => c.repeat(20480)).join("");
   hub.fixtures.fetch.long = { key: model.key!, text: whole };
   const press = async (times: number) => {
@@ -1383,7 +787,13 @@ test("a part of a cut text asked for twice is added once", async (t) => {
 // A request ID is at most 16 characters and unique per connection (api.md, Envelope); the hub
 // answers bad_request otherwise, and the mock enforces the same.
 test("request IDs fit the hub's 16 characters at every counter value, and sends work past 999", async (t) => {
-  const { model, hub } = await setup(t);
+  const hub = new MockHub(structuredClone(fixtures));
+  hub.boxes.load("host-mixed");
+  const model = new HubStore();
+  model.route = "/a/box:host/a-2-idle";
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
   model["seq"] = 997;
   for (const text of ["a", "b", "c", "d", "e"]) {
     model.setDraft(text);
@@ -1414,264 +824,6 @@ test("request IDs differ between page loads", () => {
   loads.forEach((load) => load.dispose());
   assert.equal(ids.size, 200 * 50);
 });
-test("a rejection restores the send in flight, never one an earlier load left", async (t) => {
-  // Load A leaves two sends in the outbox. Load B starts with its counter where A's ended, so a
-  // format that repeats across loads would give B's next request A's last ID.
-  const a = await setup(t);
-  a.hub.online(false);
-  for (const text of ["first", "second"]) {
-    a.model.setDraft(text);
-    await a.model.compose();
-  }
-  await settle();
-  const left = structuredClone(a.model["pending"]);
-  assert.equal(left.length, 2);
-  const b = await setup(t);
-  b.model["pending"] = left.map((p) => ({ ...p, state: "sending" as const }));
-  b.model["seq"] = a.model["seq"] - 1;
-  b.hub.holdSendRequests(true);
-  b.model.setDraft("bad");
-  await b.model.compose();
-  await settle();
-  b.hub.rejectHeldSend("bad");
-  await settle();
-  assert.equal(b.model.draft, "bad");
-  assert.deepEqual(
-    b.model.sends.map((p) => [
-      p.state,
-      "text" in p.request.payload && p.request.payload.text,
-    ]),
-    [
-      ["sending", "first"],
-      ["sending", "second"],
-    ],
-  );
-});
-test("an error naming a queued send never touches it", async (t) => {
-  const { model, hub } = await setup(t);
-  hub.online(false);
-  model.setDraft("accepted earlier");
-  await model.compose();
-  await settle();
-  const p = model.sends[0]!;
-  p.state = "queued";
-  model["receive"]({
-    t: "err",
-    re: p.request.id,
-    code: "bad_request",
-    msg: "",
-  });
-  await settle();
-  assert.equal(model.draft, "");
-  assert.deepEqual(
-    model.sends.map((p) => p.state),
-    ["queued"],
-  );
-});
-
-// The answer receipt: "You" is this client's own send of the answer, not a device's name.
-const delivered = { t: "send.state", state: "done", outcome: "delivered" };
-function askSend(
-  dialog: string,
-  payload: Record<string, unknown>,
-  extra: Record<string, unknown> = {},
-) {
-  return {
-    request: {
-      t: "send",
-      id: "x",
-      rid: (extra.rid as string | undefined) ?? `rid-${dialog}`,
-      m: "local",
-      term: "claude",
-      kind: "ask",
-      aim: { dialog },
-      payload,
-    },
-    label: "Send",
-    createdAt: 0,
-    state: "done",
-    ...extra,
-  } as unknown as HubStore["pending"][number];
-}
-const answered = (by: string, label: string, extra = {}) => ({
-  dialog: "d1",
-  by,
-  label,
-  at: 0,
-  ...extra,
-});
-test("the receipt names what this device chose, and never a device name for 'You'", () => {
-  const model = new HubStore();
-  model["pending"] = [
-    askSend("d1", { option: "o1" }, { chose: ["Astro"], result: delivered }),
-    askSend(
-      "d2",
-      {
-        answers: [
-          { q: 0, picks: [1] },
-          { q: 1, picks: [0, 2] },
-        ],
-      },
-      { chose: ["Hugo", "Search", "Dark mode"], result: delivered },
-    ),
-    askSend("d3", { option: "o2", text: "my words" }, { result: delivered }),
-  ];
-  // The hub's own label for this device is irrelevant: its name is "Laptop", not "This phone".
-  assert.deepEqual(model.receipt(answered("Laptop", "o1")), {
-    lead: "You chose",
-    label: "Astro",
-  });
-  assert.deepEqual(
-    model.receipt(answered("Laptop", "your answers", { dialog: "d2" })),
-    { lead: "You chose", label: "Hugo, Search, Dark mode" },
-  );
-  assert.deepEqual(
-    model.receipt(
-      answered("Laptop", "my words", { dialog: "d3", typed: true }),
-    ),
-    { lead: "You typed an answer" },
-  );
-  model.dispose();
-});
-test("the receipt names another device once, and never calls a structured answer by the hub's label", () => {
-  const model = new HubStore();
-  model["pending"] = [
-    askSend(
-      "d1",
-      { option: "o1" },
-      {
-        chose: ["Yes"],
-        result: { t: "send.state", state: "done", outcome: "refused" },
-      },
-    ),
-  ];
-  // This device's own send was refused: the other device's answer stands.
-  assert.deepEqual(model.receipt(answered("Work laptop", "Yes")), {
-    lead: "Work laptop chose",
-    label: "Yes",
-  });
-  assert.deepEqual(
-    model.receipt(answered("Work laptop", "your answers", { dialog: "d9" })),
-    {
-      lead: "Work laptop answered",
-    },
-  );
-  assert.deepEqual(
-    model.receipt(
-      answered("Work laptop", "words", { dialog: "d9", typed: true }),
-    ),
-    {
-      lead: "Work laptop typed an answer",
-    },
-  );
-  assert.deepEqual(
-    model.receipt(
-      answered("Work laptop", "", { dialog: "d9", elsewhere: true }),
-    ),
-    {
-      lead: "Answered at the terminal",
-    },
-  );
-  model.dispose();
-});
-
-const sending = { t: "send.state", state: "sending" };
-const accepted = { t: "send.state", state: "accepted" };
-const done = (outcome: string) => ({ t: "send.state", state: "done", outcome });
-test("only an answer the hub took counts as ours", () => {
-  const model = new HubStore();
-  const yes = { option: "o1" };
-  // Cancelled, expired, never sent, only accepted (a refusal can still follow) or without any
-  // word from the hub: none of these answered.
-  for (const extra of [
-    { dismissed: true, chose: ["Astro"] },
-    { chose: ["Astro"], result: done("expired") },
-    { chose: ["Astro"], result: done("cancelled") },
-    { chose: ["Astro"], result: done("refused") },
-    { chose: ["Astro"], state: "held" },
-    { chose: ["Astro"], state: "sending", result: accepted },
-    { chose: ["Astro"], state: "sending" },
-  ]) {
-    model["pending"] = [askSend("d1", yes, extra)];
-    assert.deepEqual(model.receipt(answered("Work laptop", "Astro")), {
-      lead: "Work laptop chose",
-      label: "Astro",
-    });
-  }
-  model.dispose();
-});
-test("a delayed refusal never makes another device's answer ours", () => {
-  const model = new HubStore();
-  // Our request is only accepted while the other device's answer is already on the dialog: the
-  // same label, the structured marker and the typed flag all read as that device's.
-  const cases = [
-    [{ option: "o1" }, { chose: ["Yes"] }, answered("Work laptop", "Yes")],
-    [
-      { answers: [{ q: 0, picks: [1] }] },
-      { chose: ["Hugo"] },
-      answered("Work laptop", "your answers"),
-    ],
-    [
-      { option: "o2", text: "same words" },
-      {},
-      answered("Work laptop", "", { typed: true }),
-    ],
-    [
-      { answers: [{ q: 0, picks: [], text: "same words" }] },
-      {},
-      answered("Work laptop", "your answers"),
-    ],
-  ] as const;
-  for (const [payload, extra, hub] of cases) {
-    model["pending"] = [
-      askSend("d1", payload, { ...extra, state: "sending", result: accepted }),
-    ];
-    const before = model.receipt(hub);
-    assert.match(before.lead, /^Work laptop /, JSON.stringify(payload));
-    // Once the hub says it is sending ours, the answer is ours.
-    model["pending"] = [
-      askSend("d1", payload, { ...extra, state: "sending", result: sending }),
-    ];
-    assert.match(model.receipt(hub).lead, /^You /, JSON.stringify(payload));
-  }
-  model.dispose();
-});
-test("a finished attempt is preferred to one still sending", () => {
-  const model = new HubStore();
-  // Different choices and request IDs for the same dialog: Hugo was delivered, Astro is sending.
-  model["pending"] = [
-    askSend(
-      "d1",
-      { option: "o2" },
-      { rid: "rid-hugo", chose: ["Hugo"], result: done("delivered") },
-    ),
-    askSend(
-      "d1",
-      { option: "o1" },
-      { rid: "rid-astro", chose: ["Astro"], state: "sending", result: sending },
-    ),
-  ];
-  assert.deepEqual(model.receipt(answered("Phone", "Hugo")), {
-    lead: "You chose",
-    label: "Hugo",
-  });
-  // A cancelled earlier attempt never competes.
-  model["pending"] = [
-    askSend("d1", { option: "o1" }, { dismissed: true, chose: ["Astro"] }),
-    askSend(
-      "d1",
-      { option: "o2" },
-      { rid: "rid-hugo", chose: ["Hugo"], result: done("delivered") },
-    ),
-  ];
-  assert.deepEqual(model.receipt(answered("Phone", "Hugo")), {
-    lead: "You chose",
-    label: "Hugo",
-  });
-  model.dispose();
-});
-
-/** A store with one conversation open, its agent in a turn, and what it keeps of its page. */
 function writing() {
   const model = new HubStore();
   const stored: string[] = [];
@@ -1679,11 +831,12 @@ function writing() {
     if (key.startsWith("page:")) stored.push((value as Page).cursor);
     return true;
   };
-  model.route = "/a/local/builder";
-  const to = { m: "local", key: "claude/builder" };
+  model.route = "/a/box:host/builder";
+  const to = { m: "box:host", key: "claude/builder" };
   const agent = {
-    m: "local",
+    m: "box:host",
     term: "builder",
+    box: { box: "host", agent: "builder" },
     name: "builder",
     status: "working",
     conv: { key: to.key, liveness: "live" },
@@ -1787,7 +940,7 @@ test("text that arrives for an earlier entry still lands in its place", (t) => {
   write("last, longer", "30:0");
   assert.deepEqual(
     model.pages
-      .get("local/claude/builder")!
+      .get("box:host/claude/builder")!
       .events.map((e) => [e.id, "text" in e ? e.text : ""]),
     [
       ["10:0", "Start"],
@@ -1833,7 +986,7 @@ test("the host has a button only where starting itself doesn't mend it", () => {
     assert.equal(offer(more), "Check again", JSON.stringify(more));
 
   const agents = (["working", "idle"] as const).map(
-    (status) => ({ ...fixtures.agents.agents[0]!, status }) as Agent,
+    (status) => ({ ...idleAgent, status }) as Agent,
   );
   assert.equal(
     stopWarning(host({}), agents),
@@ -1942,6 +1095,28 @@ test("a press shows until the box is listed differently, past an ok", async () =
   } finally {
     mock.timers.reset();
   }
+});
+
+test("a file still loading when the connection goes away gets no reply", async (t) => {
+  const hub = new MockHub(fixtures);
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  model.send = () => {};
+  const file = model.askRequest({
+    t: "file.open",
+    id: model.id(),
+    m: "box:host",
+    path: "/file",
+    fetch: true,
+  });
+  hub.online(false);
+  await settle();
+  assert.equal(
+    await Promise.race([file, Promise.resolve("pending")]),
+    undefined,
+  );
 });
 
 test("a request that can't be sent counts as unanswered", async (t) => {
@@ -2877,7 +2052,7 @@ test("emptied background work is held a second, and takes only itself away", asy
   const { model } = await setup(t);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const idle: Agent = {
-    ...fixtures.agents.agents[0]!,
+    ...idleAgent,
     m: "box:host",
     term: "a",
     box: { box: "host", agent: "a" },
@@ -2887,12 +2062,12 @@ test("emptied background work is held a second, and takes only itself away", asy
     model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
   const delta = (a: Agent) =>
     receive({ t: "agents.delta", epoch: "e", base: 1, v: 2, upsert: [a] });
-  model.agents = [{ ...idle, background: { agents: 2 } }];
+  model.agents = [{ ...idleAgent, background: { agents: 2 } }];
   delta(idle);
   assert.deepEqual(model.agents[0]!.background, { agents: 2 });
   // A change that comes by no upsert of the agent.
   model.agents = [
-    { ...model.agents[0]!, line2: { text: "since", src: "chat" } },
+    { ...model.agents[0]!, line2: { text: "since", src: "reply" } },
   ];
   t.mock.timers.tick(1_000);
   assert.equal(model.agents[0]!.background, undefined);
@@ -2960,51 +2135,34 @@ test("a start still being saved when the phone turns out to be a new device isn'
 });
 
 test("offline, a message that couldn't be saved stays in its field and isn't queued", async () => {
-  const agents = {
-    box: { m: "box:host", box: { box: "host", agent: "one" } },
-    terminal: { m: "local" },
-    chat: { m: "local" },
-  };
-  for (const [whose, at] of Object.entries(agents))
-    for (const saves of [false, true]) {
-      const model = new HubStore();
-      model.storage.set = model.storage.update = async () => saves;
-      model.route = `/a/${at.m}/one`;
-      const a = {
-        ...at,
-        term: "one",
-        name: "one",
-        status: "idle",
-        conv: { key: "claude/one", liveness: "live" },
-      } as Agent;
-      model.agents = [a];
-      const queued = () =>
-        whose === "box"
-          ? model.boxSends.of(a).length
-          : whose === "chat"
-            ? model.chat.hasHeld
-              ? 1
-              : 0
-            : model.sends.length;
-      model.setDraft("Precious words");
-      if (whose === "chat") await model.chat.send(a, model.draft, []);
-      else {
-        // Until saving finishes a double click sees the same draft twice.
-        await Promise.all([model.compose(), model.compose()]);
-      }
-      const said = `${whose}, saved: ${saves}`;
-      assert.equal(model.draft, saves ? "" : "Precious words", said);
-      assert.equal(queued(), saves ? 1 : 0, said);
-      assert.equal(/^Not sent/.test(model.error), !saves, said);
-      // Words that aren't in the field have nowhere else to be.
-      model.setDraft("Something else");
-      if (whose !== "chat") {
-        await model.compose("Sent again");
-        assert.equal(queued(), saves ? 2 : 1, said);
-        assert.equal(model.draft, "Something else", said);
-      }
-      model.dispose();
-    }
+  const at = { m: "box:host", box: { box: "host", agent: "one" } };
+  for (const saves of [false, true]) {
+    const model = new HubStore();
+    model.storage.set = model.storage.update = async () => saves;
+    model.route = `/a/${at.m}/one`;
+    const a = {
+      ...at,
+      term: "one",
+      name: "one",
+      status: "idle",
+      conv: { key: "claude/one", liveness: "live" },
+    } as Agent;
+    model.agents = [a];
+    const queued = () => model.boxSends.of(a).length;
+    model.setDraft("Precious words");
+    // Until saving finishes a double click sees the same draft twice.
+    await Promise.all([model.compose(), model.compose()]);
+    const said = `saved: ${saves}`;
+    assert.equal(model.draft, saves ? "" : "Precious words", said);
+    assert.equal(queued(), saves ? 1 : 0, said);
+    assert.equal(/^Not sent/.test(model.error), !saves, said);
+    // Words that aren't in the field have nowhere else to be.
+    model.setDraft("Something else");
+    await model.compose("Sent again");
+    assert.equal(queued(), saves ? 2 : 1, said);
+    assert.equal(model.draft, "Something else", said);
+    model.dispose();
+  }
 });
 
 test("connected, a message that couldn't be saved behind one unanswered isn't told to reconnect", async (t) => {
@@ -3044,14 +2202,12 @@ test("connected, a message that couldn't be saved behind one unanswered isn't to
 
 test("a refusal of an earlier page says nothing once that page is replaced", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);
     const tail = model.page!;
@@ -3075,14 +2231,12 @@ test("a refusal of an earlier page says nothing once that page is replaced", asy
 
 test("a read with no follow-ups stops at a page of nothing but steps", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   let asked = 0;
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);
@@ -3283,7 +2437,7 @@ for (const t of ["agents.delta", "agents.snapshot"])
       v: 1,
       ...(t === "agents.delta"
         ? { upsert: told }
-        : { epoch: "e", agents: told, machines: [], boxes: [] }),
+        : { epoch: "e", agents: told, boxes: [] }),
     });
     assert.equal(model.draftKey, of("a-new"));
     assert.equal(model.draft, "> quoted\n\nand the first");

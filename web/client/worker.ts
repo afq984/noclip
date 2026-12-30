@@ -10,9 +10,9 @@ type Scope = Pick<ServiceWorkerGlobalScope, "registration" | "clients" | "locati
 export async function cachedNavigation(cacheName: string, request: Request, storage = caches, fetcher = fetch): Promise<Response> {
   return (await (await storage.open(cacheName)).match("/")) ?? fetcher(request);
 }
-export async function notificationClick(scope: Scope, data: { url?: string; ask?: unknown }, save = savePushOpen): Promise<void> {
+export async function notificationClick(scope: Scope, data: { url?: string }, save = savePushOpen): Promise<void> {
   const url = clickURL(String(data.url ?? "/"), scope.location.origin);
-  const entry: PushOpen = { t: "push.open", url, ask: data.ask };
+  const entry: PushOpen = { t: "push.open", url };
   // Save before opening/navigating: the new document may consume this during startup.
   await save(entry);
   const windows = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });

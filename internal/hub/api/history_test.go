@@ -46,7 +46,7 @@ func hostAgent(exec func(string, ...any), home, session string) {
 	exec(`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host','a-1','j-1','claude','Helper',?,'ended')`, session)
 }
 
-// The list holds what terminals showed, what the files hold and what host agents
+// The list holds what the files hold and what Host agents
 // did, one row each, in one order across pages.
 func TestHistoryOfThisComputer(t *testing.T) {
 	f := newAPI(t)
@@ -60,17 +60,6 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	exec := func(q string, args ...any) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
-	}
-	for _, q := range []string{
-		`DELETE FROM sightings`,
-		// 2 was seen in a terminal too, 9 only there, with no file left.
-		`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at) VALUES
-			('local','claude/` + sessionID(2) + `','claude','t2','In a terminal',1,2),
-			('local','claude/` + sessionID(9) + `','claude','t9','Gone',1,3),
-			('elsewhere','claude/` + sessionID(8) + `','claude','t8','Away',1,4)`,
-		`UPDATE sightings SET cwd='` + home + `/pane' WHERE terminal IN ('t2','t8')`,
-	} {
-		exec(q)
 	}
 	hostAgent(exec, home, sessionID(3))
 	c, _ := connectWelcome(t, f)
@@ -97,15 +86,6 @@ func TestHistoryOfThisComputer(t *testing.T) {
 			t.Fatalf("got %s\nwant %s", a, b)
 		}
 	}
-	// newAPI's machine is up: the files are listed all the same, and what the link
-	// says of a sighted conversation wins.
-	linked, _ := ask(map[string]any{})
-	expect(linked, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
-		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
-		"elsewhere 00000008 Away open=true", "local 00000009 Gone open=true")
-	if !linked[2].Live || linked[2].Term == "" {
-		t.Fatalf("%+v", linked[2])
-	}
 	// Only a Claude Code conversation of this computer's that no agent has can
 	// go on, and on the host while it is on.
 	goesOn := func(rows []historyRow) (out []string) {
@@ -116,16 +96,9 @@ func TestHistoryOfThisComputer(t *testing.T) {
 		}
 		return out
 	}
-	// Not one that a terminal runs now.
-	if got := fmt.Sprint(goesOn(linked)); got != "[00000004 host_off 00000001 host_off]" {
-		t.Fatal(got)
-	}
-	f.fake.Up = false
-	var rows []historyRow
-	rows, _ = ask(map[string]any{})
+	rows, _ := ask(map[string]any{})
 	expect(rows, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true",
-		"local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true",
-		"elsewhere 00000008 Away open=false", "local 00000009 Gone open=false")
+		"local 00000002 Task 2 open=true", "local 00000001 Task 1 open=true")
 	if got := fmt.Sprint(goesOn(rows)); got != "[00000004 host_off 00000002 host_off 00000001 host_off]" {
 		t.Fatal(got)
 	}
@@ -161,16 +134,16 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	latest, next := ask(map[string]any{"open": true, "limit": 2})
 	expect(latest, "local 00000004 Task 4 open=true", "box:host 00000003 Helper open=true")
 	rest, end := ask(map[string]any{"open": true, "limit": 5, "before": next})
-	expect(rest, "local 00000002 In a terminal open=true", "local 00000001 Task 1 open=true")
+	expect(rest, "local 00000002 Task 2 open=true", "local 00000001 Task 1 open=true")
 	if end != "" {
 		t.Fatal(end)
 	}
 	// This computer's folders and the host agents' read with the home as ~, and
-	// are found both ways. Another machine's stays as it was sighted.
+	// are found both ways.
 	for _, q := range []struct{ search, want string }{
 		{"~/src", "box:host 00000003 Helper open=true"},
 		{home + "/src", "box:host 00000003 Helper open=true"},
-		{"~/pane", "local 00000002 In a terminal open=true"},
+		{"task 2", "local 00000002 Task 2 open=true"},
 	} {
 		got, _ := ask(map[string]any{"q": q.search})
 		expect(got, q.want)
@@ -180,49 +153,23 @@ func TestHistoryOfThisComputer(t *testing.T) {
 	for _, r := range all {
 		folders = append(folders, r.Cwd)
 	}
-	if want := []string{"~/web", "~/src", "~/pane", "~/web", home + "/pane", ""}; !slices.Equal(folders, want) {
+	if want := []string{"~/web", "~/src", "~/web", "~/web"}; !slices.Equal(folders, want) {
 		t.Fatal(folders)
 	}
 	for _, search := range []string{"~/web", home + "/web"} {
-		if got, _ := ask(map[string]any{"q": search}); len(got) != 2 {
+		if got, _ := ask(map[string]any{"q": search}); len(got) != 3 {
 			t.Fatal(search, got)
 		}
 	}
 	found, _ := ask(map[string]any{"q": "task 4"})
 	expect(found, "local 00000004 Task 4 open=true")
 
-	// A conversation a host agent had and a terminal showed is one row, the
-	// terminal's while it runs there. Boxes off, the host agent's isn't listed
-	// as this computer's.
-	_, err = f.s.Store.DB.Exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
-		VALUES('local','claude/` + sessionID(3) + `','claude','t3','Resumed',1,5,6)`)
-	check(t, err)
-	only := map[string]any{"q": "Helper"}
-	rows, _ = ask(only)
-	expect(rows, "box:host 00000003 Helper open=true")
-	rows, _ = ask(map[string]any{"q": "Resumed"})
-	expect(rows)
-	f.fake.Up = true
-	rows, _ = ask(map[string]any{"q": "Resumed"})
-	expect(rows)
-	_, err = f.s.Store.DB.Exec("UPDATE sightings SET ended_at=NULL WHERE terminal='t3'")
-	check(t, err)
-	rows, _ = ask(map[string]any{"q": "Resumed"})
-	expect(rows, "local 00000003 Resumed open=true")
-	rows, _ = ask(map[string]any{"q": "Helper"})
-	expect(rows)
-	// The link gone, what was sighted as running says nothing any more.
-	f.fake.Up = false
-	rows, _ = ask(only)
-	expect(rows, "box:host 00000003 Helper open=true")
-	rows, _ = ask(map[string]any{"q": "Resumed"})
-	expect(rows)
-	f.fake.Up, f.s.Boxes.Off = false, "failed"
+	f.s.Boxes.Off = "failed"
 	rows, _ = ask(map[string]any{"q": "Task 3"})
 	expect(rows)
 }
 
-// A rewound Codex session, seen in a terminal under its first key, is one row.
+// A rewound Codex session retains the full key.
 func TestHistoryOfARewoundSession(t *testing.T) {
 	f := newAPI(t)
 	home := t.TempDir()
@@ -232,20 +179,11 @@ func TestHistoryOfARewoundSession(t *testing.T) {
 	path := filepath.Join(home, ".codex/sessions/2026/12/24/rollout-2026-12-24T10-00-00-"+first+"_"+sessionID(2)+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	check(t, os.WriteFile(path, []byte(`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Again"}]}}`+"\n"), 0o600))
-	_, err := f.s.Store.DB.Exec(`DELETE FROM sightings;
-		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
-			VALUES('local','codex/` + first + `','codex','t1','Before the rewind',1,2,2);
-		INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at)
-			VALUES('local','codex/` + first + `_` + sessionID(2) + `','codex','t1','Seen',3,4)`)
-	check(t, err)
 	c, _ := connectWelcome(t, f)
-	for i, up := range []bool{true, false} {
-		f.fake.Up = up
-		send(t, c, map[string]any{"t": "history.query", "id": strconv.Itoa(i)})
-		rows := get[[]historyRow](until(t, c, "history.page"), "rows")
-		if len(rows) != 1 || rows[0].Key != "codex/"+first+"_"+sessionID(2) || !rows[0].Open || rows[0].Live != up {
-			t.Fatalf("linked %v: %+v", up, rows)
-		}
+	send(t, c, map[string]any{"t": "history.query", "id": "1"})
+	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+	if len(rows) != 1 || rows[0].Key != "codex/"+first+"_"+sessionID(2) || !rows[0].Open || rows[0].Live {
+		t.Fatalf("%+v", rows)
 	}
 }
 
@@ -263,7 +201,7 @@ func TestPastMessages(t *testing.T) {
 	check(t, m.Attach(f.s.Store))
 	computer := history.New(home)
 	computer.Mark(m.MarkFile)
-	f.fake.Up, f.s.Local = false, computer
+	f.s.Local = computer
 	exec := func(q string, args ...any) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
@@ -353,7 +291,7 @@ func cmpTitle(r historyRow) string {
 }
 
 // The host's Codex agents have their rows as Claude Code's do, also one that was
-// rewound, whose file and terminal have the stretch in their key.
+// rewound, whose file has the stretch in its key.
 func TestHistoryOfHostCodexAgents(t *testing.T) {
 	f := newAPI(t)
 	home := t.TempDir()
@@ -373,7 +311,6 @@ func TestHistoryOfHostCodexAgents(t *testing.T) {
 		at := time.UnixMilli(int64(minute) * 60000)
 		check(t, os.Chtimes(path, at, at))
 	}
-	exec(`DELETE FROM sightings`)
 	hostAgent(exec, home, sessionID(9))
 	for i, session := range []string{sessionID(1), sessionID(2)} {
 		agent, job := fmt.Sprint("a-c", i), fmt.Sprint("j-c", i)
@@ -382,9 +319,6 @@ func TestHistoryOfHostCodexAgents(t *testing.T) {
 		exec(`INSERT INTO agent_starts(box,job,operation,folder,mode,model,starter,stock_version) VALUES('host',?,'create',?,'m','m','owner',1)`, job, home+"/src")
 		exec(`INSERT INTO box_drivers(box,agent,job,harness,name,session,disposition) VALUES('host',?,?,'codex',?,?,'ended')`, agent, job, "Codex "+strconv.Itoa(i), session)
 	}
-	// The rewound one was opened in a terminal, which has ended.
-	exec(`INSERT INTO sightings(machine,conv_key,kind,terminal,title,first_seen_at,last_seen_at,ended_at)
-		VALUES('local',?,'codex','t1','In a terminal',1,2,2)`, "codex/"+stretch)
 	c, _ := connectWelcome(t, f)
 	asked := 0
 	rows := func() (out []string) {
@@ -404,21 +338,10 @@ func TestHistoryOfHostCodexAgents(t *testing.T) {
 		"box:host " + sessionID(2) + " a-c1 Codex 1 ~/src at=1",
 		"box:host " + sessionID(1) + " a-c0 Codex 0 ~/src at=0",
 	}
-	for _, up := range []bool{false, true} {
-		f.fake.Up = up
-		if got := rows(); !slices.Equal(got, want) {
-			t.Errorf("linked %v: %q", up, got)
-		}
-	}
-	// While the terminal runs it, the row is the terminal's.
-	exec(`UPDATE sightings SET ended_at=NULL`)
-	want[1] = "local " + stretch + " t1 In a terminal  at=1"
 	if got := rows(); !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	// Without the files, what terminals showed is asked for in one go.
 	f.s.Files = nil
-	exec(`UPDATE sightings SET ended_at=3`)
 	if got := rows(); len(got) != 2 || strings.Contains(strings.Join(got, "\n"), "local") {
 		t.Errorf("%q", got)
 	}
@@ -459,7 +382,6 @@ func TestHistoryOfRemovedAgents(t *testing.T) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
 	}
-	exec(`DELETE FROM sightings`)
 	onDisk(t, home, 3, 30)
 	hostAgent(exec, home, sessionID(3))
 	agent := func(box, term, state, session string, since int64, removed bool) hub.Agent {

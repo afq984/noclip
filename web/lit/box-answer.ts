@@ -3,7 +3,6 @@ import { boxRid, isBoxTarget } from "../shared/box-address.ts";
 import { boxRetryMs, recoveryText } from "../shared/recovery.ts";
 import type {
   Agent,
-  Ask,
   AskAnswer,
   BoxQuestion,
   BoxSendState,
@@ -41,41 +40,9 @@ export type BoxAnswer = {
   outcome?: BoxSendState | undefined;
 };
 
-/** An agent the hub lists at a box's address: asked and answered by `questions`, never `ask`. */
-export const asksByQuestions = (
-  a: Agent | undefined,
-): a is Agent & { box: NonNullable<Agent["box"]> } =>
-  !!a?.box && isBoxTarget(a.m);
-
 /** `draft` with `words` below what it holds, after an empty line. */
 export const below = (draft = "", words: string) =>
   draft.trim() ? `${draft.trimEnd()}\n\n${words}` : words;
-
-/** The box's question as the terminals' card takes one (ask.ts). Its options have places, not
- * keys, and nothing but `ask.fetch` can complete it. */
-export function boxAsk(q: BoxQuestion): Ask {
-  return {
-    id: q.id,
-    kind: "question",
-    source: "hook",
-    tool: { name: "AskUserQuestion", kind: "question" },
-    parsed: true,
-    openedAt: q.since,
-    asOf: q.since,
-    options: [],
-    hash: q.id,
-    inputSha: "",
-    exact: "",
-    title: q.parts[0]?.question ?? "",
-    questions: q.parts.map((part) => ({
-      ...(part.header ? { header: part.header } : {}),
-      question: part.question,
-      multiSelect: !!part.multiple,
-      options: part.options ?? [],
-    })),
-    more: !!(q.clipped || q.moreParts),
-  };
-}
 
 /** A send still unsettled after this is said to be unconfirmed. */
 const late = 30_000;
@@ -139,7 +106,7 @@ export function outcomeWords(
   if (s.reason === "run_changed")
     return { lead: "The agent was restarted, so your answer wasn’t used." };
   if (s.reason === "not_written") return { lead: unsent };
-  return { lead: recoveryText({ ...s, t: "send.state" }) };
+  return { lead: recoveryText(s) };
 }
 
 export class BoxAnswers {
@@ -183,7 +150,7 @@ export class BoxAnswers {
    * the oldest open that no answer of ours has settled. */
   current(a: Agent | undefined): BoxQuestion | undefined {
     this.tick.get();
-    if (!asksByQuestions(a)) return;
+    if (!a?.box || !isBoxTarget(a.m)) return;
     // One that noclip has lost track of takes no answer. One already on its way stays until
     // the hub says what became of it.
     return (

@@ -24,9 +24,9 @@ func (c *Computer) steps(key string) (agy.Source, error) {
 	if !ok || !transcript.ValidSession(session) {
 		return agy.Source{}, agy.ErrInput
 	}
-	root := filepath.Join(c.resolver.Home, agy.Folder)
+	root := filepath.Join(c.Resolver.Home, agy.Folder)
 	_, err := jsonl.Contained(root, filepath.Join(root, session+".db"))
-	return agy.Source{Home: c.resolver.Home, Session: session, Others: true}, err
+	return agy.Source{Home: c.Resolver.Home, Session: session, Others: true}, err
 }
 
 // stepsHead is readHead for one of Antigravity's.
@@ -138,10 +138,10 @@ func (s *Steps) mark(ctx context.Context, entries []conv.Entry) {
 			}
 		}
 	}
-	if s.c.resolver.Decorate == nil || len(entries) == 0 {
+	if s.c.Resolver.Decorate == nil || len(entries) == 0 {
 		return
 	}
-	shown, done := s.c.resolver.Decorate(ctx, s.at)
+	shown, done := s.c.Resolver.Decorate(ctx, s.at)
 	defer done()
 	for i := range entries {
 		entries[i].Events = shown(entries[i].Events)

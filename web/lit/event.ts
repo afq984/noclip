@@ -14,7 +14,7 @@ import type {
   TranscriptEvent,
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
-import { textMarkdown } from "./chat-markdown.ts";
+import { textMarkdown } from "./text-markdown.ts";
 import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
 import { openAgentFile, inBox } from "./host-file.ts";
@@ -41,8 +41,7 @@ export function diffView(diff: Diff | undefined, named = false) {
         ${file.hunks?.map((h) => {
           let old = h.old[0],
             next = h.new[0];
-          // A change as asked for doesn't say where it goes, and is left unnumbered, as in an
-          // approval (exact-ask.ts). A side that starts at 0 has no lines to number.
+          // A side that starts at 0 has no lines to number.
           return html`${
             old || next
               ? html`<div class="dl h">
@@ -337,16 +336,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
     const diff = r?.diff ?? e.diff;
     if (diff) return counts(diff);
     if (e.plan?.length) return html`<span class="chip">${done(e.plan)}</span>`;
-    const words = r
-      ? marked(outcome(r))
-      : this.model.agent?.ask?.callId === e.callId
-        ? "waiting for you"
-        : "";
-    return words
-      ? html`<span class=${`chip ${r ? "" : "chip--attention"}`}
-          >${words}</span
-        >`
-      : nothing;
+    return r ? html`<span class="chip">${marked(outcome(r))}</span>` : nothing;
   }
   private stepPicture(e: Extract<TranscriptEvent, { kind: "call" }>) {
     return (
@@ -543,7 +533,6 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
   private onCard(callId: string) {
     const a = this.model.agent;
     if (!a) return false;
-    if (!a.box) return a.ask?.callId === callId;
     if (a.status !== "working" && a.status !== "blocked") return false;
     // A box's card doesn't say which call asked: one with no result, unless the user has written
     // since, which began a later turn.
@@ -692,7 +681,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       }
     </div>`;
   }
-  /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
+  /** A message from another agent.
    * One may hold the user's words if it doesn't name an agent, so that is open from the start,
    * unless the app's own copy of it may stand below. */
   private fromAgent(
@@ -1079,7 +1068,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
         body = this.report(e);
         break;
       case "notice": {
-        if (e.code === "channel" || e.code === "left-out") return nothing;
+        if (e.code === "left-out") return nothing;
         if (e.code === "failed") {
           body = this.failed(e);
           break;

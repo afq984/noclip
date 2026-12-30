@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"github.com/afq984/noclip/internal/hub/admin"
-	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testbin"
 	"net"
 	"net/http"
@@ -25,14 +23,12 @@ func TestSettingsSafetyLimits(t *testing.T) {
 	data := `public_url = "https://hub.example"
 push_subject = "mailto:operator@example.com" # comment
 [limits]
-queue_expiry_hours = 24
 text_bytes = 1000
 queue_per_agent = 4
-hub_bytes = 100000
 [delays]
 needs_you_s = 30
 [retention]
-sends_days = 7
+notifications_days = 7
 `
 	if e := os.WriteFile(path, []byte(data), 0600); e != nil {
 		t.Fatal(e)
@@ -41,87 +37,15 @@ sends_days = 7
 	if e := readSettings(path, &c); e != nil {
 		t.Fatal(e)
 	}
-	if c.Expiry != 24*time.Hour || c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Sends != 7*24*time.Hour {
+	if c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Notifications != 7*24*time.Hour {
 		t.Fatal(c)
 	}
-	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_expiry_hours = -1", "unrecognised = 1", "dev = true\ndev = false"} {
+	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_per_agent = -1", "unrecognised = 1", "dev = true\ndev = false"} {
 		os.WriteFile(path, []byte(bad), 0600)
 		c = defaults()
 		if readSettings(path, &c) == nil {
 			t.Fatalf("accepted invalid settings %q", bad)
 		}
-	}
-}
-
-func TestConfiguredMachines(t *testing.T) {
-	const data = `coordinator_args = ["--herdr-session", "work"]
-[[machines]]
-id = "Site.2_sandbox-west"
-name = "Application #1"
-target = "builder@build-host" # SSH destination
-
-[limits]
-text_bytes = 1000
-
-[[machines]]
-id = "sandbox"
-name = "Sandbox"
-target = "local"
-`
-	path := filepath.Join(t.TempDir(), "noclip.toml")
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, headless := range []bool{false, true} {
-		cfg := defaults()
-		var ignored map[string]bool
-		if headless {
-			ignored = map[string]bool{}
-		}
-		if err := readSettingsMode(path, &cfg, ignored); err != nil {
-			t.Fatal(err)
-		}
-		if len(cfg.Machines) != 2 || cfg.Limits.TextBytes != 1000 ||
-			len(cfg.CoordinatorArgs) != 2 || cfg.CoordinatorArgs[1] != "work" {
-			t.Fatalf("settings: %+v", cfg)
-		}
-		first, second := cfg.Machines[0], cfg.Machines[1]
-		if first.ID != "Site.2_sandbox-west" || first.Name != "Application #1" || first.Target != "builder@build-host" ||
-			second.ID != "sandbox" || second.Name != "Sandbox" || second.Target != "local" {
-			t.Fatalf("machines: %+v", cfg.Machines)
-		}
-	}
-}
-
-func TestInvalidConfiguredMachines(t *testing.T) {
-	const valid = "[[machines]]\nid = \"sandbox\"\nname = \"Sandbox\"\ntarget = \"build-host\"\n"
-	for _, tc := range []struct{ name, data, want string }{
-		{"missing", "[[machines]]\nid = \"sandbox\"\n", "id, name and target are required"},
-		{"empty", strings.Replace(valid, "Sandbox", "", 1), "name must be a nonempty"},
-		{"reserved", strings.Replace(valid, "\"sandbox\"", "\"local\"", 1), "id local is reserved"},
-		{"colon", strings.Replace(valid, "\"sandbox\"", "\"site:sandbox\"", 1), "id may contain only"},
-		{"slash", strings.Replace(valid, "\"sandbox\"", "\"site/sandbox\"", 1), "id may contain only"},
-		{"dot segment", strings.Replace(valid, "\"sandbox\"", "\"..\"", 1), "id may contain only"},
-		{"non-ASCII", strings.Replace(valid, "\"sandbox\"", "\"cafè\"", 1), "id may contain only"},
-		{"duplicate ID", valid + valid, "duplicate id"},
-		{"duplicate field", valid + "name = \"Other\"\n", "duplicate field"},
-		{"unknown field", valid + "host = \"Other\"\n", "unknown field"},
-		{"unquoted", strings.Replace(valid, "\"build-host\"", "build-host", 1), "double-quoted string"},
-		{"SSH option", strings.Replace(valid, "build-host", "-V", 1), "single SSH destination"},
-		{"SSH args", strings.Replace(valid, "build-host", "build-host extra", 1), "single SSH destination"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "noclip.toml")
-			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
-				t.Fatal(err)
-			}
-			cfg := defaults()
-			err := readSettings(path, &cfg)
-			if err == nil || !strings.HasPrefix(err.Error(), "invalid [[machines]] entry ") ||
-				!strings.Contains(err.Error(), tc.want) || strings.ContainsRune(err.Error(), '\n') {
-				t.Fatalf("invalid machine diagnostic: %v", err)
-			}
-		})
 	}
 }
 
@@ -143,7 +67,7 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	config := filepath.Join(configDir, "noclip.toml")
 	httpSocket := filepath.Join(dir, "http.sock")
 	const publicURL = "https://hub.example.com"
-	if e = os.WriteFile(config, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \""+publicURL+"\"\ntailscale_logins = [\"owner@example.com\"]\ncoordinator = \"/nonexistent-test-coordinator\"\n"), 0600); e != nil {
+	if e = os.WriteFile(config, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \""+publicURL+"\"\ntailscale_logins = [\"owner@example.com\"]\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	socket := filepath.Join(dir, "runtime", "noclip", "admin.sock")
@@ -184,42 +108,18 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		}
 		return string(out)
 	}
-	for _, check := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"agents", "manage", "worker"}, "usage: noclip agents manage"},
-		{[]string{"agents", "manage", "worker", "--by", "owner"}, "unknown_manager"},
-	} {
-		c := exec.Command(binary, check.args...)
-		c.Env = cmd.Env
-		out, err := c.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), check.want) {
-			t.Fatalf("%v: want %s, got %v %s", check.args, check.want, err, out)
-		}
-	}
-	var mark struct {
-		M, Term string
-		Managed bool
-	}
-	if err := json.Unmarshal([]byte(run("agents", "unmanage", "worker")), &mark); err != nil {
-		t.Fatal(err)
-	}
-	if mark.M != "local" || mark.Term != "worker" || mark.Managed {
-		t.Fatal(mark)
-	}
 	var paired map[string]string
 	if e = json.Unmarshal([]byte(run("pair")), &paired); e != nil || len(paired["code"]) != 8 {
 		t.Fatal(paired, e)
 	}
 	doctor := run("doctor")
-	if !strings.Contains(doctor, fmt.Sprintf("requires coordinator protocol %d", proto.Version)) || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
+	if !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
 		t.Fatal("doctor missing integration status")
 	}
 	if !strings.Contains(doctor, `"setup":{"linger":"`) || !strings.Contains(doctor, `"binary":"missing","hubUnit":"missing","boxUnit":"missing","hostUnit":"missing","resolver":"ok"}`) {
 		t.Fatal("doctor missing setup status:", doctor)
 	}
-	if text := run("doctor", "--", "--text"); !strings.Contains(text, "\nsetup: linger ") || !strings.HasSuffix(text, "; ~/.local/bin/noclip missing; noclip.service missing; noclip-box@.service missing; noclip-host.service missing; resolver: ok\n") {
+	if text := run("doctor", "--", "--text"); !strings.HasPrefix(text, "setup: linger ") || !strings.HasSuffix(text, "; ~/.local/bin/noclip missing; noclip.service missing; noclip-box@.service missing; noclip-host.service missing; resolver: ok\n") {
 		t.Fatal("doctor --text missing setup line:", text)
 	}
 	if err := os.Remove(root + "/etc/resolv.conf"); err != nil {
@@ -278,14 +178,14 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not stop")
 	}
-	checkBaseStore(t, filepath.Join(dir, "xdg-state", "noclip", "hub.db"), false)
+	checkBaseStore(t, filepath.Join(dir, "xdg-state", "noclip", "hub.db"))
 	if _, e := os.Lstat(httpSocket); !os.IsNotExist(e) {
 		t.Fatalf("HTTP socket survived process shutdown: %v", e)
 	}
 }
 
 // Inspect the stopped binary's database directly, without running migrations.
-func checkBaseStore(t *testing.T, path string, populated bool) {
+func checkBaseStore(t *testing.T, path string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
 	if err != nil {
@@ -298,96 +198,6 @@ func checkBaseStore(t *testing.T, path string, populated bool) {
 		(SELECT count(*) FROM meta WHERE k='box_schema') FROM pragma_user_version`).Scan(&version, &objects, &marker)
 	if err != nil || version != 12 || objects != 0 || marker != 0 {
 		t.Fatalf("base %d, box objects %d, markers %d: %v", version, objects, marker, err)
-	}
-	if populated {
-		var rows string
-		if err := db.QueryRow("SELECT group_concat(terminal) FROM managed_agents").Scan(&rows); err != nil || rows != "kept" {
-			t.Fatal(rows, err)
-		}
-	}
-}
-
-func TestHeadlessServeUsesNoHTTPListener(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "noclip-headless-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	path := filepath.Join(dir, "state", "hub.db")
-	runHeadlessServe(t, dir)
-	checkBaseStore(t, path, false)
-
-	// Migration 12 only deletes marks without a manager. Restore one to exercise
-	// the populated version 11 upgrade, then serve the resulting 12 again.
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO managed_agents VALUES
-		('local','kept','local','owner',1),('local','obsolete',NULL,NULL,2);
-		PRAGMA user_version=11`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, version := range []int{11, 12} {
-		t.Logf("serving populated base %d", version)
-		runHeadlessServe(t, dir)
-		checkBaseStore(t, path, true)
-	}
-}
-
-func runHeadlessServe(t *testing.T, dir string) {
-	t.Helper()
-	binary := testbin.RequireBinary(t, "NOCLIP_BIN")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	settings := filepath.Join(dir, "settings.toml")
-	httpSocket := filepath.Join(dir, "http.sock")
-	if err := os.WriteFile(settings, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \"ignored\"\n[delays]\nfinished_s = 3\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	adminSocket := filepath.Join(dir, "admin.sock")
-	cmd := exec.CommandContext(ctx, "/usr/bin/env", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_BIN_PATH", binary,
-		"serve", "--headless", "--config", settings, "--coord", "/bin/true", "--admin", adminSocket, "--state", filepath.Join(dir, "state"))
-	cmd.Env = []string{"HOME=" + dir, "PATH=" + dir}
-	var output strings.Builder
-	cmd.Stderr = &output
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	for {
-		if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "doctor"}); err == nil {
-			if !strings.Contains(string(got), `"headless":true`) || !strings.Contains(string(got), `"listen":""`) {
-				t.Fatal(string(got))
-			}
-			break
-		}
-		if ctx.Err() != nil {
-			t.Fatal("headless serve did not start")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "approvals.release", Params: map[string]string{"all": "true"}}); err != nil || string(got) != `{"released":0}` {
-		t.Fatalf("headless release: %s %v", got, err)
-	}
-	if _, err := os.Lstat(httpSocket); !os.IsNotExist(err) {
-		t.Fatalf("HTTP socket status: %v", err)
-	}
-	pair := exec.CommandContext(ctx, "/usr/bin/env", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_BIN_PATH", binary, "pair", "--admin", adminSocket)
-	pair.Env = cmd.Env
-	got, err := pair.CombinedOutput()
-	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || string(got) != "headless\n" {
-		t.Fatal(string(got), err)
-	}
-	if err = cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Wait(); err != nil || !strings.Contains(output.String(), "warning: headless ignores [delays], listen, public_url") {
-		t.Fatal(err, output.String())
 	}
 }
 
@@ -453,5 +263,22 @@ func TestNonLoopbackTraces(t *testing.T) {
 				t.Fatalf("nonLoopbackTraces(%q) = %q, want %q", tc.log, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestUnsupportedSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.toml")
+	for data, want := range map[string]string{
+		"extra = false": "unsupported setting: extra",
+		"other = \"value\"\n[delays]\nunknown = 25": "unsupported setting: other, delays.unknown",
+		"[limits]\ntext_bytes = false":              "invalid positive integer setting: limits.text_bytes",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := defaults()
+		if err := readSettings(path, &c); err == nil || err.Error() != want {
+			t.Errorf("%q gave %v, want %s", data, err, want)
+		}
 	}
 }

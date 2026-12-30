@@ -21,7 +21,7 @@ type turnRow struct {
 	began, settled int64
 }
 
-// finishedFloor is the shortest turn that "Finished" is pushed for, as for terminals.
+// finishedFloor is the shortest turn that "Finished" is pushed for.
 const finishedFloor = time.Minute
 
 // boxTurns pushes the end of what a box's agent was doing. An agent met for the

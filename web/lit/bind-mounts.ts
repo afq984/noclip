@@ -6,7 +6,7 @@ import { keyed } from "lit/directives/keyed.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { boxLimits, encodedBytes } from "../shared/box-budget.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { BindMount, Box, HubMessage } from "../shared/protocol.ts";
 import { homeRelative, shownFolder, usedPlaces } from "./agent-start.ts";
 import { crumbs, folderTrouble } from "./folder-list.ts";

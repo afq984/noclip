@@ -158,7 +158,7 @@ export class TerminalWords {
   ) {
     const id = idOf(at);
     this.busy.set(new Set(this.busy.get()).add(id));
-    const reply = await model.chat.request({
+    const reply = await model.askRequest({
       ...q,
       id: model.id(),
       box: at.box,

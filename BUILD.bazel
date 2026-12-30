@@ -11,12 +11,3 @@ gazelle_test(
     name = "gazelle_test",
     workspace = "//:MODULE.bazel",
 )
-
-filegroup(
-    name = "coordinators",
-    srcs = [
-        "//cmd/coord:linux_amd64",
-        "//cmd/coord:linux_arm64",
-    ],
-    visibility = ["//visibility:public"],
-)

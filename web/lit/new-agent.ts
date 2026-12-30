@@ -2,7 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { Box } from "../shared/protocol.ts";
 import { startsItself } from "../shared/box-status.ts";
 import {
@@ -24,7 +24,7 @@ import {
 import { mountLine } from "./bind-mounts.ts";
 import { startFiles, startFilesHint } from "./box-files.ts";
 import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
-import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
+import { dropOverlay, startAttach, startTray } from "./attachment-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";

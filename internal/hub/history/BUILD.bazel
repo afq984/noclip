@@ -11,8 +11,6 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/hub/history",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
-        "//internal/hub",
         "//internal/hub/boxes/agy",
         "//internal/hub/boxes/claude",
         "//internal/transcript",
@@ -33,7 +31,6 @@ go_test(
     ],
     embed = [":history"],
     deps = [
-        "//internal/coordapi",
         "//internal/hub/boxes/agy",
         "//internal/hub/boxes/agy/agytest",
         "//internal/hub/boxes/claude",

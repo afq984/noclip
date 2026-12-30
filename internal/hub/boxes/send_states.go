@@ -158,8 +158,7 @@ func SendCode(err error) (code string, again bool) {
 	return string(e), e != "not_found" && e != "bad_request" && e != "not_supported" && e != "rid_conflict"
 }
 
-// IsSendRID says that a rid is a message's to a box agent. A terminal's is
-// shorter.
+// IsSendRID checks the form of a message ID supplied by the app.
 func IsSendRID(rid string) bool { return sendRID.MatchString(rid) }
 
 // The receipts in the order the app gets them, each a bit of sentReceipts.

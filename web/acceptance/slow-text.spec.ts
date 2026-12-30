@@ -178,7 +178,11 @@ for (const [how, leave] of [
     "another agent",
     (page: Page) =>
       page.evaluate(() => {
-        history.pushState({}, "", "/a/local/claude?mock=1");
+        history.pushState(
+          {},
+          "",
+          "/a/box:host/a-6-working?mock=1&scenario=box-host-mixed",
+        );
         dispatchEvent(new PopStateEvent("popstate"));
       }),
   ],

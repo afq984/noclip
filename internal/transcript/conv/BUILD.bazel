@@ -4,14 +4,12 @@ go_library(
     name = "conv",
     srcs = [
         "budget.go",
-        "chat.go",
         "entry.go",
         "fetch.go",
         "follow.go",
         "locate.go",
         "metadata.go",
         "pages.go",
-        "prompts.go",
         "read.go",
         "serve.go",
         "watch.go",
@@ -19,8 +17,6 @@ go_library(
     importpath = "github.com/afq984/noclip/internal/transcript/conv",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
-        "//internal/screen",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/codex",
@@ -36,9 +32,9 @@ go_test(
         "fetch_test.go",
         "follow_test.go",
         "locate_test.go",
+        "metadata_test.go",
         "pages_test.go",
         "passthrough_test.go",
-        "prompts_test.go",
         "properties_test.go",
         "read_test.go",
         "repeated_test.go",
@@ -47,7 +43,6 @@ go_test(
     data = ["//internal/transcript:testdata"],  # keep
     embed = [":conv"],
     deps = [
-        "//internal/coordapi",
         "//internal/testtranscript",
         "//internal/transcript",
         "//internal/transcript/claude",

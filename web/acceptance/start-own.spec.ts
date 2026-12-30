@@ -80,7 +80,7 @@ async function newAgent(page: Page) {
     [host, web],
   );
   // The places are those there are when the screen opens.
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await place(page, "Host ·").click();
   await expect(harness(page)).toBeVisible();
 }
@@ -136,7 +136,10 @@ for (const what of ["the only box is ticked", "a dead folder is dropped"])
       await expect(tab.getByTestId("app-ready")).toBeVisible();
     };
     const open = (tab: Page) =>
-      tab.getByRole("button", { name: "New agent" }).first().click();
+      tab
+        .getByRole("button", { name: "New agent", exact: true })
+        .first()
+        .click();
     await ready(page);
     if (!only) {
       // A start in a folder that no agent becomes ready in.

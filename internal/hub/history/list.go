@@ -112,7 +112,7 @@ func (c *Computer) Sessions() []Session {
 			newest[id] = s
 		}
 	}
-	root := filepath.Join(c.resolver.Home, ".claude", "projects")
+	root := filepath.Join(c.Resolver.Home, ".claude", "projects")
 	projects, _ := os.ReadDir(root)
 	for _, p := range projects {
 		if !p.IsDir() {
@@ -125,7 +125,7 @@ func (c *Computer) Sessions() []Session {
 			}
 		}
 	}
-	root = filepath.Join(c.resolver.Home, ".codex", "sessions")
+	root = filepath.Join(c.Resolver.Home, ".codex", "sessions")
 	var days func(dir string, depth int)
 	days = func(dir string, depth int) {
 		entries, _ := os.ReadDir(dir)
@@ -143,14 +143,14 @@ func (c *Computer) Sessions() []Session {
 		}
 	}
 	days(root, 0)
-	root = filepath.Join(c.resolver.Home, agy.Folder)
+	root = filepath.Join(c.Resolver.Home, agy.Folder)
 	files, _ := os.ReadDir(root)
 	for _, f := range files {
 		id, ok := strings.CutSuffix(f.Name(), ".db")
 		if !ok || !f.Type().IsRegular() {
 			continue
 		}
-		if file, err := (agy.Source{Home: c.resolver.Home, Session: id}).File(); err == nil {
+		if file, err := (agy.Source{Home: c.Resolver.Home, Session: id}).File(); err == nil {
 			newest["agy/"+id] = Session{Key: "agy/" + id, Kind: "agy", At: file.At.UnixMilli(), size: file.Size, path: filepath.Join(root, f.Name()), root: root}
 		}
 	}

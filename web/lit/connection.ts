@@ -135,8 +135,7 @@ export class Connection {
     if (this.stuck) await this.end().catch(() => {});
     if (this.store.storage.unfinished) return;
     // The preview never touches the app's push hand-off store.
-    const entry = boxPreview ? undefined : await consumePushOpen();
-    if (entry) this.store.push.open(entry);
+    if (!boxPreview) await consumePushOpen();
     if (this.mock) {
       await this.connect();
       return;
@@ -174,11 +173,7 @@ export class Connection {
         this.raw.onHealth((h) => {
           this.healthState.set(h);
           this.store.rtt = Math.round(h.rtt ?? 0);
-          const slow = (h.median ?? 0) > 800;
-          if (slow !== this.store.slow) {
-            this.store.slow = slow;
-            this.store.setScreenRate();
-          }
+          this.store.slow = (h.median ?? 0) > 800;
           clearTimeout(this.grace);
           if (h.state === "connecting" || h.state === "reconnecting")
             this.grace = setTimeout(() => this.graceState.set(true), 1000);

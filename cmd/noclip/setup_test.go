@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/testbin"
-	"github.com/afq984/noclip/internal/testherdr"
 	"golang.org/x/sys/unix"
 )
 
@@ -445,46 +444,12 @@ func TestSetupPublishFailure(t *testing.T) {
 	}
 }
 
-// Supply the installed unit's Environment lines to the real hub with no
-// login shell. Only the test's herdr can tell ssh which target to expect.
 func TestSetupUnitEnvironment(t *testing.T) {
 	s := newSetupTest(t)
 	s.run(t, "", false)
-	run := t.TempDir()
-	agent := run + "/owner/agent.sock"
-	cmd := exec.Command(s.bin, "serve")
-	cmd.Dir = s.home
-	// The manager supplies the owner's agent before unit overrides apply.
-	cmd.Env = []string{"HOME=" + s.home, "XDG_CONFIG_HOME=" + s.config, "XDG_RUNTIME_DIR=" + run, "SSH_AUTH_SOCK=" + agent}
-	expand := strings.NewReplacer("%h", s.home, "%t", run)
-	for line := range strings.Lines(string(setupRead(t, s.units+"/noclip.service"))) {
-		if env, ok := strings.CutPrefix(strings.TrimSpace(line), "Environment="); ok {
-			cmd.Env = append(cmd.Env, expand.Replace(env))
-		}
-	}
-	// Never fall through to a host herdr or ssh in a broken unit.
-	if !slices.Contains(cmd.Env, "PATH="+s.home+"/.local/bin:/usr/local/bin:/usr/bin:/bin") {
-		t.Fatalf("unexpected service environment %q", cmd.Env)
-	}
-	write(t, s.config+"/noclip/noclip.toml", []byte("listen = \"127.0.0.1:0\"\ncoordinator = \"/nonexistent\"\n"), 0600)
-	write(t, s.home+"/.local/bin/herdr", []byte(`#!/bin/sh
-[ "$*" = "machine list --json" ] || exit 1
-echo '[{"id":"vm","target":"test-vm"}]'
-`), 0700)
-	write(t, s.home+"/.local/bin/ssh", []byte(`#!/bin/sh
-echo "$1 $SSH_AUTH_SOCK" > "$HOME/ssh-env"
-exit 1
-`), 0700)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { cmd.Process.Signal(unix.SIGTERM); cmd.Wait() }()
-	testherdr.Wait(t, func() bool {
-		data, _ := os.ReadFile(s.home + "/ssh-env")
-		return bytes.HasSuffix(data, []byte("\n"))
-	})
-	if got := string(setupRead(t, s.home+"/ssh-env")); got != "test-vm "+agent+"\n" {
-		t.Fatalf("ssh got %q", got)
+	unit := string(setupRead(t, s.units+"/noclip.service"))
+	if !strings.Contains(unit, "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin") {
+		t.Fatalf("unexpected service environment %q", unit)
 	}
 }
 

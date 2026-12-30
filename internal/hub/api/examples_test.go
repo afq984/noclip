@@ -20,12 +20,10 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/coder/websocket"
@@ -393,15 +391,13 @@ func restarted(t *testing.T, f *apiFixture) *apiFixture {
 	t.Helper()
 	f.s.Close()
 	f.http.Close()
-	st := state.New(f.s.Store)
-	q := sendq.New(f.s.Store, st, f.fake)
-	t.Cleanup(q.Close)
+	st := state.New()
 	n := notify.New(f.s.Store, st, &webpush.Sender{Key: f.s.Auth.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Queue: q, Limits: hub.DefaultSendLimits(), Notify: n, Coords: f.fake, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
+	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Limits: hub.DefaultSendLimits(), Notify: n, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
-	out := &apiFixture{s, server, f.device, f.key, f.fake}
+	out := &apiFixture{s, server, f.device, f.key}
 	showRecorded(t, out)
 	return out
 }
@@ -439,11 +435,6 @@ func TestSharedBoxExamples(t *testing.T) {
 	for _, e := range shared.Examples {
 		t.Run(e.Name, func(t *testing.T) {
 			f := newAPI(t)
-			// The agent the mock's fixtures have, for a send that is accepted.
-			if err := f.s.State.Observe(t.Context(), hub.Agent{M: "local", Term: "claude", Kind: "claude", Status: "idle",
-				Conv: &hub.Conv{Key: "claude/fixture"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 31, Start: 41}}); err != nil {
-				t.Fatal(err)
-			}
 			if err := f.s.Store.InstallBoxes(); err != nil {
 				t.Fatal(err)
 			}

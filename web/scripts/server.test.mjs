@@ -15,7 +15,7 @@ test("static server provides SPA fallback, correct JSON MIME and refuses escapin
     await symlink(resolve(dir, "private"), resolve(dir, "app/leak"));
     server = await serve(resolve(dir, "app"));
     assert.equal(
-      await (await fetch(server.url + "/a/local/claude")).text(),
+      await (await fetch(server.url + "/a/box:host/a-1")).text(),
       "shell",
     );
     assert.match(
@@ -39,7 +39,7 @@ test("only a preview server adds the boxes preview opt-in", async () => {
     );
     const page = async (preview) => {
       server = await serve(dir, 0, { preview });
-      const text = await (await fetch(server.url + "/a/local/claude")).text();
+      const text = await (await fetch(server.url + "/a/box:host/a-1")).text();
       await server.close();
       server = undefined;
       return text;

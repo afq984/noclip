@@ -34,7 +34,7 @@ test("a request that noclip refused says what was asked and what became of it", 
   const said = async (n: number) =>
     (
       await page
-        .locator(`[data-event-id="${n}:0"]`)
+        .locator(`[data-event-id="u-${n}:0"]`)
         .getByTestId("refused-row")
         .innerText()
     )
@@ -66,7 +66,7 @@ test("a request that noclip refused says what was asked and what became of it", 
   // Nothing comes before the words, or between them, that isn't the agent's.
   expect(
     await page
-      .locator('[data-event-id="900001:0"] .as-written')
+      .locator('[data-event-id="u-900001:0"] .as-written')
       .evaluate((e) => e.textContent),
   ).toBe("Which <b>one</b>?\n• Postgres – as in production");
   expect((await said(900002)).at(-1)).toBe(
@@ -107,7 +107,7 @@ test("a request that noclip refused says what was asked and what became of it", 
   await page.setViewportSize({ width: 360, height: 640 });
   const from = "a_calendar_of_a_whole_company_and_its_guests";
   await add(900009, [["When?", { what: "server", from }]]);
-  const head = page.locator('[data-event-id="900009:0"] .step');
+  const head = page.locator('[data-event-id="u-900009:0"] .step');
   await expect(head).toContainText(from);
   const [row, name, icon] = await Promise.all(
     [head, head.locator(".tool"), head.locator(".step-icon")].map((l) =>

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/state"
 )
 
@@ -62,7 +61,7 @@ func (p *phone) news(t *testing.T) (got []string, size int) {
 // text. A new line alone goes by itself, in a while; with the agent, at once.
 func TestLines(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := state.New(hubtest.Store(t))
+		r := state.New()
 		a := lineAgent(1, "working")
 		p := newPhone(t, r, a)
 		want := func(when string, lines ...string) {
@@ -138,7 +137,7 @@ func TestLinesOldStep(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := state.New(hubtest.Store(t))
+				r := state.New()
 				a := lineAgent(1, "working")
 				newPhone(t, r, a)
 				r.Doing(lineBox, a.Term, "j", "", "On it.", false)
@@ -160,7 +159,7 @@ func TestLinesOldStep(t *testing.T) {
 // words as the last.
 func TestLinesNewTurn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := state.New(hubtest.Store(t))
+		r := state.New()
 		a := lineAgent(1, "working")
 		p := newPhone(t, r, a)
 		const last = `{"src":"reply","text":"All done."}`
@@ -199,7 +198,7 @@ func TestLinesNewTurn(t *testing.T) {
 // A lone carriage return ends a line, too.
 func TestLinesReturn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := state.New(hubtest.Store(t))
+		r := state.New()
 		a := lineAgent(1, "idle")
 		newPhone(t, r, a)
 		r.Doing(lineBox, a.Term, "j", "", "one\rtwo", false)
@@ -225,7 +224,7 @@ func TestLinesBytes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := state.New(hubtest.Store(t))
+				r := state.New()
 				var agents []hub.Agent
 				for n := range 50 {
 					agents = append(agents, lineAgent(n, "working"))

@@ -295,7 +295,7 @@ func (s *responsesStub) streamPrefix(ctx context.Context, prefix []rune, delta f
 
 func codexScenario(t *testing.T) bool {
 	t.Helper()
-	if realAgentNamespace(t, "codex") {
+	if realAgentNamespace(t) {
 		return false
 	}
 	start := time.Now()

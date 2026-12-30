@@ -1,4 +1,4 @@
-/** Shared by page and worker. Notification Ask copies are consumed on app entry. */
+/** Shared by page and worker. Notification addresses are consumed on app entry. */
 export const DATABASE = "hub-client";
 export interface Credential {
   hubId: string;
@@ -97,7 +97,7 @@ export const credentials = {
   },
 };
 
-export interface PushOpen { t: "push.open"; url: string; ask: unknown }
+export interface PushOpen { t: "push.open"; url: string }
 export async function savePushOpen(value: PushOpen) { await stored("push-open", "put", value, value.url); }
 /** Durable cold-start hand-off. Matching entry data can be consumed only once. */
 export async function consumePushOpen(url = location.href): Promise<PushOpen | undefined> {

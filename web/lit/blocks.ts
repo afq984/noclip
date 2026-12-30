@@ -8,8 +8,6 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import { guard } from "lit/directives/guard.js";
 import { stepIcon } from "./icons.ts";
 import { groupEvents, ownRow, placeKey } from "./grouping.ts";
-import { chatBlock, messageRow } from "./chat-view.ts";
-import type { ChatSlots } from "./chat-view.ts";
 import { answers, textAbove } from "./answers.ts";
 import { saidLine } from "./said-line.ts";
 import { noFolds, type FoldLine, type Folds } from "./fold.ts";
@@ -18,7 +16,6 @@ import { noFolds, type FoldLine, type Folds } from "./fold.ts";
 export function blocks(
   events: TranscriptEvent[],
   model: HubStore,
-  chat?: ChatSlots,
   /** Every event of the page that's on screen, which `events` is part of. It isn't always the
    * model's page: the old one stays up while a new one is read. */
   all: TranscriptEvent[] = events,
@@ -26,17 +23,6 @@ export function blocks(
   earlier = false,
   folds: Folds = noFolds,
 ) {
-  const replaces = (event: TranscriptEvent) =>
-    !!(
-      chat?.cards.has(event.id) ||
-      (event.kind === "call" &&
-        (() => {
-          const result = chat?.result.get(event.id)?.channel;
-          return (
-            result?.refused === "chat_off" || result?.msgs.some((m) => !m.owner)
-          );
-        })())
-    );
   const loaded = callNames(all);
   const answered = answers(all);
   // Whether these are what the page begins with, or one of its later turns.
@@ -45,15 +31,10 @@ export function blocks(
   const top = first ? folds.top : undefined;
   events = events.filter(
     (e) =>
-      (!chat?.skipped.has(e.id) || chat.cards.has(e.id)) &&
       // What can't be shown for what it is stays out until ⋯ asks for it: a record noclip
       // doesn't know, and a result whose call isn't loaded.
-      (model.recordsShown ||
-        !!chat?.cards.has(e.id) ||
-        !(
-          e.kind === "unknown" ||
-          (e.kind === "result" && !e.channel && !loaded.has(e.callId))
-        )),
+      model.recordsShown ||
+      !(e.kind === "unknown" || (e.kind === "result" && !loaded.has(e.callId))),
   );
   let places: Map<string, number> | undefined;
   /** What Copy takes under the answer that ends with this text: what stands above it on screen.
@@ -61,45 +42,20 @@ export function blocks(
   const above = (end: string) => {
     places ??= new Map(events.map((e, i) => [e.id, i]));
     const { parts, open } = textAbove(events, places.get(end)!, (e) => {
-      if (chat?.cards.has(e.id)) return "other";
       // What a hidden step presented stays on screen.
       if (folds.hidden.has(e.id))
         return e.kind === "result" && e.presented ? "other" : "none";
       // One sent while the turn went on has a Copy of its own, which ends the answer's.
       if (e.kind === "text") return e.toUser ? "other" : "text";
-      return (e.kind === "thinking" && model.thinkingHidden) ||
-        (e.kind === "notice" && e.code === "channel")
-        ? "none"
-        : "other";
+      return e.kind === "thinking" && model.thinkingHidden ? "none" : "other";
     });
     return { parts, partly: open && first && earlier };
   };
   const rows = repeat(
-    groupEvents(events, replaces),
-    (chunk) => {
-      const id = chunk[0]!.id;
-      const cards = chat?.cards.get(id);
-      return cards?.length === 1 ? cards[0]! : placeKey(chunk[0]!);
-    },
-    kept(model, chat, answered, above, folds, (chunk) => {
+    groupEvents(events),
+    (chunk) => placeKey(chunk[0]!),
+    kept(model, answered, above, folds, (chunk) => {
       const first = chunk[0]!;
-      const cards = chat?.cards.get(first.id);
-      if (cards?.length) {
-        const result = chat?.result.get(first.id);
-        return html`${cards.map((id) => chatBlock(id, first.id, model))}
-        ${first.kind === "call" && result ? messageRow(first, result, model) : null}`;
-      }
-      if (first.kind === "call") {
-        const result = chat?.result.get(first.id);
-        if (result) {
-          const row = messageRow(first, result, model);
-          if (
-            result.channel?.refused === "chat_off" ||
-            result.channel?.msgs.some((m) => !m.owner)
-          )
-            return row;
-        }
-      }
       const calls = chunk.filter((e) => e.kind === "call");
       // Keyed, so that what is open stays with its own row when another lands before it.
       const render = () =>
@@ -239,11 +195,10 @@ function callNames(events: TranscriptEvent[]) {
 }
 
 /** A chunk is built again only when one of its events is another: what else it shows, each
- * `hub-event` reads for itself. One with a chat message is built every time. Under the text an
+ * `hub-event` reads for itself. Under the text an
  * answer ends with stand its Copy and time, which change without an event: when the turn ends. */
 function kept(
   model: HubStore,
-  chat: ChatSlots | undefined,
   answered: ReturnType<typeof answers>,
   above: (end: string) => { parts: readonly Clip[]; partly: boolean },
   folds: Folds,
@@ -256,9 +211,7 @@ function kept(
       : chunk;
     const shown = !drawn.length
       ? nothing
-      : chat?.cards.has(id) || chat?.result.has(id)
-        ? build(drawn)
-        : guard([model, ...drawn], () => build(drawn));
+      : guard([model, ...drawn], () => build(drawn));
     // What a hidden step presented stays.
     const presented =
       drawn === chunk

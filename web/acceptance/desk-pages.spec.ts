@@ -5,7 +5,7 @@ import type { Page } from "../shared/browser-test.ts";
 // whole screen on a phone (ux.md §4.2).
 const desk = { viewport: { width: 1106, height: 723 } };
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true };
-const agent = "/a/local/claude?mock=1&scenario=long";
+const agent = "/a/box:host/a-2-idle?mock=1&scenario=host-long";
 const list = (page: Page) => page.getByTestId("agents-list");
 const button = (page: Page, name: string) =>
   list(page).getByRole("button", { name, exact: true });
@@ -57,7 +57,7 @@ for (const [name, how] of ["Settings", "History"].flatMap((name) =>
     else if (how === "Back") await page.goBack();
     else await button(page, name).click();
     await expect(region(page, name)).toHaveCount(0);
-    expect(path(page)).toBe("/a/local/claude");
+    expect(path(page)).toBe("/a/box:host/a-2-idle");
     await expect(field).toHaveValue("half a thought");
     await expect
       .poll(async () => Math.abs((await top()) - was))
@@ -81,16 +81,16 @@ test("Settings and History take each other's place, and never stack", async ({
   // An agent chosen from the list takes the place of Settings, too.
   await button(page, "Settings").click();
   await list(page)
-    .locator('.machine-groups [data-agent="devbox/codex"]')
+    .locator('.machine-groups [data-agent="box:host/a-6-working"]')
     .click();
   await expect(page.getByTestId("conversation")).toHaveAttribute(
     "data-agent",
-    "devbox/codex",
+    "box:host/a-6-working",
   );
   await page.goBack();
   await expect(page.getByTestId("conversation")).toHaveAttribute(
     "data-agent",
-    "local/claude",
+    "box:host/a-2-idle",
   );
 });
 
@@ -125,12 +125,12 @@ test("a click on an agent leaves History, and Back returns to its place", async 
   await expect.poll(top).toBeGreaterThan(100);
   const was = await top();
   await list(page)
-    .locator('.machine-groups [data-agent="devbox/codex"]')
+    .locator('.machine-groups [data-agent="box:host/a-6-working"]')
     .click();
   await expect(region(page, "History")).toHaveCount(0);
   await expect(page.getByTestId("conversation")).toHaveAttribute(
     "data-agent",
-    "devbox/codex",
+    "box:host/a-6-working",
   );
   await page.goBack();
   await expect(rows).toHaveCount(24);
@@ -141,7 +141,7 @@ test("opened by its address, a page is left for the list", async ({
   newPage,
 }) => {
   const page = await newPage(desk);
-  await page.goto("/settings?mock=1");
+  await page.goto("/settings?mock=1&scenario=box-host-mixed");
   await expect(region(page, "Settings")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(
@@ -192,12 +192,15 @@ test("on a phone each is a whole screen with a way back", async ({
   }
 });
 
-for (const over of ["/a/local/claude", "/history"])
+for (const over of ["/a/box:host/a-2-idle", "/history"])
   test(`the × of New agent leads back to ${over}`, async ({ newPage }) => {
     const page = await newPage(desk);
-    await page.goto(`${over}?mock=1&scenario=boxes`);
+    await page.goto(`${over}?mock=1&scenario=box-host-mixed`);
     await expect(list(page)).toBeVisible();
-    const open = list(page).getByRole("button", { name: "New agent" });
+    const open = list(page).getByRole("button", {
+      name: "New agent",
+      exact: true,
+    });
     await open.click();
     // Pressed again on it, it's still one step away.
     await open.click();
@@ -229,9 +232,11 @@ test("the × of New agent opened by its address leads to the list, and a phone h
 
 test("two presses at once on Close go back one screen", async ({ newPage }) => {
   const page = await newPage(desk);
-  await page.goto("/a/local/codex?mock=1");
+  await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
   await expect(list(page)).toBeVisible();
-  await page.locator('.machine-groups [data-agent="local/claude"]').click();
+  await page
+    .locator('.machine-groups [data-agent="box:host/a-2-idle"]')
+    .click();
   for (const round of [1, 2]) {
     await button(page, "History").click();
     await expect(region(page, "History"), `round ${round}`).toBeVisible();
@@ -243,7 +248,7 @@ test("two presses at once on Close go back one screen", async ({ newPage }) => {
     await expect(region(page, "History")).toHaveCount(0);
     // A second step back would come a moment later.
     await page.waitForTimeout(300);
-    expect(path(page)).toBe("/a/local/claude");
+    expect(path(page)).toBe("/a/box:host/a-2-idle");
   }
 });
 
@@ -251,9 +256,12 @@ test("Escape closes New agent and keeps what was typed, a sheet first", async ({
   newPage,
 }) => {
   const page = await newPage(desk);
-  await page.goto("/a/local/claude?mock=1&scenario=boxes");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(list(page)).toBeVisible();
-  const open = list(page).getByRole("button", { name: "New agent" });
+  const open = list(page).getByRole("button", {
+    name: "New agent",
+    exact: true,
+  });
   const screen = page.getByTestId("new-agent");
   const field = screen.getByRole("textbox", { name: "Message" });
   await open.click();
@@ -265,7 +273,7 @@ test("Escape closes New agent and keeps what was typed, a sheet first", async ({
   await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(screen).toHaveCount(0);
-  expect(path(page)).toBe("/a/local/claude");
+  expect(path(page)).toBe("/a/box:host/a-2-idle");
   await open.click();
   await expect(field).toHaveValue("Fix the links");
 });

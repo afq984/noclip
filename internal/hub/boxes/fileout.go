@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub/blob"
 )
@@ -33,7 +32,7 @@ type FileRequest struct {
 // On success the caller must Close. Use ReadPicture for display or call
 // Next until Size bytes in all for a download.
 type FileResult struct {
-	File    coordapi.FileContents
+	File    fileview.FileContents
 	Version string
 	Next    func() ([]byte, string)
 	Close   func()
@@ -69,7 +68,7 @@ func (r FileResult) ReadPicture(ctx context.Context) ([]byte, string) {
 }
 
 func failedFile(code string) FileResult {
-	return FileResult{File: coordapi.FileContents{Error: code}}
+	return FileResult{File: fileview.FileContents{Error: code}}
 }
 
 func (m *Manager) ReadFile(ctx context.Context, id string, q FileRequest) FileResult {
@@ -135,7 +134,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 			prefixCtx = ctx
 			part, _, _ := strings.Cut(strings.TrimPrefix(q.Version, "t."), ".")
 			n, err := strconv.ParseInt(part, 10, 64)
-			if err != nil || n <= 0 || n > coordapi.FilePreviewLimit || limit > 0 && n > limit {
+			if err != nil || n <= 0 || n > fileview.FilePreviewLimit || limit > 0 && n > limit {
 				return failedFile("changed")
 			}
 			if limit > 0 {
@@ -148,10 +147,10 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		end := limit
 		switch {
 		case unknown:
-			end = coordapi.FileUnknownSizeDownloadLimit + 1
+			end = fileview.FileUnknownSizeDownloadLimit + 1
 		case media != "" && limit <= pictureLimit:
 			end = min(end, pictureHeader)
-		case body || limit > coordapi.FilePreviewLimit:
+		case body || limit > fileview.FilePreviewLimit:
 			end = min(end, wire.MaxFileChunk)
 		}
 		data, grew, code := s.prefix(prefixCtx, q.Path, start, end, original != nil)
@@ -169,11 +168,11 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		}
 		if unknown {
 			limit = int64(len(data))
-			if limit > coordapi.FileUnknownSizeDownloadLimit {
+			if limit > fileview.FileUnknownSizeDownloadLimit {
 				if body {
 					return failedFile("too_large")
 				}
-				return FileResult{File: coordapi.FileContents{Kind: "unknown_large"}}
+				return FileResult{File: fileview.FileContents{Kind: "unknown_large"}}
 			}
 		}
 		if media != "" {
@@ -181,7 +180,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 				media = ""
 			}
 		}
-		file := coordapi.FileContents{Size: limit, Modified: time.Unix(0, start.ModifiedNS).UnixMilli(), Media: media}
+		file := fileview.FileContents{Size: limit, Modified: time.Unix(0, start.ModifiedNS).UnixMilli(), Media: media}
 		var version string
 		// A box supplies its instance. Only a digest goes into a URL.
 		// For a growing log the signed identity and prefix must still
@@ -197,7 +196,7 @@ func (s *fileSession) fetch(first, ctx context.Context, q FileRequest) FileResul
 		case media != "":
 			file.Kind = "image"
 			version = "i." + digest() + "." + revision()
-		case limit > coordapi.FilePreviewLimit:
+		case limit > fileview.FilePreviewLimit:
 			file.Kind = "large"
 		case !picture && !body && fileview.Text(data, q.Path):
 			file.Kind, file.Data = "text", data

@@ -6,19 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
-
-var ErrHeadless = errors.New("headless")
 
 type Request struct {
 	Method string            `json:"method"`
@@ -97,7 +92,7 @@ func Listen(path string, handler Handler) (*Server, error) {
 }
 func safeError(e error) string {
 	switch e.Error() {
-	case "not_found", "not_supported", "bad_request", "unknown command", "headless", "manager_required", "other_machine", "self", "unknown_manager", "cycle":
+	case "not_found", "not_supported", "bad_request", "unknown command":
 		return e.Error()
 	}
 	return "internal"
@@ -130,87 +125,8 @@ func Call(ctx context.Context, path string, r Request) (json.RawMessage, error) 
 	if e = json.NewDecoder(conn).Decode(&out); e != nil {
 		return nil, e
 	}
-	if out.Error == "admin operation failed: headless" {
-		return nil, ErrHeadless
-	}
 	if out.Error != "" {
 		return nil, errors.New(out.Error)
 	}
 	return out.Result, nil
-}
-
-// AgentsRequest parses the agents subcommand, including flags after the target.
-func AgentsRequest(args []string) (Request, error) {
-	bad := errors.New("usage: noclip agents manage <pane-or-terminal> --by <pane-or-terminal> [--machine <m>] or noclip agents unmanage <pane-or-terminal> [--machine <m>]")
-	if len(args) < 3 || args[0] != "agents" || (args[1] != "manage" && args[1] != "unmanage") {
-		return Request{}, bad
-	}
-	r := Request{Method: "agents." + args[1], Params: map[string]string{"machine": "local"}}
-	for i := 2; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "-") {
-			name, value, has := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
-			if name != "machine" && name != "by" || name == "by" && args[1] == "unmanage" {
-				return Request{}, bad
-			}
-			if !has {
-				i++
-				if i >= len(args) {
-					return Request{}, bad
-				}
-				value = args[i]
-			}
-			if value == "" || strings.HasPrefix(value, "-") {
-				return Request{}, bad
-			}
-			r.Params[name] = value
-		} else {
-			if r.Params["target"] != "" {
-				return Request{}, bad
-			}
-			r.Params["target"] = arg
-		}
-	}
-	if r.Params["target"] == "" || args[1] == "manage" && r.Params["by"] == "" {
-		return Request{}, bad
-	}
-	return r, nil
-}
-
-// Agents handles explicit marks using the same registry path as the app.
-func Agents(ctx context.Context, registry *state.Registry, r Request) (any, error) {
-	if r.Method != "agents.manage" && r.Method != "agents.unmanage" {
-		return nil, errors.New("unknown command")
-	}
-	m := r.Params["machine"]
-	if m == "" {
-		m = "local"
-	}
-	if strings.HasPrefix(m, "box:") { // a box's agent has no pane to manage
-		return nil, errors.New("not_supported")
-	}
-	ref, err := registry.Resolve(m, r.Params["target"])
-	if err != nil {
-		return nil, err
-	}
-	var by *hub.AgentRef
-	if target := r.Params["by"]; target != "" {
-		resolved, err := registry.Resolve(m, target)
-		if err != nil {
-			if err.Error() == "not_found" {
-				return nil, errors.New("unknown_manager")
-			}
-			return nil, err
-		}
-		by = &resolved
-	}
-	managed := r.Method == "agents.manage"
-	if err := registry.Manage(ctx, ref, managed, by); err != nil {
-		return nil, err
-	}
-	return struct {
-		hub.AgentRef
-		Managed bool          `json:"managed"`
-		By      *hub.AgentRef `json:"by,omitempty"`
-	}{ref, managed, by}, nil
 }

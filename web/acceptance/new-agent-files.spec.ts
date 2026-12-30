@@ -97,7 +97,7 @@ test("switching to a box keeps the chips for its first message", async ({
       ],
     );
   });
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   await place(page, "Host ·").click();
   await attach(page);
   await field(page).fill("Read this.");
@@ -258,7 +258,7 @@ for (const [where, size] of [
         ],
       ),
     );
-    await page.getByRole("button", { name: "New agent" }).click();
+    await page.getByRole("button", { name: "New agent", exact: true }).click();
     const home = place(page, "Host ·");
     await home.click();
     await attach(page);

@@ -57,23 +57,7 @@
         { "re": "3", "code": "bad_request" }
       ]
     },
-    {"name": "a box agent's address reaches no terminal handler", "welcome": {"sendVersion": 0}, "send": [{"t": "approvals.set", "id": "1", "m": "box:b-1", "term": "a-1", "hold": true}, {"t": "agent.manage", "id": "2", "m": "box:b-1", "term": "a-1", "managed": true}, {"t": "agent.manage", "id": "3", "m": "local", "term": "claude", "managed": true, "by": {"m": "box:b-1", "term": "a-1"}}, {"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "1", "code": "not_supported"}, {"re": "2", "code": "not_supported"}, {"re": "3", "code": "not_supported"}, {"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
-    {
-      "name": "a terminal send is accepted, and refused once it names a box or an agent",
-      "welcome": { "sendVersion": 0 },
-      "send": [
-        { "t": "send", "id": "0", "rid": "r-000000", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" } },
-        { "t": "send", "id": "1", "rid": "r-000001", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "box": "b-1" },
-        { "t": "send", "id": "2", "rid": "r-000002", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "agent": "a-1" },
-        { "t": "send", "id": "3", "rid": "r-000003", "m": "local", "term": "claude", "kind": "text", "aim": { "conv": "claude/fixture", "lastPrompt": null, "dialog": null }, "payload": { "text": "hi" }, "box": null }
-      ],
-      "replies": [
-        { "re": "0", "t": "send.state" },
-        { "re": "1", "code": "bad_request" },
-        { "re": "2", "code": "bad_request" },
-        { "re": "3", "code": "bad_request" }
-      ]
-    },
+    {"name": "History refuses a box address as a local conversation", "welcome": {"sendVersion": 0}, "send": [{"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
     {
       "name": "a new box refuses a harness whose agents the hub cannot start",
       "welcome": { "sendVersion": 0 },

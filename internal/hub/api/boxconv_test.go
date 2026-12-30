@@ -232,17 +232,14 @@ func TestBoxConversationMoves(t *testing.T) {
 
 func TestBoxConversation(t *testing.T) {
 	long := strings.Repeat("word ", 5000)
-	channel := conv.Entry{ID: 30, Events: []transcript.Event{{ID: transcript.EventID{Off: 30}, Kind: "call",
-		Call: &transcript.ToolCall{CallID: "c", Name: "n", Channel: &transcript.ChannelCall{}}}}}
-	r := newReader(whole(said(10, "one"), said(20, long), channel))
+	call := conv.Entry{ID: 30, Events: []transcript.Event{{ID: transcript.EventID{Off: 30}, Kind: "call",
+		Call: &transcript.ToolCall{CallID: "c", Name: "n"}}}}
+	r := newReader(whole(said(10, "one"), said(20, long), call))
 	r.held, r.early = []conv.Entry{said(20, long)}, []conv.Entry{said(5, "older")}
 	f := boxAPI(t, 1, func(string) (Conversation, error) { return r, nil })
 	c, _ := connectWelcome(t, f)
 	ask(t, c, "conv.open", "1", "a-0", map[string]any{"cursor": "c3:old"})
 	first := read(t, c)
-	if strings.Contains(string(raw(first)), "channel") || strings.Contains(string(raw(first)), "peerChat") {
-		t.Fatalf("agent messages from a box's transcript: %s", raw(first))
-	}
 	var page pageFrame
 	check(t, json.Unmarshal(raw(first), &page))
 	if page.T != "conv.page" || page.Re != "1" || page.Key != boxKeyOf+"a-0" || page.Reset == nil || page.Reset.Reason != "opened" ||

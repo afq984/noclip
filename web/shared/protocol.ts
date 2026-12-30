@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition, PeerChat } from "./chat.ts";
+import type { AttachLimits, FileReply, FileRequest, FilePosition } from "./files.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -59,7 +59,6 @@ export interface PlanItem {
  * where the text is cut. */
 export type Proposal = { sum: string } & Clip;
 export interface ToolCall {
-  channel?: ChannelCall;
   callId: string;
   name: string;
   /** noclip's word for the tool, to write where the harness's `name` isn't one to read. What
@@ -140,7 +139,6 @@ type EventBody =
   | ({ kind: "call" } & ToolCall)
   | ({
       kind: "result";
-      channel?: ChannelResult;
       callId: string;
       /** "stopped": the user's Interrupt ended the call. Nobody had refused it. */
       status: "ok" | "error" | "denied" | "stopped" | "running";
@@ -174,7 +172,6 @@ type EventBody =
         | "row-too-large"
         | "row-overflow"
         | "joined-late"
-        | "channel"
         | "hook-prompt"
         /** A view of a box's live messages began partway through one. */
         | "joined-late"
@@ -202,27 +199,6 @@ type EventBody =
 /** `uid` names an event of a box for good, also where `id` is numbered anew:
  * for the reader's place and opened groups, never for merging. */
 export type TranscriptEvent = { id: EventID; uid?: string; ts?: string } & EventBody;
-export interface AskInput {
-  command?: string;
-  description?: string;
-  reason?: string;
-  cwd?: string;
-  timeoutMs?: number;
-  background?: boolean;
-  path?: string;
-  diff?: FileDiff;
-  edits?: number;
-  replaceAll?: boolean;
-  exists?: boolean;
-  content?: Clip;
-  url?: string;
-  prompt?: string;
-  server?: string;
-  tool?: string;
-  json?: string;
-  files?: FileDiff[];
-  patch?: string;
-}
 export interface AskQuestion {
   header?: string;
   question: string;
@@ -239,7 +215,7 @@ export interface AskDetail {
   re: string;
   dialog: string;
   inputSha: string;
-  input: AskInput;
+  input: Record<string, never>;
   questions?: AskQuestion[];
   truncated?: { bytes: number; shownBytes?: number; lines: number };
 }
@@ -252,63 +228,6 @@ export interface ElsewhereWords {
   /** Something was left out to fit into 48 KiB: answers first, then the user's own. */
   cut?: true;
 }
-export interface AskOption {
-  reason?: boolean;
-  clipped?: boolean;
-  hint?: string;
-  n: string;
-  key?: string;
-  label: string;
-  role:
-    | "approve"
-    | "approve_always"
-    | "deny"
-    | "deny_feedback"
-    | "answer"
-    | "submit"
-    | "other";
-  def?: boolean;
-  needsText?: boolean;
-}
-export interface Ask {
-  badge?: string;
-  source?: "hook" | "screen";
-  state?: "pending" | "sending" | "answered" | "answered_elsewhere" | "unknown" | "fallback";
-  inputSha?: string;
-  prev?: string;
-  fallbackCause?: "interrupted" | "disconnected";
-  hold?: { until: number };
-  tool?: {
-    name: string;
-    kind: "bash" | "edit" | "multiedit" | "notebookedit" | "write" | "webfetch" | "mcp" | "codex_exec" | "codex_patch" | "question" | "other";
-  };
-  input?: AskInput;
-  questions?: AskQuestion[];
-  more?: boolean;
-  lines?: number;
-  id: string;
-  hash: string;
-  exact: string;
-  kind: "permission" | "question" | "plan" | "trust" | "unknown";
-  parsed: boolean;
-  title: string;
-  subject?: string;
-  question?: string;
-  options: AskOption[];
-  footerKeys?: string[];
-  multi?: [number, number];
-  callId?: string;
-  openedAt: number;
-  asOf: number;
-}
-export interface Machine {
-  m: string;
-  label: string;
-  state: "up" | "connecting" | "down" | "incompatible";
-  since?: number;
-  error?: string;
-}
-export type AgentRef = { m: string; term: string };
 /** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
 export type BoxReason =
   | "delete_stop" | "delete_files" | "delete_records"
@@ -460,9 +379,7 @@ export interface BoxHarness {
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
- * life of the box. Its Agent record has `m` = `box:<box>` and `term` = `agent`,
- * an address no terminal can have. (The preview's older fixtures still put
- * box agents on the machine `local`, and behave as terminals there.)
+ * life of the box. Its Agent record has `m` = `box:<box>` and `term` = `agent`.
  */
 export type BoxRef = { box: string; agent: string };
 export type BoxMachine = `box:${string}`;
@@ -712,25 +629,13 @@ export interface BackgroundTask {
 }
 /** A command that an ended run started and that still runs; `since` is when it started. */
 export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string; folder?: string };
-export interface Agent extends ChatAgent {
+export interface Agent {
   /** The user took it off the list: History has it, and its page is as it was. Only an ended
    * box or host agent has this. */
   removed?: true;
   /** Absent where the hub can't tell; an empty list says that all that was listed has ended. */
   left?: { commands: LeftCommand[]; more?: number };
   harnessName?: string;
-  capabilities?: {
-    hold: boolean;
-    typedAnswers: boolean;
-    holdShowsDialog: boolean;
-  };
-  approvals?: {
-    hold: boolean;
-    defaultHold?: boolean;
-    overridden?: boolean;
-    processUnavailable?: boolean;
-  };
-  managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
@@ -829,20 +734,11 @@ export interface Agent extends ChatAgent {
   turnStartedAt?: number;
   settledAt?: number;
   completionSeq: number;
-  line2?: { text: string; src: "dialog" | "step" | "reply" | "chat" };
+  line2?: { text: string; src: "dialog" | "step" | "reply" };
   transcript?: boolean;
   conv?: {
     key: string;
     liveness?: Liveness["state"];
-  };
-  ask?: Ask;
-  answered?: {
-    dialog: string;
-    by: string;
-    label: string;
-    typed?: boolean;
-    elsewhere?: boolean;
-    at: number;
   };
   queued: number;
   stale: boolean;
@@ -851,7 +747,7 @@ export interface Agent extends ChatAgent {
 export interface Presence {
   m?: string;
   term?: string;
-  view?: "transcript" | "screen";
+  view?: "transcript";
   visible: boolean;
   active: boolean;
 }
@@ -885,14 +781,10 @@ export interface Page {
   stream: Stream;
   liveness: Liveness;
   events: TranscriptEvent[];
-  peerChat?: PeerChat | undefined;
-  peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
   /** On a page of the end of a subagent's own conversation, or with what is new in it. */
   subagent?: SubagentInfo | undefined;
-  previousPrompt?: EventID | undefined;
   start: Pos;
-  startTime?: number | undefined;
   cursor: Cursor;
   fromStart: boolean;
   more: boolean;
@@ -904,135 +796,26 @@ export interface Page {
 }
 /** When, in ms, and the key of the conversation before it, on `local`, if the hub can show that. */
 export type Cleared = { at: number; before?: string };
-export type Style = { fg?: number | string; bg?: number | string } & Partial<
-  Record<"b" | "d" | "i" | "u" | "r" | "s", 1>
->;
-export type Run = [text: string, style: number, cells?: number];
-export interface Frame {
-  m: string;
-  term: string;
-  rev: number;
-  hash: string;
-  stable: string;
-  dialogExact: string;
-  scrolled: boolean;
-  asOf: number;
-  styles: Style[];
-  lines: Run[][];
-}
-export type ScreenDiff = Omit<Frame, "lines"> & {
-  base: number;
-  set: [number, Run[]][];
-};
-export type Key =
-  | "Up"
-  | "Down"
-  | "Left"
-  | "Right"
-  | "Tab"
-  | "shift+tab"
-  | "Enter"
-  | "Escape"
-  | "Backspace"
-  | "ctrl+c"
-  | "1"
-  | "2"
-  | "3"
-  | "4"
-  | "5"
-  | "6"
-  | "7"
-  | "8"
-  | "9";
-export type SendInput =
-  | {
-      kind: "text";
-      aim: {
-        conv: string;
-        lastPrompt: EventID | null;
-        dialog: string | null;
-        confirmMoved?: true;
-      };
-      payload: { text: string };
-    }
-  | {
-      kind: "ask";
-      aim: { dialog: string; hash?: string; inputSha?: string };
-      payload: { option: string; text?: string; reason?: string; answers?: never } |
-        { answers: AskAnswer[]; option?: never; text?: never; reason?: never };
-    }
-  | {
-      kind: "keys";
-      aim: { dialog: string; exact: string } | { stable: string };
-      payload: { keys: Key[]; count: number };
-    }
-  | {
-      kind: "raw";
-      aim: { stable: string };
-      payload: { text: string; submit: boolean };
-    }
-  | {
-      kind: "interrupt";
-      /** `turn` is required for a box agent, which ignores `key`. */
-      aim: { conv?: string };
-      payload: { key: "Escape" | "ctrl+c" };
-    };
-export type Send = {
-  t: "send";
-  id: string;
-  rid: string;
-  m: string;
-  term: string;
-  clientAt: number;
-  heldMs: number;
-  resendOf?: string;
-} & SendInput;
 export type Outcome =
   | "delivered"
   | "refused"
   | "unconfirmed"
-  | "mismatch"
   | "cancelled"
   | "expired"
   | "unknown"
   | "failed";
 export type Reason =
-  | "dialog_open"
-  | "conversation_moved"
-  | "session_changed"
   | "agent_gone"
-  | "dialog_changed"
-  | "dialog_gone"
-  | "screen_changed"
-  | "input_busy"
   | "status_unknown"
   | "agent_starting"
   | "agent_suspended"
-  | "no_session"
-  | "machine_unreachable"
   | "queue_full"
   | "too_large"
   /** The hub no longer has one of the message's files, or it is another device's. */
   | "file_gone" | "old_box" | "no_room" | "copy_failed" | "copy_timeout"
-  | "answer_field_busy"
-  | "answer_not_focused"
-  | "answer_not_cleared"
-  | "answer_not_echoed"
-  | "answer_not_settled"
-  | "answer_not_visible"
   | "not_supported"
   | "held_too_long"
   | "queued_too_long"
-  | "not_echoed"
-  | "not_submitted"
-  | "coordinator_lost"
-  | "hub_restart"
-  | "timeout"
-  | "herdr_error"
-  | "lock_timeout"
-  | "timeout_before_typing"
-  | "verification_pending"
-  | "verification_required"
   | "box_unavailable"
   /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
   | "run_changed" | "not_written"
@@ -1043,28 +826,11 @@ export type Reason =
   | "turn_changed"
   /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
   | "question_gone" | "question_answered";
-export type Verification = "pending" | "not_found" | "exhausted" | "failed";
-export interface SendDetail {
-  verification?: Verification;
-  prompts?: number;
-  from?: string[];
-  latest?: EventID;
-  dialog?: string;
-  key?: string;
-  by?: string;
-  at?: number;
-  rev?: number;
-  hash?: string;
-  stable?: string;
-  dialogExact?: string;
-  next?: string;
-  since?: number;
-}
 /** What a box's harness said about a send, apart from its outcome (api.md §2.9). */
 export type BoxReceipt =
   | "acknowledged" | "started" | "still_queued" | "refused" | "cancelled" | "discarded" | "conflict";
 /**
- * A box message's state: its own stream and cursor, apart from send.state.
+ * A box message's state.
  * `version` is from 1 to Number.MAX_SAFE_INTEGER, no two of a device's messages
  * share one, and it is 0 with `none`.
  */
@@ -1089,40 +855,14 @@ export type BoxSendState = {
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
-export type SendState = {
-  t: "send.state";
-  re?: string;
-  rid: string;
-  m?: string;
-  term?: string;
-  kind?: SendInput["kind"];
-  /** An integer from 0 to Number.MAX_SAFE_INTEGER, as is `since`. */
-  version: number;
-  at: number;
-  detail?: SendDetail;
-  promptId?: EventID;
-  verification?: Verification;
-} & (
-  | { state: "accepted" | "queued" | "sending"; queuePos?: number }
-  | { state: "done"; outcome: Outcome; reason?: Reason }
-  | { state: "none" }
-);
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
-  chat?: boolean;
   errors: boolean;
-  unreachable: boolean;
   showText: boolean;
   snoozeUntil?: number | null;
 }
 
-export interface ApprovalDefault {
-  kind: string;
-  name: string;
-  hold: boolean;
-  holdShowsDialog: boolean;
-}
 export interface HistoryRow {
   m: string;
   key: string;
@@ -1158,19 +898,8 @@ export type ErrorCode =
   | "not_found"
   | "too_large"
   | "internal"
-  | "machine_unreachable"
-  | "coordinator"
   | "rate_limited"
-  | "verification_pending"
-  | "verification_required"
-  | "approvals_unavailable"
-  | "approval_process_unavailable"
-  | "manager_required"
-  | "other_machine"
-  | "self"
-  | "unknown_manager"
-  | "cycle"
-  | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
+  | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed" | "record_missing"
@@ -1207,7 +936,6 @@ export type PairError = {
     | "internal";
 };
 export type ClientMessage =
-  | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
   /** The whole of a box agent's question: `dialog` is its `id`. The `ask.detail` has an empty `input` and `inputSha`. */
   | { t: "ask.fetch"; id: string; box: string; agent: string; dialog: string }
   /**
@@ -1230,11 +958,7 @@ export type ClientMessage =
   | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
   | { t: "folder.create"; id: string; box: string; folder: string; name: string }
-  | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
-  | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
-  | ChatRequest
-  | ({ t: "agent.manage"; id: string } & AgentRef &
-      ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
+  | FileRequest
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
   | {
       t: "box.create";
@@ -1330,10 +1054,8 @@ export type ClientMessage =
       t: "resume";
       id: string;
       agents?: { epoch: string; v: number };
-      sends?: { since: number };
       /** The highest box.send.state version the app has stored from a push. */
       boxSends?: { since: number };
-      chat?: { since: number };
       presence?: Presence;
     }
   | { t: "ping"; id: string }
@@ -1380,16 +1102,6 @@ export type ClientMessage =
       limit?: number;
     }
   | { t: "history.summaries"; id: string; items: { m: string; key: string }[] }
-  | {
-      t: "screen.view";
-      m: string;
-      term: string;
-      on: boolean;
-      rate: "normal" | "slow";
-    }
-  | { t: "screen.refresh"; id: string; m: string; term: string }
-  | Send
-  | { t: "send.verify"; id: string; rid: string }
   | { t: "send.cancel"; id: string; rid: string }
   | { t: "send.query"; id: string; rids: string[] }
   | { t: "rules.get"; id: string }
@@ -1406,8 +1118,7 @@ export type ClientMessage =
   | { t: "devices.list"; id: string }
   | { t: "devices.revoke"; id: string; device: string };
 /**
- * A prompt or Interrupt for a box agent. It has no `m` or `term`, so nothing
- * that handles terminals can take it. Its state comes back as box.send.state;
+ * A box message, its answer or an Interrupt. Its state comes back as box.send.state.
  * send.query and send.cancel take its `rid`.
  */
 export type BoxSend = {
@@ -1469,7 +1180,7 @@ export type HubMessage =
   | { t: "change.content"; re: string; latest: number; content: string; comments: string }
   | AskDetail
   | ElsewhereWords
-  | ChatReply
+  | FileReply
   | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";
@@ -1571,11 +1282,9 @@ export type HubMessage =
       t: "agents.snapshot";
       epoch: string;
       v: number;
-      machines: Machine[];
       /** Every box, oldest first: by creation time, then ID. */
       boxes?: Box[];
       agents: Agent[];
-      approvalDefaults?: ApprovalDefault[];
       /** The list goes on in agents.page messages (api.md §2.9). */
       more?: true;
     }
@@ -1584,7 +1293,6 @@ export type HubMessage =
       t: "agents.page";
       epoch: string;
       v: number;
-      machines?: Machine[];
       boxes?: Box[];
       agents?: Agent[];
       more?: true;
@@ -1595,16 +1303,12 @@ export type HubMessage =
       v: number;
       upsert: Agent[];
       remove: { m: string; term: string; at: number }[];
-      machines?: Machine[];
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
       boxRemove?: string[];
-      approvalDefaults?: ApprovalDefault[];
       /** New lines of box agents that didn't otherwise change. */
       lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];
     }
-  | { t: "sends.more"; since: number }
-  | SendState
   | BoxSendState
   | ({ t: "conv.page"; re?: string } & Page)
   | {
@@ -1613,20 +1317,10 @@ export type HubMessage =
       key: string;
       stream?: Stream;
       events: TranscriptEvent[];
-      peerChat?: PeerChat;
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
       subagent?: SubagentInfo;
       liveness?: Liveness;
-    }
-  | { t: "conv.moved"; m: string; key: string; to: string }
-  | {
-      t: "chat.peerRefs";
-      m: string;
-      key: string;
-      forCursor: Cursor;
-      forRequest?: string;
-      msgs: string[];
     }
   | {
       t: "conv.text";
@@ -1658,8 +1352,6 @@ export type HubMessage =
         state: "ok" | "missing" | "unreachable";
       }[];
     }
-  | ({ t: "screen.frame"; re?: string } & Frame)
-  | ({ t: "screen.diff" } & ScreenDiff)
   | { t: "rules"; re: string; rules: Rules }
   | { t: "devices"; re: string; devices: Device[] };
 export type CloseCode = 4400 | 4401 | 4403 | 4408 | 4426;

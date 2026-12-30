@@ -112,7 +112,7 @@ In the hub the host is one more box record, under the ID `host`, turned on by `h
 never made by `Create`, which copies logins into the home of the box it inserts, here the user's own. Its creator is
 the device `host`, a name no paired device has. No mount is checked, and boxes that are off don't turn it off. A host
 agent's command has a box's environment and, of the hub's, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
-`SSH_AUTH_SOCK`, `USER` and `SHELL`; never a `HERDR_` variable. Turning the setting off leaves a running host alone:
+`SSH_AUTH_SOCK`, `USER` and `SHELL`. Turning the setting off leaves a running host alone:
 `systemctl --user stop noclip-host.service`.
 
 The host's record moves to the folders the hub has now at its next start, as after a new user ID, which changes the
@@ -145,9 +145,7 @@ The hub unit in `cmd/noclip/noclip.service` uses these settings (`systemd.unit(5
   reads `$XDG_CONFIG_HOME/noclip/noclip.toml` and uses the same defaults as a manual start (`cmd/noclip/main.go`,
   `run`). Use the same HOME and XDG paths as the user manager. `WorkingDirectory=%h` gives relative paths such
   as `assets` a stable base across deploys.
-- `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` finds the user's herdr for machine discovery
-  and the system tools including ssh, even when the manager starts before a login shell
-  (`internal/hub/machines/machines.go:80`, `internal/transport/transport.go:63`).
+- `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` finds the user's programs and system tools before a login shell runs.
   This replaces the manager's PATH, so to add folders use `systemctl --user edit noclip.service` and set the
   full `Environment=PATH=…` under `[Service]` (`Environment=` leaves `$PATH` literal).
 - `Restart=on-failure` recovers from a crash and respects a clean exit. `RestartSec=5s` spaces out retries.

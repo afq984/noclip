@@ -92,14 +92,9 @@ test("on a phone every row has two lines, the folder where there's nothing else 
 }) => {
   const show = async (options: object) => {
     const page = await newPage(options);
-    await page.route("**/fixtures/agents.json", async (route) => {
-      const response = await route.fetch();
-      const list = await response.json();
-      for (const a of list.agents) a.cwd = `/home/me/src/${a.term}`;
-      await route.fulfill({ response, json: list });
-    });
-    await page.goto("/?mock=1");
+    await page.goto("/?mock=1&scenario=box-agent-question");
     await expect(page.getByTestId("app-ready")).toBeVisible();
+    await scene(page, "a-scenario", { cwd: "/home/me/src/site" });
     return page;
   };
   const phone = await show({
@@ -107,13 +102,11 @@ test("on a phone every row has two lines, the folder where there's nothing else 
     hasTouch: true,
     isMobile: true,
   });
-  // "permission" is in Needs you with its question, so its group row has only its state.
+  // The agent is in Needs you with its question, so its group row has only its state.
   const short = phone.locator(
-    '.machine-groups [data-agent="devbox/permission"]',
+    '.machine-groups [data-agent="box:b-scenario/a-scenario"]',
   );
-  await expect(short.locator(".row-folder")).toHaveText(
-    "/home/me/src/permission",
-  );
+  await expect(short.locator(".row-folder")).toHaveText("/home/me/src/site");
   await expect(short.locator(".row-folder")).toBeVisible();
   // How far each name stands from its row's top.
   const names = await phone
@@ -131,7 +124,9 @@ test("on a phone every row has two lines, the folder where there's nothing else 
   expect(new Set(names).size).toBe(1);
   // At a desk those rows stay short.
   const desk = await show({ viewport: { width: 1106, height: 723 } });
-  const row = desk.locator('.machine-groups [data-agent="devbox/permission"]');
+  const row = desk.locator(
+    '.machine-groups [data-agent="box:b-scenario/a-scenario"]',
+  );
   await expect(row.locator(".row-folder")).toBeHidden();
   const two = desk.locator('[data-testid="agent-row"]:has(.row-line2)').first();
   expect((await row.boundingBox())!.height).toBeLessThan(

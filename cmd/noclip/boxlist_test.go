@@ -66,7 +66,7 @@ func TestBoxAgentsFollowTheBox(t *testing.T) {
 	defer db.Close()
 	recordCutOff(t, db)
 	recordAgent(t, db, "running")
-	registry := state.New(db)
+	registry := state.New()
 	showBoxes(t.Context(), db, registry, nil, false)
 	if got := listedAgents(registry.All()); got != "box:b-1 a-1 starting true" { // the hub is still recovering it
 		t.Fatal(got)
@@ -135,17 +135,17 @@ func TestShowBoxes(t *testing.T) {
 		// Why the tables couldn't be set up is for the log, not the app.
 		{fmt.Errorf("%w: %w", errBoxRecords, errors.New("sql: no rows in result set")), errBoxRecords.Error()},
 	} {
-		registry := state.New(db)
+		registry := state.New()
 		if got := showBoxes(t.Context(), db, registry, tc.off, false); got.Off != tc.says || listed(registry) != string(want) {
 			t.Fatal(got.Off, listed(registry))
 		}
 	}
 	// Records that can't be read are not the same as no boxes, and startup's reason comes first.
 	createCheck(t, db.Close())
-	if got := showBoxes(t.Context(), db, state.New(db), nil, false); got.Off != "the hub can't read its box records; its log says why" {
+	if got := showBoxes(t.Context(), db, state.New(), nil, false); got.Off != "the hub can't read its box records; its log says why" {
 		t.Fatal(got.Off)
 	}
-	if got := showBoxes(t.Context(), db, state.New(db), errors.New("startup"), false); got.Off != "startup" {
+	if got := showBoxes(t.Context(), db, state.New(), errors.New("startup"), false); got.Off != "startup" {
 		t.Fatal(got.Off)
 	}
 }
@@ -158,7 +158,6 @@ func TestStartupBoxesNeverUsed(t *testing.T) {
 	}{
 		{"unix socket", "", func(*hubServing) {}},
 		{"TCP", "unix: socket", func(h *hubServing) { h.Cfg.Listen = "127.0.0.1:8787" }},
-		{"headless", "", func(h *hubServing) { h.Headless, h.Cfg.Listen = true, "127.0.0.1:8787" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -238,11 +237,6 @@ func TestServeTellsTheAppAboutBoxes(t *testing.T) {
 				createCheck(t, json.Unmarshal(snapshot["agents"], &agents))
 				if got := listedAgents(agents); got != "box:b-1 a-1 failed false" {
 					t.Fatalf("agents: %q, boxes: %s", got, snapshot["boxes"])
-				}
-				// Only a terminal's Codex has a mode to report.
-				modes, err := admin.Call(t.Context(), s.env["XDG_RUNTIME_DIR"]+"/noclip/admin.sock", admin.Request{Method: "integrations.codex_modes"})
-				if err != nil || string(modes) != "[]" {
-					t.Fatal(string(modes), err)
 				}
 			} else if string(snapshot["boxes"]) != want {
 				t.Fatalf("boxes: %s", snapshot["boxes"])

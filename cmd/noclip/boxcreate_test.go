@@ -80,7 +80,7 @@ func openCreation(t *testing.T, root string) *creationEnv {
 	t.Helper()
 	hubEnv(t, root+"/home", map[string]string{"XDG_CONFIG_HOME": root + "/cfg", "XDG_DATA_HOME": root + "/data",
 		"XDG_RUNTIME_DIR": root + "/run", "XDG_STATE_HOME": root + "/state"})
-	h := hubServing{State: root + "/state", Admin: root + "/run/admin", Config: root + "/cfg/custom", Exe: root + "/hub", Cwd: root, Headless: true}
+	h := hubServing{State: root + "/state", Admin: root + "/run/admin", Config: root + "/cfg/custom", Exe: root + "/hub", Cwd: root, Cfg: settings{Listen: "unix:" + root + "/run/web"}}
 	e := &creationEnv{root: root, h: h, q: boxes.CreateRequest{Device: "phone", Key: "create", Label: "Work", Harnesses: []string{"codex", "claude", "codex"}}}
 	e.restart(t)
 	t.Cleanup(e.close)

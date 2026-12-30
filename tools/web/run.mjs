@@ -59,7 +59,6 @@ async function run(script, args = []) {
   } finally { killChild(); child = undefined; }
 }
 try {
-  for (const key of Object.keys(process.env)) if (key.startsWith("HERDR_")) delete process.env[key];
   for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "PLAYWRIGHT_BROWSERS_PATH"]) {
     process.env[key] = join(scratch, key.toLowerCase());
     mkdirSync(process.env[key], { recursive: true, mode: 0o700 });

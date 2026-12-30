@@ -127,7 +127,6 @@ func Tool(id, name string, v *Value) *ToolCall {
 		}
 	case "exec":
 		c.Command = &Clip{Text: Pick(v, "command", "cmd", "script")}
-		c.Channel = ParseChannelCall(c.Command.Text)
 	case "read":
 		c.Path = Pick(v, "file_path", "path", "filePath")
 		start := first(v, "offset", "line", "startLine")

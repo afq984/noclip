@@ -1,4 +1,4 @@
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -26,8 +26,8 @@ export interface MediaSelection {
   trigger: HTMLElement;
 }
 
-@customElement("hub-chat-viewer")
-export class HubChatViewer extends SignalWatcher(LitElement) {
+@customElement("hub-media-viewer")
+export class HubMediaViewer extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection:
     MediaSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;

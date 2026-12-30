@@ -55,6 +55,27 @@ async function open(page: Page) {
     linked,
   );
 }
+async function question(page: Page) {
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:host", "a-2-idle", {
+      status: "blocked",
+      turn: "t-scenario",
+      questions: [
+        {
+          id: "q-scenario",
+          kind: "ask",
+          since: 0,
+          parts: [
+            {
+              question: "Which theme?",
+              options: [{ label: "Light" }, { label: "Dark" }],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+}
 async function file(page: Page) {
   await link(page).click();
   await expect(row(page, 1)).toBeVisible();
@@ -194,18 +215,9 @@ test.describe("at a desk", () => {
   test("Escape on a prompt's card beside the file collapses the card first", async ({
     page,
   }) => {
-    await page.goto("/a/local/claude?mock=1");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    await give(page);
-    await page.evaluate(
-      (event) =>
-        window.__mockHub!.appendEvents("local", "claude/fixture", [event]),
-      linked,
-    );
+    await open(page);
     await file(page);
-    await page.evaluate(() =>
-      window.__mockHub!.setStatus("local", "claude", "blocked"),
-    );
+    await question(page);
     const card = page.locator("hub-ask .ask");
     const head = card.locator(".ask-head");
     await expect(head).toHaveAttribute("aria-expanded", "true");
@@ -246,7 +258,7 @@ test.describe("at a desk", () => {
     await file(page);
     await transcript(page).evaluate((from) =>
       from.dispatchEvent(
-        new CustomEvent("chat-media", {
+        new CustomEvent("attachment-media", {
           bubbles: true,
           detail: {
             images: [{ name: "a.png", bytes: 1, url: "data:image/png," }],
@@ -296,19 +308,10 @@ test.describe("at a desk", () => {
   test("‹'s number leaves out the agent on screen, whose question is in sight", async ({
     page,
   }) => {
-    await page.goto("/a/local/claude?mock=1");
-    await expect(page.getByTestId("app-ready")).toBeVisible();
-    await give(page);
-    await page.evaluate(
-      (event) =>
-        window.__mockHub!.appendEvents("local", "claude/fixture", [event]),
-      linked,
-    );
+    await open(page);
     await file(page);
     const before = await back(page).innerText();
-    await page.evaluate(() =>
-      window.__mockHub!.setStatus("local", "claude", "blocked"),
-    );
+    await question(page);
     await expect(page.locator("hub-ask .ask")).toBeVisible();
     await expect(back(page)).toHaveText(before);
     await back(page).click();

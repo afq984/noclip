@@ -216,7 +216,7 @@ func TestResultFactsAndOrder(tst *testing.T) {
 	if async.Status != "running" || async.Text != "" {
 		tst.Fatal(async)
 	}
-	task := userText("<task-notification><task-id>not-an-agent</task-id><tool-use-id>c</tool-use-id><status>FAILED</status><summary>summary</summary><result>report</result></task-notification>", "prompt", false)[0].Task
+	task := userText("<task-notification><task-id>not-an-agent</task-id><tool-use-id>c</tool-use-id><status>FAILED</status><summary>summary</summary><result>report</result></task-notification>", "prompt")[0].Task
 	if task.AgentID != "" || task.Status != "failed" || task.Text != "report" {
 		tst.Fatal(task)
 	}
@@ -259,7 +259,7 @@ func TestNotificationEscapes(tst *testing.T) {
 		}
 	}
 	// Without an ID there's only the summary.
-	bare := userText("<task-notification><summary>a &lt; b</summary></task-notification>", "prompt", false)
+	bare := userText("<task-notification><summary>a &lt; b</summary></task-notification>", "prompt")
 	if len(bare) != 1 || bare[0].Notice == nil || bare[0].Notice.Text != "a < b" {
 		tst.Error(bare)
 	}
@@ -279,7 +279,7 @@ func TestSubagentDescription(tst *testing.T) {
 	} {
 		for _, result := range []string{"", "<result>report</result>"} {
 			note := "<task-notification><task-id>a0123456789abcdef</task-id><summary>" + summary + "</summary>" + result + "</task-notification>"
-			if got := userText(note, "prompt", false)[0].Task; got.Desc != want {
+			if got := userText(note, "prompt")[0].Task; got.Desc != want {
 				tst.Errorf("%s: %q, want %q", summary, got.Desc, want)
 			}
 		}
@@ -347,18 +347,10 @@ func TestQuestionAndPlanGuards(tst *testing.T) {
 	}
 }
 
-func TestChannelNoticeRows(tst *testing.T) {
+func TestPrivateContext(tst *testing.T) {
 	for _, row := range []string{
-		`{"type":"user","message":{"content":"[noclip] 1 new message from planner. Read them with: /agent bin/noclip msg inbox"}}`,
-		`{"type":"user","message":{"content":[{"type":"text","text":"[hub] 2 new messages from planner. Read them with: /bin/noclip msg inbox"}]}}`,
-	} {
-		if got := parse(tst, row, false); len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != "channel" {
-			tst.Fatal(got)
-		}
-	}
-	for _, row := range []string{
-		`{"type":"attachment","attachment":{"type":"hook_additional_context","content":["[noclip] 1 new message from planner. Read them with: /bin/noclip msg inbox"]}}`,
-		`{"type":"user","isMeta":true,"message":{"content":"[noclip] 1 new message from planner. Read them with: /bin/noclip msg inbox"}}`,
+		`{"type":"attachment","attachment":{"type":"hook_additional_context","content":["hook context"]}}`,
+		`{"type":"user","isMeta":true,"message":{"content":"hook context"}}`,
 	} {
 		if got := parse(tst, row, false); len(got) != 0 {
 			tst.Fatal(got)
@@ -478,14 +470,11 @@ func TestPromptSends(tst *testing.T) {
 
 var oldPasteOpen = regexp.MustCompile(`(?m)(^|\n)<pasted_content id="([0-9a-f]+)">\n?`)
 
-// unwrapByCopying is unwrapPastes written to be read: it searches and copies the
+// unwrapByCopying is UnwrapPastes written to be read: it searches and copies the
 // rest of the text for every tag, so it is only fit for short text.
-func unwrapByCopying(s string, exact bool) string {
+func unwrapByCopying(s string) string {
 	if !strings.Contains(s, "<pasted_content ") {
 		return s
-	}
-	if exact {
-		s = strings.Trim(s, "\r\n")
 	}
 	for start := 0; start < len(s); {
 		m := oldPasteOpen.FindStringSubmatchIndex(s[start:])
@@ -513,9 +502,6 @@ func unwrapByCopying(s string, exact bool) string {
 		s = s[:m[0]] + prefix + inner + rest[end+closeLen:]
 		start = m[0] + len(prefix) + len(inner)
 	}
-	if exact {
-		return s
-	}
 	return strings.TrimSpace(s)
 }
 
@@ -528,20 +514,18 @@ func TestUnwrapPastesKeepsItsOutput(tst *testing.T) {
 	}
 	random := rand.New(rand.NewPCG(1, 2))
 	changed := 0
-	for range 20_000 {
+	for range 40_000 {
 		var b strings.Builder
 		for range random.IntN(16) {
 			b.WriteString(pieces[random.IntN(len(pieces))])
 		}
 		s := b.String()
-		for _, exact := range []bool{false, true} {
-			want := unwrapByCopying(s, exact)
-			if got := unwrapPastes(s, exact); got != want {
-				tst.Fatalf("exact=%t %q:\n got %q\nwant %q", exact, s, got, want)
-			}
-			if want != s {
-				changed++
-			}
+		want := unwrapByCopying(s)
+		if got := UnwrapPastes(s); got != want {
+			tst.Fatalf("%q:\n got %q\nwant %q", s, got, want)
+		}
+		if want != s {
+			changed++
 		}
 	}
 	tst.Logf("%d of 40000 cases changed the text", changed)

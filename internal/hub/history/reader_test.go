@@ -2,14 +2,14 @@ package history
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
 const (
@@ -38,56 +38,62 @@ func claudeFile(home, id string) string {
 	return filepath.Join(home, ".claude/projects/-home-u-web", id+".jsonl")
 }
 
-func TestReadWithoutHerdr(t *testing.T) {
+func follow(t *testing.T, c *Computer, key string, cursor transcript.Cursor) func() conv.Reply {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	pages := make(chan conv.Reply)
+	go func() {
+		defer close(pages)
+		c.Watch(ctx, key, cursor, nil, func(v any) error {
+			select {
+			case pages <- v.(conv.Reply):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	return func() conv.Reply {
+		t.Helper()
+		select {
+		case page, ok := <-pages:
+			if !ok {
+				t.Fatal("watch ended")
+			}
+			return page
+		case <-time.After(10 * time.Second):
+			t.Fatal("no page")
+			return conv.Reply{}
+		}
+	}
+}
+func TestReadLocal(t *testing.T) {
 	home, ctx := t.TempDir(), t.Context()
 	write(t, claudeFile(home, sid), said, more)
 	c := New(home)
-	var opened struct {
-		Stream   *struct{ Key string }
-		Liveness struct{ State, Reason string }
-	}
-	if err := c.Call(ctx, "transcript.open", map[string]any{"key": key}, &opened); err != nil {
+	opened, err := c.OpenStream(ctx, conv.OpenRequest{Key: key})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if opened.Stream == nil || opened.Stream.Key != key || opened.Liveness.State != "none" || opened.Liveness.Reason != "unwatched" {
 		t.Fatalf("%+v", opened)
 	}
-	var page struct {
-		Events []json.RawMessage
-		Cursor json.RawMessage
-	}
-	if err := c.Call(ctx, "transcript.read", map[string]any{"key": key, "mode": "tail"}, &page); err != nil {
+	page, err := c.Read(ctx, conv.ReadRequest{Key: key, Mode: "tail"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page.Events) != 2 {
 		t.Fatal(len(page.Events))
 	}
-	var sum coordapi.SummariesResult
-	if err := c.Call(ctx, "transcript.summaries", coordapi.SummariesParams{Keys: []string{key}}, &sum); err != nil {
-		t.Fatal(err)
-	}
-	if len(sum.Items) != 1 || sum.Items[0].FirstPrompt != "Fix the login page" {
-		t.Fatalf("%+v", sum)
-	}
-	// It follows the file as it grows.
-	w, err := c.Watch(ctx, "transcript.watch", map[string]any{"key": key, "cursor": page.Cursor})
+	sum, err := c.Summaries(ctx, []string{key})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Close()
-	next := func() (p struct{ Events []json.RawMessage }) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		b, err := w.Recv(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = json.Unmarshal(b, &p); err != nil {
-			t.Fatal(err)
-		}
-		return p
+	if len(sum) != 1 || sum[0].FirstPrompt != "Fix the login page" {
+		t.Fatalf("%+v", sum)
 	}
+	// It follows the file as it grows.
+	next := follow(t, c, key, page.Cursor)
 	next()
 	write(t, claudeFile(home, sid), more)
 	if got := next(); len(got.Events) != 1 {
@@ -102,25 +108,14 @@ func TestSubagent(t *testing.T) {
 	c := New(home)
 	write(t, claudeFile(home, sid), said)
 	folder := filepath.Join(filepath.Dir(claudeFile(home, sid)), sid, "subagents")
-	file, aside := filepath.Join(folder, "agent-a1234567.jsonl"), map[string]any{"key": key + "/a1234567", "mode": "tail"}
-	type page struct {
-		Stream   struct{ Gen string }
-		Events   []json.RawMessage
-		Subagent *struct {
-			Type, Desc string
-			Nested     bool
-		}
-		Cursor         json.RawMessage
-		Start          string
-		FromStart      bool
-		PreviousPrompt string
-	}
-	tail := func() (p page) {
+	file, aside := filepath.Join(folder, "agent-a1234567.jsonl"), key+"/a1234567"
+	tail := func() conv.Reply {
 		t.Helper()
-		if err := c.Call(ctx, "transcript.open", map[string]any{"key": aside["key"]}, &struct{}{}); err != nil {
+		if _, err := c.OpenStream(ctx, conv.OpenRequest{Key: aside}); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.Call(ctx, "transcript.read", aside, &p); err != nil {
+		p, err := c.Read(ctx, conv.ReadRequest{Key: aside, Mode: "tail"})
+		if err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -134,23 +129,13 @@ func TestSubagent(t *testing.T) {
 	if p.Subagent == nil || p.Subagent.Type != "Explore" || p.Subagent.Desc != "Check the links" || p.Subagent.Nested || p.Stream.Gen != "" {
 		t.Fatalf("before its file: %+v", p)
 	}
-	w, err := c.Watch(ctx, "transcript.watch", map[string]any{"key": aside["key"], "cursor": first.Cursor})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.Close()
+	read := follow(t, c, aside, first.Cursor)
 	aSide := func(line string) string { return strings.Replace(line, "{", `{"isSidechain":true,`, 1) }
 	write(t, file, aSide(said), aSide(more))
 	for seen := 0; seen < 2; {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		b, err := w.Recv(ctx)
-		cancel()
-		var next page
-		if err != nil || json.Unmarshal(b, &next) != nil {
-			t.Fatal("what it wrote didn't come:", err)
-		}
+		next := read()
 		if seen += len(next.Events); len(next.Events) > 0 && (next.Subagent == nil || next.Subagent.Desc != "Check the links") {
-			t.Fatalf("a page opened before that was known never says it: %s", b)
+			t.Fatalf("a page opened before that was known never says it: %+v", next)
 		}
 	}
 	// A long one comes page by page, to its task.
@@ -158,18 +143,19 @@ func TestSubagent(t *testing.T) {
 		write(t, file, aSide(strings.Replace(more, "Done", strings.Repeat("word ", 200), 1)))
 	}
 	p = tail()
-	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 || p.PreviousPrompt != "" { // finding that reads all of it
+	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 {
 		t.Fatalf("a long one: %+v", p)
 	}
 	for n := len(p.Events); !p.FromStart || n != 302; n += len(p.Events) {
 		start := p.Start
-		p = page{}
-		if err := c.Call(ctx, "transcript.read", map[string]any{"key": aside["key"], "mode": "before", "before": start}, &p); err != nil || len(p.Events) == 0 {
+		var err error
+		p, err = c.Read(ctx, conv.ReadRequest{Key: aside, Mode: "before", Before: &start})
+		if err != nil || len(p.Events) == 0 {
 			t.Fatal("no earlier page:", n, err)
 		}
 	}
 	write(t, filepath.Join(folder, "agent-a7654321.meta.json"), `{"agentType":"Explore","toolUseId":"inner","parentAgentId":"a1234567"}`)
-	aside["key"] = key + "/a7654321"
+	aside = key + "/a7654321"
 	if p := tail(); p.Subagent == nil || !p.Subagent.Nested {
 		t.Fatalf("a subagent's subagent: %+v", p)
 	}
@@ -186,8 +172,7 @@ func TestOnlyKeysInTheHarnessFolders(t *testing.T) {
 	}
 	c := New(home)
 	for _, k := range []string{key, "claude/../x", "/etc/passwd", "claude/" + sid + "/..", ""} {
-		var page struct{ Events []json.RawMessage }
-		c.Call(t.Context(), "transcript.read", map[string]any{"key": k, "mode": "tail"}, &page)
+		page, _ := c.Read(t.Context(), conv.ReadRequest{Key: k, Mode: "tail"})
 		if len(page.Events) != 0 {
 			t.Error(k, "was read")
 		}
@@ -198,14 +183,7 @@ func TestOnlyKeysInTheHarnessFolders(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "secret.json"), filepath.Join(aside, "agent-a1234567.meta.json")); err != nil {
 		t.Fatal(err)
 	}
-	var page struct {
-		Events   []json.RawMessage
-		Subagent json.RawMessage
-	}
-	if err := c.Call(t.Context(), "transcript.read", map[string]any{"key": "claude/22222222-2222-4222-8222-222222222222/a1234567", "mode": "tail"}, &page); err != nil || len(page.Events) != 1 || page.Subagent != nil {
-		t.Error("what lies beside a subagent's file was followed outside:", err, len(page.Events), string(page.Subagent))
-	}
-	if err := c.Call(t.Context(), "herdr.call", map[string]any{}, nil); err == nil {
-		t.Error("answered herdr")
+	if page, err := c.Read(t.Context(), conv.ReadRequest{Key: "claude/22222222-2222-4222-8222-222222222222/a1234567", Mode: "tail"}); err != nil || len(page.Events) != 1 || page.Subagent != nil {
+		t.Error("what lies beside a subagent's file was followed outside:", err, len(page.Events), page.Subagent)
 	}
 }

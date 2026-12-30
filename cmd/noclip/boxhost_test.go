@@ -188,12 +188,11 @@ func TestHostChanges(t *testing.T) {
 	}
 }
 
-// A host agent gets these of the hub's variables and no others, so herdr's
-// hooks can't take it for the agent of the pane the hub was started in.
+// A host agent gets these of the hub’s variables and no others.
 func TestHostEnvironment(t *testing.T) {
 	e := createEnv(t)
 	for name, v := range map[string]string{"SSH_AUTH_SOCK": "/run/agent", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/bus",
-		"USER": "me", "SHELL": "/bin/sh", "HERDR_PANE_ID": "7", "HERDR_SOCKET_PATH": "/run/herdr", "ANTHROPIC_API_KEY": "key", "LD_PRELOAD": "x"} {
+		"USER": "me", "SHELL": "/bin/sh", "ANTHROPIC_API_KEY": "key", "LD_PRELOAD": "x"} {
 		t.Setenv(name, v)
 	}
 	s, err := e.h.hostSetup()

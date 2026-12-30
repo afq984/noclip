@@ -30,7 +30,6 @@ func TestHistoryOfAntigravity(t *testing.T) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)
 	}
-	exec(`DELETE FROM sightings`)
 	hostAgent(exec, home, sessionID(9))
 	onDisk(t, home, 4, 1)
 	for n, minute := range map[int]int{1: 3, 2: 2, 3: 0} {
@@ -68,11 +67,8 @@ func TestHistoryOfAntigravity(t *testing.T) {
 		"local agy/" + sessionID(1) + "  Job 1 ~/web at=3",
 		"box:host agy/" + sessionID(2) + " a-2 Second ~/src at=2",
 	}
-	for _, up := range []bool{true, false} {
-		f.fake.Up = up
-		if got := rows(map[string]any{}); !slices.Equal(got, want) {
-			t.Errorf("linked %v: %q", up, got)
-		}
+	if got := rows(map[string]any{}); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 	for q, want := range map[string][]string{"job 1": want[:1], home + "/web": want[:1], "second": want[1:], "i start": nil} {
 		if got := rows(map[string]any{"q": q}); !slices.Equal(got, want) {
@@ -114,7 +110,7 @@ func TestStepsConversation(t *testing.T) {
 	refused("conv.open", "a", key, nil, "machine_unreachable")
 	f.s.Local, f.s.Files = computer, computer
 	refused("conv.open", "b", "agy/"+sessionID(2), nil, "not_found")
-	refused("conv.open", "c", "agy/"+sessionID(3), nil, "coordinator")
+	refused("conv.open", "c", "agy/"+sessionID(3), nil, "internal")
 	refused("conv.before", "d", key, map[string]any{"before": "x"}, "not_found")
 	refused("conv.more", "e", key, nil, "not_supported")
 

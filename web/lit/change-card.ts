@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { PresentedChange } from "../shared/protocol.ts";
 import { changeBox, takesChanges } from "./comments.ts";
 import { icon } from "./icons.ts";

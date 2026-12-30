@@ -1,7 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
 
-// A question, a permission and a plan stand on a card like the message field's, and all in it
+// A question and a plan stand on a card like the message field's, and all in it
 // starts at one edge (docs/design/ui/design.md, Ask card).
 
 const question = {
@@ -23,22 +23,17 @@ const plan = {
   kind: "plan" as const,
   parts: [{ question: "# One key\n\nThe key moves out of the loop." }],
 };
-async function open(page: Page, what?: typeof question | typeof plan) {
-  await page.goto(
-    what
-      ? "/a/box:host/a-6-working?mock=1&scenario=box-host-mixed"
-      : "/a/devbox/permission?mock=1&scenario=exact-bash",
-  );
+async function open(page: Page, what: typeof question | typeof plan) {
+  await page.goto("/a/box:host/a-6-working?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeAttached();
-  if (what)
-    await page.evaluate(
-      (what) =>
-        window.__mockHub!.boxScene("a-6-working", {
-          status: "blocked",
-          questions: [{ id: "q1", since: 1794016800000, ...what }],
-        }),
-      what,
-    );
+  await page.evaluate(
+    (what) =>
+      window.__mockHub!.boxScene("a-6-working", {
+        status: "blocked",
+        questions: [{ id: "q1", since: 1794016800000, ...what }],
+      }),
+    what,
+  );
   await expect(page.getByTestId("ask-card")).toBeVisible();
 }
 const look = (page: Page, selector: string) =>
@@ -59,7 +54,6 @@ const look = (page: Page, selector: string) =>
 for (const width of [320, 390, 1106])
   for (const [name, what] of [
     ["question", question],
-    ["permission", undefined],
     ["plan", plan],
   ] as const)
     test(`a ${name}'s card looks like the message field, with one edge inside, ${width} px`, async ({
@@ -84,9 +78,7 @@ for (const width of [320, 390, 1106])
             ...card.querySelectorAll(
               ".qchip, .ask-q, .ask-plan p, .ask-actions .btn-quiet:first-of-type",
             ),
-          ]
-            .filter((el) => el.textContent!.trim() !== "Esc")
-            .map(words),
+          ].map(words),
           document.querySelector(".composer .field")!.getBoundingClientRect()
             .left + 9,
         ];

@@ -49,8 +49,6 @@ show)
 esac
 `
 
-const testCoordinator = "/nonexistent-test-coordinator"
-
 // serveEnv runs `noclip serve` as a subprocess on the temporary roots below
 // root, which holds home, cfg, data, run and state.
 type serveEnv struct {
@@ -90,7 +88,7 @@ func newServe(t *testing.T) *serveEnv {
 }
 
 func (s *serveEnv) config(listen string) {
-	putTestFile(s.t, s.root+"/cfg/noclip/noclip.toml", "coordinator = \""+testCoordinator+"\"\nlisten = \""+listen+"\"\n")
+	putTestFile(s.t, s.root+"/cfg/noclip/noclip.toml", "listen = \""+listen+"\"\n")
 }
 
 func (s *serveEnv) start() {
@@ -130,7 +128,7 @@ func (s *serveEnv) up() {
 		socket = s.env["XDG_STATE_HOME"]
 	}
 	for until := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := admin.Call(s.t.Context(), socket+"/noclip/admin.sock", admin.Request{Method: "integrations.codex_modes"}); err == nil {
+		if _, err := admin.Call(s.t.Context(), socket+"/noclip/admin.sock", admin.Request{Method: "doctor"}); err == nil {
 			return
 		}
 		select {
@@ -196,7 +194,6 @@ func TestServeOrdinary(t *testing.T) {
 	}{
 		{"web", func(*serveEnv) {}},
 		{"tcp", func(s *serveEnv) { s.config("127.0.0.1:0") }},
-		{"headless", func(s *serveEnv) { s.args = []string{"--headless"} }},
 		{"no user manager", func(s *serveEnv) { putTestFile(t, s.root+"/home/nobus", "") }},
 		{"no runtime folder", func(s *serveEnv) { delete(s.env, "XDG_RUNTIME_DIR") }},
 	} {
@@ -231,7 +228,7 @@ func (s *serveEnv) settings() launch.Settings {
 	s.t.Helper()
 	hubEnv(s.t, s.root+"/home", s.env)
 	cfg := defaults()
-	cfg.Listen, cfg.Coordinator = "unix:"+s.root+"/web.sock", testCoordinator
+	cfg.Listen = "unix:" + s.root + "/web.sock"
 	exe, err := filepath.EvalSymlinks(s.bin)
 	createCheck(s.t, err)
 	state, protect, err := hubServing{State: s.root + "/state", Admin: s.env["XDG_RUNTIME_DIR"] + "/noclip/admin.sock",
@@ -314,7 +311,6 @@ func TestServeBoxes(t *testing.T) {
 		{"unreadable settings", func(s *serveEnv, id string, _ launch.Settings) {
 			createCheck(t, os.Chmod(s.root+"/cfg/noclip/boxes/"+id+".json", 0))
 		}},
-		{"headless", func(s *serveEnv, _ string, _ launch.Settings) { s.args = []string{"--headless"} }},
 		{"no user manager", func(s *serveEnv, _ string, _ launch.Settings) { putTestFile(t, s.root+"/home/nobus", "") }},
 		{"hung user manager", func(s *serveEnv, _ string, _ launch.Settings) { putTestFile(t, s.root+"/home/hang", "") }},
 	} {
@@ -355,10 +351,10 @@ func (s *serveEnv) linkedAssets(id string) string {
 	return dist
 }
 
-// program has the hub run a coordinator that every box mounts.
-func (s *serveEnv) program(string) string {
-	s.args = []string{"--coord", "/usr/bin/true"}
-	return "/usr/bin/true"
+// Every box mounts /usr.
+func (s *serveEnv) sharedAssets(string) string {
+	s.args = []string{"--assets", "/usr/share"}
+	return "/usr/share"
 }
 
 // A box may be running and can reach a hub path: the hub names the path, the
@@ -383,10 +379,10 @@ func TestServeBoxRefused(t *testing.T) {
 		{"harness folder", "running", func(s *serveEnv, _ string) string {
 			return s.assets(s.root + "/home/.local/share/claude/versions/web")
 		}},
-		{"program", "starting", (*serveEnv).program},
+		{"shared assets", "starting", (*serveEnv).sharedAssets},
 		{"TCP listener", "running", func(s *serveEnv, id string) string {
 			s.config("127.0.0.1:0")
-			return s.program(id)
+			return s.sharedAssets(id)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -417,8 +413,8 @@ func TestServeBoxRefusedBeforeStore(t *testing.T) {
 			if tc.fault != "" {
 				putTestFile(t, s.root+"/home/"+tc.fault, "")
 			}
-			s.program("")
-			s.refused("noclip will not serve: boxes can reach /usr/bin/true", tc.command)
+			s.sharedAssets("")
+			s.refused("noclip will not serve: boxes can reach /usr/share", tc.command)
 			if _, err := os.Lstat(s.root + "/state/hub.db"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("store opened", err)
 			}
@@ -432,7 +428,7 @@ func TestServeBoxesOff(t *testing.T) {
 		name, unit, want string
 		change           func(*serveEnv, string)
 	}{
-		{"overlap, unit dead", "dead", "boxes can reach /usr/bin/true", func(s *serveEnv, id string) { s.program(id) }},
+		{"overlap, unit dead", "dead", "boxes can reach /usr/share", func(s *serveEnv, id string) { s.sharedAssets(id) }},
 		{"overlap behind a link, no unit", "", "boxes can reach ", func(s *serveEnv, id string) { s.linkedAssets(id) }},
 		{"TCP listener", "running", "unix: socket", func(s *serveEnv, _ string) { s.config("127.0.0.1:0") }},
 		{"abstract socket", "running", "abstract socket", func(s *serveEnv, _ string) {
@@ -627,44 +623,37 @@ func TestServeBoxesListenerFails(t *testing.T) {
 // Restart with no settings left to tell startup that a box was ever used.
 // The user manager is the fixture's script. No real unit is consulted.
 func TestDeleteServeRestart(t *testing.T) {
-	for _, mode := range []string{"web", "headless"} {
-		t.Run(mode, func(t *testing.T) {
-			e := createEnv(t)
-			id := e.done(t, "").ID
-			wantTestFile(t, e.home(id)+loginB, marker+loginB)
-			_, err := e.db.DB.Exec("UPDATE boxes SET phase='deleting' WHERE id=?", id)
-			createCheck(t, err)
-			createCheck(t, os.Remove(e.file(id)))
-			e.close()
-			// Neither directory may tip off startup. Only the deleting row
-			// tells it to turn boxes on and finish removing the home.
-			createCheck(t, os.Remove(filepath.Dir(e.file(id))))
-			createCheck(t, os.Remove(e.root+"/state/boxes"))
+	e := createEnv(t)
+	id := e.done(t, "").ID
+	wantTestFile(t, e.home(id)+loginB, marker+loginB)
+	_, err := e.db.DB.Exec("UPDATE boxes SET phase='deleting' WHERE id=?", id)
+	createCheck(t, err)
+	createCheck(t, os.Remove(e.file(id)))
+	e.close()
+	// Neither directory may tip off startup. Only the deleting row
+	// tells it to turn boxes on and finish removing the home.
+	createCheck(t, os.Remove(filepath.Dir(e.file(id))))
+	createCheck(t, os.Remove(e.root+"/state/boxes"))
 
-			s := serveAt(t, e.root)
-			s.unit(id, "dead")
-			if mode == "headless" {
-				s.args = []string{"--headless"}
-			}
-			s.up()
-			db, err := sql.Open("sqlite", "file:"+e.root+"/state/hub.db?mode=ro&_pragma=busy_timeout(5000)")
-			createCheck(t, err)
-			defer db.Close()
-			for until := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-				var left int
-				createCheck(t, db.QueryRow("SELECT count(*) FROM boxes WHERE id=?", id).Scan(&left))
-				if left == 0 {
-					break
-				}
-				if time.Now().After(until) {
-					t.Fatalf("records left at restart: %s\n%s", s.calls(), s.stop())
-				}
-			}
-			s.stop()
-			if _, err := os.Stat(e.home(id)); !os.IsNotExist(err) {
-				t.Fatal("home left at restart", err)
-			}
-			wantTestFile(t, e.root+"/home"+loginB, marker+loginB)
-		})
+	s := serveAt(t, e.root)
+	s.unit(id, "dead")
+	s.up()
+	db, err := sql.Open("sqlite", "file:"+e.root+"/state/hub.db?mode=ro&_pragma=busy_timeout(5000)")
+	createCheck(t, err)
+	defer db.Close()
+	for until := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var left int
+		createCheck(t, db.QueryRow("SELECT count(*) FROM boxes WHERE id=?", id).Scan(&left))
+		if left == 0 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("records left at restart: %s\n%s", s.calls(), s.stop())
+		}
 	}
+	s.stop()
+	if _, err := os.Stat(e.home(id)); !os.IsNotExist(err) {
+		t.Fatal("home left at restart", err)
+	}
+	wantTestFile(t, e.root+"/home"+loginB, marker+loginB)
 }

@@ -1,8 +1,0 @@
-load("@rules_go//go:def.bzl", "go_library")
-
-go_library(
-    name = "hookjson",
-    srcs = ["json.go"],
-    importpath = "github.com/afq984/noclip/internal/agentcli/hookjson",
-    visibility = ["//:__subpackages__"],
-)

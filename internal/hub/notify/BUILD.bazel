@@ -4,7 +4,6 @@ go_library(
     name = "notify",
     srcs = [
         "box.go",
-        "chat.go",
         "notify.go",
         "stopped.go",
         "turns.go",

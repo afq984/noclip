@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"github.com/afq984/noclip/internal/fileview"
 	"math"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/coordapi"
 )
 
 type memoryFile struct {
@@ -44,7 +44,7 @@ func (f *memoryFile) get(t *testing.T, q FileRequest) FileResult {
 }
 
 func TestFileOutBounds(t *testing.T) {
-	const max = coordapi.FilePreviewLimit
+	const max = fileview.FilePreviewLimit
 	for _, n := range []int{0, 1, wire.MaxFileChunk, max - 1, max, max + 1} {
 		for _, unknown := range []bool{false, true} {
 			f := memoryFile{data: bytes.Repeat([]byte{'x'}, n), unknown: unknown}
@@ -124,7 +124,7 @@ func TestFileOutRevisions(t *testing.T) {
 
 func TestFileOutSlowText(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := memoryFile{data: bytes.Repeat([]byte("x"), coordapi.FilePreviewLimit)}
+		f := memoryFile{data: bytes.Repeat([]byte("x"), fileview.FilePreviewLimit)}
 		version := f.get(t, FileRequest{}).Version
 		for _, delay := range []time.Duration{2 * time.Second, 3 * time.Second} {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

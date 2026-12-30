@@ -1,45 +1,27 @@
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/coder/websocket"
 )
 
-const owedDeltas, owedRows = 200, 600
+const owedDeltas, owedRows = 200, 100
 
-// owe leaves an app at v with deltas, chat messages and sends to catch up on.
+// owe leaves an app at v with deltas and box sends to catch up on.
 func owe(t *testing.T, f *apiFixture) (v int) {
 	t.Helper()
-	c, err := channel.New(t.Context(), f.s.Store, channel.DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.s.Chat = channel.NewService(c, f.s.State.All, false)
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := f.s.Store.DB.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	const rows = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) `
-	exec(`INSERT INTO threads(id,created_by,created_at,owner_of,owner_boot,owner_pid,owner_start)
-		VALUES('chat','agent:local/t1',1,'agent:local/t1','boot',30,40)`)
-	exec(rows+`INSERT INTO messages(id,thread,seq,sender,sender_label,req_sha,body,body_sha,body_bytes,created_at,expires_at,version)
-		SELECT printf('msg_%016d',i),'chat',i,'agent:local/t1','Builder',x'','said',x'',4,i,9999999999999,i FROM n`, owedRows)
-	exec(`INSERT INTO deliveries(msg,recipient,state,read_at) SELECT id,'owner','read',1 FROM messages`)
-	exec(`UPDATE meta SET v=? WHERE k='chat_version'`, owedRows)
-	exec(rows+`INSERT INTO sends(device_id,rid,req_sha,machine,terminal,kind,aim,state,outcome,client_at,accepted_at,version)
-		SELECT ?,printf('send-%08d',i),x'','local','t1','text','{}','done','delivered',1,1,i FROM n`, owedRows, f.device.ID)
-	exec(`UPDATE meta SET v=? WHERE k='send_version'`, owedRows)
 
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	for i := 1; i <= owedRows; i++ {
+		m.written(i, int64(i), time.UnixMilli(1))
+	}
+	f.s.State.Box(hub.Box{Box: "host", Phase: "running", Kind: "host"})
 	// A list bigger than the deltas that will be owed, or the hub sends it again instead.
 	f.s.State.Box(hub.Box{Box: "b-1", Harnesses: []string{}, Phase: "running"})
 	for n := range 10 { // each delta within what one carries
@@ -58,29 +40,26 @@ func owe(t *testing.T, f *apiFixture) (v int) {
 
 func change(t *testing.T, f *apiFixture, status string) {
 	t.Helper()
-	if err := f.s.State.Observe(context.Background(), hub.Agent{M: "local", Term: "t1", Kind: "claude", Status: status,
-		Conv: &hub.Conv{Key: "claude/session"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}); err != nil {
-		t.Fatal(err)
-	}
+
+	a := boxAgent("host", 5001, false)
+	a.Status = status
+	f.s.State.BoxAgents("host", []hub.Agent{a})
 }
 
-// catchingUp is what the web app holds as it catches up: its three cursors.
+// catchingUp is what the web app holds as it catches up: its two cursors.
 type catchingUp struct {
-	v, sends, chat int
-	messages, rows map[string]int // how often each arrived
-	resynced       bool           // the user asked for the list and the sends afresh
+	v, sends int
+	rows     map[string]int // how often each arrived
+	resynced bool           // the user asked for the list afresh
 }
 
 func (a *catchingUp) resume(t *testing.T, f *apiFixture, c *websocket.Conn, id int) {
 	t.Helper()
 	send(t, c, map[string]any{"t": "resume", "id": fmt.Sprint("r", id), "agents": map[string]any{"epoch": f.s.State.Epoch, "v": a.v},
-		"sends": map[string]any{"since": a.sends}, "chat": map[string]any{"since": a.chat}})
+		"boxSends": map[string]any{"since": a.sends}})
 }
 
-// read takes one message. It asks for more as the app does, with the last
-// cursor it was given (web/client/session.ts, web/lit/chat-model.ts), and fails
-// on a delta that isn't the next one.
-func (a *catchingUp) read(t *testing.T, f *apiFixture, c *websocket.Conn, id *int) string {
+func (a *catchingUp) read(t *testing.T, c *websocket.Conn) string {
 	t.Helper()
 	m := read(t, c)
 	typ := get[string](m, "t")
@@ -95,22 +74,9 @@ func (a *catchingUp) read(t *testing.T, f *apiFixture, c *websocket.Conn, id *in
 			t.Fatal("a snapshot nobody asked for, or an old one", a.v, get[int](m, "v"))
 		}
 		a.v = get[int](m, "v")
-	case "send.state":
+	case "box.send.state":
 		a.rows[get[string](m, "rid")]++
 		a.sends = max(a.sends, get[int](m, "version"))
-	case "chat.msg":
-		a.chat = max(a.chat, get[int](m, "version"))
-		a.messages[get[struct{ Msg string }](m, "msg").Msg]++
-	case "chat.ready":
-		a.chat = get[int](m, "since")
-	case "chat.more", "sends.more":
-		if typ == "chat.more" {
-			a.chat = get[int](m, "since")
-		} else {
-			a.sends = get[int](m, "since")
-		}
-		*id++
-		a.resume(t, f, c, *id)
 	}
 	return typ
 }
@@ -125,20 +91,18 @@ func TestCatchUpSendsEachOnce(t *testing.T) {
 		do   string
 	}{
 		{name: "one connection"},
-		{"dropped at chat.more", func(typ string, _ *catchingUp, _ int) bool { return typ == "chat.more" }, "drop"},
-		{"dropped at sends.more", func(typ string, _ *catchingUp, _ int) bool { return typ == "sends.more" }, "drop"},
+
+		{"dropped among the sends", func(_ string, got *catchingUp, _ int) bool { return got.sends == owedRows/2 }, "drop"},
 		{"dropped among the deltas", func(_ string, got *catchingUp, from int) bool { return got.v == from+owedDeltas/2 }, "drop"},
-		// Resync is a resume that names nothing. The app's next one names where it
-		// had got to, which the hub is past.
-		{"Resync while it arrives", func(typ string, _ *catchingUp, _ int) bool { return typ == "chat.ready" }, "resync"},
+		{"Resync while it arrives", func(typ string, _ *catchingUp, _ int) bool { return typ == "box.send.state" }, "resync"},
 		// The reply to a new message has a higher version than the sends still to
 		// come, and the app's cursor takes it.
-		{"a newer send in hand", func(typ string, _ *catchingUp, _ int) bool { return typ == "chat.ready" }, "newer"},
+		{"a newer send in hand", func(typ string, _ *catchingUp, _ int) bool { return typ == "box.send.state" }, "newer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAPI(t)
 			from, id, done := owe(t, f), 0, false
-			got := &catchingUp{v: from, messages: map[string]int{}, rows: map[string]int{}}
+			got := &catchingUp{v: from, rows: map[string]int{}}
 			dial := func() *websocket.Conn {
 				c := connect(t, f, websocket.CompressionDisabled)
 				c.SetReadLimit(128 << 10) // a page of the list
@@ -146,8 +110,8 @@ func TestCatchUpSendsEachOnce(t *testing.T) {
 				return c
 			}
 			c := dial()
-			for got.v < from+owedDeltas || len(got.messages) < owedRows || len(got.rows) < owedRows {
-				typ := got.read(t, f, c, &id)
+			for got.v < from+owedDeltas || len(got.rows) < owedRows {
+				typ := got.read(t, c)
 				if done || tc.when == nil || !tc.when(typ, got, from) {
 					continue
 				}
@@ -162,23 +126,23 @@ func TestCatchUpSendsEachOnce(t *testing.T) {
 					send(t, c, map[string]any{"t": "resume", "id": "resync"})
 				case "newer":
 					got.sends = owedRows
+					id++
+					got.resume(t, f, c, id)
 				}
 			}
 			// Nothing is left but what happens next.
 			change(t, f, "working")
 			for got.v < from+owedDeltas+1 {
-				got.read(t, f, c, &id)
+				got.read(t, c)
 			}
-			var messages, rows int
-			for _, n := range got.messages {
-				messages += n
-			}
+
+			rows := 0
 			for _, n := range got.rows {
 				rows += n
 			}
-			// Resync asks for the sends again, so some come twice.
-			if messages != owedRows || rows != owedRows && !got.resynced {
-				t.Fatalf("%d chat messages arrived %d times, %d sends %d times", len(got.messages), messages, len(got.rows), rows)
+
+			if rows != owedRows {
+				t.Fatalf("%d sends arrived %d times", len(got.rows), rows)
 			}
 		})
 	}
@@ -188,29 +152,12 @@ func TestCatchUpSendsEachOnce(t *testing.T) {
 // cursor out, as Resync does, and another epoch is another sequence.
 func TestLaterResumeStillAnswers(t *testing.T) {
 	f := newAPI(t)
-	if _, err := f.s.Store.DB.Exec(`INSERT INTO sends(device_id,rid,req_sha,machine,terminal,kind,aim,state,outcome,client_at,accepted_at,version)
-		VALUES(?,'send-00000001',x'','local','t1','text','{}','done','delivered',1,1,1)`, f.device.ID); err != nil {
-		t.Fatal(err)
-	}
-	// The send's state may arrive before, between or after the agent messages.
-	answered := func(c *websocket.Conn, n int) (agents []map[string]json.RawMessage) {
-		t.Helper()
-		sent := 0
-		for range n + 1 {
-			if m := read(t, c); get[string](m, "rid") == "send-00000001" {
-				sent++
-			} else {
-				agents = append(agents, m)
-			}
-		}
-		if sent != 1 || len(agents) != n {
-			t.Fatal(sent, agents)
-		}
-		return agents
-	}
+
+	f.s.State.Box(hub.Box{Box: "host", Phase: "running", Kind: "host"})
 	c := connect(t, f, websocket.CompressionDisabled)
 	send(t, c, map[string]any{"t": "resume", "id": "1"})
-	first := get[int](answered(c, 1)[0], "v")
+
+	first := get[int](read(t, c), "v")
 	change(t, f, "working")
 	if got := get[int](read(t, c), "v"); got != first+1 {
 		t.Fatal(got)
@@ -220,13 +167,13 @@ func TestLaterResumeStillAnswers(t *testing.T) {
 		"3": map[string]any{"epoch": "e_before_a_restart", "v": 1},
 	} {
 		send(t, c, map[string]any{"t": "resume", "id": id, "agents": agents})
-		if m := answered(c, 1)[0]; get[string](m, "t") != "agents.snapshot" || get[int](m, "v") != first+1 {
+		if m := read(t, c); get[string](m, "t") != "agents.snapshot" || get[int](m, "v") != first+1 {
 			t.Fatal(id, m)
 		}
 	}
 	for i, v := range []int{first, 0, first + 1} {
-		send(t, c, map[string]any{"t": "resume", "id": fmt.Sprint("back", i), "agents": map[string]any{"epoch": f.s.State.Epoch, "v": v},
-			"sends": map[string]any{"since": i % 2}})
+
+		send(t, c, map[string]any{"t": "resume", "id": fmt.Sprint("back", i), "agents": map[string]any{"epoch": f.s.State.Epoch, "v": v}})
 	}
 	send(t, c, map[string]any{"t": "ping", "id": "ping"})
 	if m := read(t, c); get[string](m, "t") != "pong" {
@@ -239,7 +186,8 @@ func TestLaterResumeStillAnswers(t *testing.T) {
 	// A new connection is sent everything after the cursor it names.
 	c = connect(t, f, websocket.CompressionDisabled)
 	send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{"epoch": f.s.State.Epoch, "v": first}})
-	for i, m := range answered(c, 2) {
+	for i := range 2 {
+		m := read(t, c)
 		if get[string](m, "t") != "agents.delta" || get[int](m, "v") != first+1+i {
 			t.Fatal(first+1+i, m)
 		}

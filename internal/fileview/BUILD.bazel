@@ -2,11 +2,13 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 go_library(
     name = "fileview",
-    srcs = ["fileview.go"],
+    srcs = [
+        "fileview.go",
+        "types.go",
+    ],
     importpath = "github.com/afq984/noclip/internal/fileview",
     visibility = ["//:__subpackages__"],
     deps = [
-        "//internal/coordapi",
         "//internal/filelink",
         "//internal/hub/blob",
     ],
@@ -16,5 +18,4 @@ go_test(
     name = "fileview_test",
     srcs = ["fileview_test.go"],
     embed = [":fileview"],
-    deps = ["//internal/coordapi"],
 )

@@ -27,7 +27,7 @@
  * ``**`c6fe96`**`` (bold wrapping code) is routine in agent prose, and a flat model rendered those
  * backticks literally. `code` is the one leaf: its content is verbatim by definition.
  */
-import { closesFileFence, codeEnds, readFileFence } from "./file-links.ts";
+import { codeEnds } from "./file-links.ts";
 
 export type MdSpan =
   | { kind: "text"; text: string }
@@ -200,7 +200,7 @@ const INLINE_TAIL = [
   BARE_URL, // 12    a bare URL
 ].join("|");
 const INLINE_RE = "(`+)([^`]+?)\\1|" + INLINE_TAIL;
-const CHAT_INLINE_RE = "(`+)()|" + INLINE_TAIL;
+const FILE_LABEL_RE = "(`+)()|" + INLINE_TAIL;
 
 // Emphasis nests, so parsing recurses into each body. Every level strips at least one delimiter pair,
 // so it always terminates — this bound is belt-and-braces against pathological input, past which the
@@ -227,7 +227,6 @@ export const MAX_DOCUMENT_IMAGES = 20;
 interface DocContext {
   defs: RefDefs;
   images?: ImageBudget;
-  chat: boolean;
   file: boolean;
   remainingTableCells?: number;
 }
@@ -269,7 +268,7 @@ export function parseInline(
   inLink = false,
   defs?: RefDefs,
   images?: ImageBudget,
-  chat = false,
+  fileLabel = false,
 ): MdSpan[] {
   const spans: MdSpan[] = [];
   const push = (span: MdSpan) => {
@@ -288,7 +287,14 @@ export function parseInline(
    */
   const pushLink = (label: string, rawHref: string) => {
     const target = classifyHref(rawHref);
-    const body = parseInline(label, depth + 1, true, defs, undefined, chat);
+    const body = parseInline(
+      label,
+      depth + 1,
+      true,
+      defs,
+      undefined,
+      fileLabel,
+    );
     if (target === null) {
       for (const span of body) push(span);
       return;
@@ -304,8 +310,8 @@ export function parseInline(
 
   // A fresh regex per call: INLINE_RE is stateful (`g`), and recursion would otherwise clobber the
   // parent's lastIndex mid-scan.
-  const re = new RegExp(chat ? CHAT_INLINE_RE : INLINE_RE, "g");
-  const code = chat ? codeEnds(text) : undefined;
+  const re = new RegExp(fileLabel ? FILE_LABEL_RE : INLINE_RE, "g");
+  const code = fileLabel ? codeEnds(text) : undefined;
   let last = 0;
   let m: RegExpExecArray | null;
 
@@ -328,12 +334,12 @@ export function parseInline(
     } else if (m[3] !== undefined)
       push({
         kind: "bold",
-        spans: parseInline(m[3], depth + 1, inLink, defs, images, chat),
+        spans: parseInline(m[3], depth + 1, inLink, defs, images, fileLabel),
       });
     else if (m[4] !== undefined)
       push({
         kind: "italic",
-        spans: parseInline(m[4], depth + 1, inLink, defs, images, chat),
+        spans: parseInline(m[4], depth + 1, inLink, defs, images, fileLabel),
       });
     else if (m[5] !== undefined) {
       // An image is its alt text, unless the caller asked for images and the budget lasts. Inside a
@@ -406,7 +412,7 @@ function parseBounded(
     appendText(spans, text);
     return spans;
   }
-  return parseInline(text, 0, false, doc.defs, doc.images, doc.chat);
+  return parseInline(text, 0, false, doc.defs, doc.images);
 }
 
 // A LINK REFERENCE DEFINITION: `[ref]: https://x "Title"` on a line of its own. More than three
@@ -429,20 +435,16 @@ function readRefDef(line: string): [string, string] | null {
 }
 
 /** First pass: every definition outside a fenced block. The first definition of a label wins. */
-export function collectRefDefs(
-  lines: readonly string[],
-  chat = false,
-): RefDefs {
+export function collectRefDefs(lines: readonly string[]): RefDefs {
   const defs = new Map<string, { address: string; used: boolean }>();
-  let fence: string | undefined;
+  let fenced = false;
   for (const line of lines) {
-    if (fence !== undefined) {
-      if (closesFence(line, fence, chat)) fence = undefined;
+    if (fenced) {
+      if (FENCE.test(line)) fenced = false;
       continue;
     }
-    const next = readFence(line.replace(MARKER, ""), chat);
-    if (next) {
-      fence = next.mark;
+    if (opensFence(line)) {
+      fenced = true;
       continue;
     }
     if (defs.size >= MAX_REF_DEFS) continue;
@@ -466,15 +468,6 @@ const FENCE = /^\s*(?:```|~~~)\s*(\S*)/;
 const MARKER = /^\s*(?:\d{1,9}[.)]|[-*+])\s+/;
 /** Whether a fence opens here, also on a list item's own line. */
 const opensFence = (line: string) => FENCE.test(line.replace(MARKER, ""));
-function readFence(line: string, chat: boolean) {
-  if (chat) return readFileFence(line);
-  const fence = FENCE.exec(line);
-  return fence ? { mark: "", lang: fence[1] ?? "" } : undefined;
-}
-
-function closesFence(line: string, fence: string, chat: boolean) {
-  return chat ? closesFileFence(fence, readFileFence(line)) : FENCE.test(line);
-}
 
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const LIST_ITEM = /^\s*(?:(\d{1,9})[.)]|[-*+])\s+(.*)$/;
@@ -538,17 +531,17 @@ function dedentCode(body: readonly string[], width: number): string[] {
 }
 
 /** The lines under an item without its indentation. */
-function dedentItem(lines: readonly string[], chat: boolean): string[] {
+function dedentItem(lines: readonly string[]): string[] {
   const edge = indentOf(lines.find((l) => l.trim() !== "")!);
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i++]!;
     out.push(dedent(line, edge));
-    const fence = readFence(line, chat);
+    const fence = FENCE.exec(line);
     if (!fence) continue;
     const start = i;
-    while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat)) i++;
+    while (i < lines.length && !FENCE.test(lines[i]!)) i++;
     const own = Math.min(edge, indentOf(line));
     for (const code of dedentCode(lines.slice(start, i), own)) out.push(code);
     if (i < lines.length) out.push(dedent(lines[i++]!, edge));
@@ -627,7 +620,7 @@ const endsParagraph = (
 ) =>
   line.trim() === "" ||
   HEADING.test(line) ||
-  readFence(line, doc.chat) !== undefined ||
+  FENCE.test(line) ||
   RULE.test(line) ||
   QUOTE.test(line) ||
   LIST_ITEM.test(line) ||
@@ -643,7 +636,6 @@ function itemEnd(
   doc: DocContext,
   first?: string,
 ): number {
-  const { chat } = doc;
   let end = from;
   let i = from;
   // An unindented line may go on with the paragraph before it, but with nothing else.
@@ -657,10 +649,10 @@ function itemEnd(
     }
     const inside = indentOf(line) >= indent;
     if (!inside && !(text && !endsParagraph(line, lines[i + 1], doc))) break;
-    const fence = inside ? readFence(line, chat) : undefined;
+    const fence = inside ? FENCE.exec(line) : undefined;
     i++;
     if (fence) {
-      while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat)) i++;
+      while (i < lines.length && !FENCE.test(lines[i]!)) i++;
       i = Math.min(i + 1, lines.length);
     }
     text = !fence && !line.includes("|");
@@ -730,7 +722,6 @@ export function parseMarkdown(
   opts: {
     images?: boolean;
     breaks?: boolean;
-    chat?: boolean;
     file?: boolean;
     maxTableCells?: number;
     refs?: RefDefs;
@@ -739,7 +730,6 @@ export function parseMarkdown(
   } = {},
 ): MdBlock[] {
   const lines = source.split("\n");
-  const chat = opts.chat === true;
   const file = opts.file === true;
   const parse = (
     defs: RefDefs,
@@ -750,7 +740,6 @@ export function parseMarkdown(
       lines,
       {
         defs,
-        chat,
         file,
         ...(opts.images ? { images: { left: MAX_DOCUMENT_IMAGES } } : {}),
         ...(opts.maxTableCells !== undefined
@@ -762,7 +751,7 @@ export function parseMarkdown(
       onHeading,
       onPart,
     );
-  const defs = opts.refs ?? collectRefDefs(lines, chat);
+  const defs = opts.refs ?? collectRefDefs(lines);
   if (file || !defs.size) return parse(defs);
   // What a link uses is known once all is read; then it's read again without the rest.
   const quiet = () => {};
@@ -781,7 +770,6 @@ function parseBlocks(
   onHeading?: (line: number, block: number) => void,
   onPart?: OnPart,
 ): MdBlock[] {
-  const { chat } = doc;
   const blocks: MdBlock[] = [];
   let i = 0;
   /** Adds a block that began at line `start` and ends before line `i`. */
@@ -799,14 +787,13 @@ function parseBlocks(
     }
 
     // Fenced code first: its body is literal, so nothing inside is parsed as Markdown.
-    const fence = readFence(line, chat);
+    const fence = FENCE.exec(line);
     if (fence) {
-      const { lang } = fence;
+      const lang = fence[1] ?? "";
       const indent = indentOf(line);
       const body: string[] = [];
       const start = i++;
-      while (i < lines.length && !closesFence(lines[i]!, fence.mark, chat))
-        body.push(lines[i++]!);
+      while (i < lines.length && !FENCE.test(lines[i]!)) body.push(lines[i++]!);
       i++; // consume the closing fence (or run off the end on an unterminated block)
       const text = dedentCode(body, indent).join("\n");
       part({ kind: "code", lang, text }, start, "Code block");
@@ -867,7 +854,7 @@ function parseBlocks(
         const md: MdItem = { spans: [] };
         // Code can start on the marker's own line.
         let first: string | undefined;
-        if (nests && readFence(words, chat)) {
+        if (nests && FENCE.test(words)) {
           first = " ".repeat(indent) + words;
           i = start;
         } else {
@@ -893,7 +880,7 @@ function parseBlocks(
           // Its lines are counted from here.
           const above = i;
           md.blocks = parseBlocks(
-            dedentItem(inner, chat),
+            dedentItem(inner),
             doc,
             separator,
             depth + 1,

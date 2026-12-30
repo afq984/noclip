@@ -11,7 +11,7 @@ const apart = (page: Page) => page.waitForTimeout(600);
 async function open(page: Page, query = "scenario=box-host") {
   await page.goto(`/?mock=1&${query}`);
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   return page.getByTestId("new-agent");
 }
 async function another(page: Page) {
@@ -337,7 +337,7 @@ test("used before, and the everyday places stay listed", async ({ page }) => {
     .getByRole("button", { name: /Back to Agents|Close new agent/ })
     .first()
     .click();
-  await page.getByRole("button", { name: "New agent" }).click();
+  await page.getByRole("button", { name: "New agent", exact: true }).click();
   const places = screen.locator(".place .place-name");
   for (const name of ["a", "once"]) await expect(places).toContainText([name]);
   const listed = await places.allInnerTexts();

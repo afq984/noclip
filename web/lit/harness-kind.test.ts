@@ -9,12 +9,6 @@ const allowedReferences: Record<string, string[]> = {
   "bind-mounts.ts": [
     "const talks = keys.some((k) => /(^|\\/)\\.(claude|gemini)$/.test(k));",
   ],
-  "chat-controls.ts": [
-    "<code>noclip integrations install</code> on ${machine}. Codex",
-    "? html`Not available for Codex in daemon mode: start it with",
-    "<code>codex --no-daemon</code>.`",
-    '? "Not available for Antigravity agents yet."',
-  ],
   "markdown.ts": [
     "//    appear constantly in agent output, and Claude writes emphasis with asterisks anyway.",
     "* agree on what an address is. A host with no dot (`http://devbox:8788`) counts. Claude Code prints",

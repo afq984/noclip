@@ -119,8 +119,8 @@ func TestListFilesOfAPage(t *testing.T) {
 	c.Mark(m.MarkFile)
 	read := func(ctx context.Context) time.Duration {
 		began := time.Now()
-		var page struct{ Events []transcript.Event }
-		check(t, c.Call(ctx, "transcript.read", map[string]any{"key": "claude/" + sid, "mode": "tail"}, &page))
+		page, err := c.Read(ctx, conv.ReadRequest{Key: "claude/" + sid, Mode: "tail"})
+		check(t, err)
 		if len(page.Events) < 100 {
 			t.Fatal("events", len(page.Events))
 		}

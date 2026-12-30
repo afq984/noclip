@@ -1,7 +1,7 @@
 package boxes
 
 // Messages the app sends to box agents (docs/design/api.md §2.9). Each is one
-// box_sends record per device and rid, apart from the terminal send queue.
+// box_sends record per device and rid.
 
 import (
 	"bytes"
@@ -167,7 +167,7 @@ func target(ctx context.Context, c *sql.Conn, s boxSend, open bool) (k child, re
 	return k, reason, err
 }
 
-// welcome.limits, which box messages count apart from terminal sends.
+// Limits advertised in welcome.limits.
 type sendLimits struct {
 	Text, PerAgent int
 	Files          *Attachments // nil while uploads are off

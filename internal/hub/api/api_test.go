@@ -9,22 +9,20 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
+	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/webpush"
+	"github.com/afq984/noclip/internal/transcript"
+	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/coder/websocket"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -35,7 +33,6 @@ type apiFixture struct {
 	http   *httptest.Server
 	device auth.Device
 	key    *ecdsa.PrivateKey
-	fake   *hubtest.Fake
 }
 
 func newAPI(t *testing.T) *apiFixture {
@@ -43,18 +40,13 @@ func newAPI(t *testing.T) *apiFixture {
 	db := hubtest.Store(t)
 	a := hubtest.Auth(t, db)
 	device, key := hubtest.Pair(t, a, "Phone")
-	st := state.New(db)
-	fake := &hubtest.Fake{Up: true}
-	q := sendq.New(db, st, fake)
-	t.Cleanup(q.Close)
+	st := state.New()
 	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: a, Store: db, State: st, Queue: q, Limits: hub.DefaultSendLimits(), Notify: n, Coords: fake, PublicURL: "https://hub.test"}
+	s := &Server{Auth: a, Store: db, State: st, Limits: hub.DefaultSendLimits(), Notify: n, PublicURL: "https://hub.test"}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
-	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle",
-		Conv: &hub.Conv{Key: "claude/session"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}})
-	return &apiFixture{s, server, device, key, fake}
+	return &apiFixture{s, server, device, key}
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
 	t.Helper()
@@ -169,23 +161,16 @@ func until(t *testing.T, c *websocket.Conn, typ string) map[string]json.RawMessa
 	return nil
 }
 
-func TestHistoryCursorPagesLegacyIDsAtTheSameTimestamp(t *testing.T) {
+func TestHistoryCursorPagesAtTheSameTimestamp(t *testing.T) {
 	f := newAPI(t)
-	if _, err := f.s.Store.DB.ExecContext(t.Context(), `DELETE FROM sightings;
-		INSERT INTO sightings (machine,conv_key,kind,terminal,first_seen_at,last_seen_at) VALUES
-		('A-1','claude/a','claude','term_1',1,20),
-		('A-1:legacy','claude/a:more','claude','term_1',1,20),
-		('A-1:legacy','claude/b','claude','term_1',1,20),
-		('B.2','claude/a','claude','term_1',1,20),
-		('A-1:legacy','claude/older','claude','term_1',1,10)`); err != nil {
-		t.Fatal(err)
+	home := t.TempDir()
+	for i := 1; i <= 3; i++ {
+		onDisk(t, home, i, 20)
 	}
+	f.s.Files = history.New(home)
 	c := connect(t, f, websocket.CompressionDisabled)
-	for _, m := range []string{"", "A-1:legacy"} {
-		want := [][2]string{{"A-1", "claude/a"}, {"A-1:legacy", "claude/a:more"}, {"A-1:legacy", "claude/b"}, {"B.2", "claude/a"}, {"A-1:legacy", "claude/older"}}
-		if m != "" {
-			want = [][2]string{{m, "claude/a:more"}, {m, "claude/b"}, {m, "claude/older"}}
-		}
+	for _, m := range []string{"", "local"} {
+		want := [][2]string{{"local", "claude/" + sessionID(1)}, {"local", "claude/" + sessionID(2)}, {"local", "claude/" + sessionID(3)}}
 		before := ""
 		for i, pair := range want {
 			id := fmt.Sprintf("all-%d", i)
@@ -210,159 +195,6 @@ func TestHistoryCursorPagesLegacyIDsAtTheSameTimestamp(t *testing.T) {
 		reply := until(t, c, "err")
 		if get[string](reply, "re") != id || get[string](reply, "code") != "bad_request" {
 			t.Fatalf("bad cursor %#v: %v", invalid, reply)
-		}
-	}
-}
-
-func TestHistoryCursorSeeksRecencyIndexes(t *testing.T) {
-	db := hubtest.Store(t).DB
-	for _, tc := range []struct{ machine, seek string }{
-		{"", "SEARCH sightings USING INDEX sightings_recent (last_seen_at<?)"},
-		{"local", "SEARCH sightings USING INDEX sightings_machine_recent (machine=? AND last_seen_at<?)"},
-	} {
-		t.Run(tc.machine, func(t *testing.T) {
-			before, err := json.Marshal(`{"at":20,"m":"local","key":"claude/a"}`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req := map[string]json.RawMessage{"before": before}
-			if tc.machine != "" {
-				req["m"], err = json.Marshal(tc.machine)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			query, args, _, err := historyQuery(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rows, err := db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer rows.Close()
-			var plan []string
-			for rows.Next() {
-				var id, parent, node int
-				var detail string
-				if err := rows.Scan(&id, &parent, &node, &detail); err != nil {
-					t.Fatal(err)
-				}
-				plan = append(plan, detail)
-			}
-			if err := rows.Err(); err != nil {
-				t.Fatal(err)
-			}
-			if len(plan) != 1 || plan[0] != tc.seek {
-				t.Fatalf("history cursor query plan: %v, want %q", plan, tc.seek)
-			}
-		})
-	}
-}
-
-type approvalProbe struct{ called atomic.Bool }
-
-func (*approvalProbe) Release(string) error { return nil }
-
-func (p *approvalProbe) Set(context.Context, hub.AgentRef, string, *bool) error {
-	p.called.Store(true)
-	return nil
-}
-
-func (p *approvalProbe) SetDefault(context.Context, string, bool) error {
-	p.called.Store(true)
-	return nil
-}
-
-func TestAgyApprovalHoldUnavailable(t *testing.T) {
-	f := newAPI(t)
-	probe := &approvalProbe{}
-	f.s.Approvals = probe
-	if err := f.s.State.Snapshot(t.Context(), "local", []hub.Agent{{Term: "t2", Kind: "agy", Status: "idle", AgyMode: "plain"}}); err != nil {
-		t.Fatal(err)
-	}
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "approvals.set", "id": "hold", "m": "local", "term": "t2", "hold": true})
-	reply := until(t, c, "err")
-	if get[string](reply, "re") != "hold" || get[string](reply, "code") != "approvals_unavailable" ||
-		get[map[string]string](reply, "detail")["reason"] != "agy_approvals" || probe.called.Load() {
-		t.Fatalf("unexpected hold result: %v, backend called=%t", reply, probe.called.Load())
-	}
-	send(t, c, map[string]any{"t": "approvals.default.set", "id": "default", "kind": "agy", "hold": true})
-	if reply := until(t, c, "err"); get[string](reply, "re") != "default" ||
-		get[string](reply, "code") != "approvals_unavailable" || probe.called.Load() {
-		t.Fatalf("unsupported default reached the service: %v", reply)
-	}
-}
-
-func TestApprovalDefaultsWire(t *testing.T) {
-	f := newAPI(t)
-	f.s.Approvals = approvals.New(f.s.Store, f.s.State, 10*time.Minute)
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "resume", "id": "resume"})
-	snapshot := until(t, c, "agents.snapshot")
-	defaults := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
-	if len(defaults) != 2 || defaults[0].Kind != "claude" || defaults[1].Kind != "codex" ||
-		!defaults[0].Hold || defaults[1].Hold {
-		t.Fatalf("unexpected settings catalog: %+v", defaults)
-	}
-	send(t, c, map[string]any{"t": "approvals.default.set", "id": "set", "kind": "claude", "hold": false})
-	ack, updated := false, false
-	for !ack || !updated {
-		reply := read(t, c)
-		switch get[string](reply, "t") {
-		case "ok":
-			ack = get[string](reply, "re") == "set"
-		case "agents.delta":
-			next := get[[]hub.ApprovalDefault](reply, "approvalDefaults")
-			updated = updated || len(next) == 2 && !next[0].Hold && !next[1].Hold
-		case "err":
-			t.Fatalf("setting harness default: %v", reply)
-		}
-	}
-	c2 := connect(t, f, websocket.CompressionDisabled)
-	send(t, c2, map[string]any{"t": "resume", "id": "resume"})
-	snapshot = until(t, c2, "agents.snapshot")
-	next := get[[]hub.ApprovalDefault](snapshot, "approvalDefaults")
-	agents := get[[]hub.Agent](snapshot, "agents")
-	if len(next) != 2 || next[0].Hold || len(agents) != 1 || agents[0].Approvals.Hold || agents[0].Approvals.Overridden {
-		t.Fatalf("reconnecting device did not see the default: %+v %+v", next, agents)
-	}
-	for _, tc := range []struct {
-		id   string
-		hold any
-		want hub.ApprovalSettings
-	}{
-		{"on", true, hub.ApprovalSettings{Hold: true, Overridden: true}},
-		{"clear", nil, hub.ApprovalSettings{}},
-	} {
-		send(t, c, map[string]any{"t": "approvals.set", "id": tc.id, "m": "local", "term": "t1", "hold": tc.hold})
-		updated := false
-		for {
-			reply := read(t, c2)
-			for _, agent := range get[[]hub.Agent](reply, "upsert") {
-				if agent.Term == "t1" && agent.Approvals == tc.want {
-					updated = true
-				}
-			}
-			if updated {
-				break
-			}
-		}
-		if reply := until(t, c, "ok"); get[string](reply, "re") != tc.id {
-			t.Fatalf("unexpected override reply: %v", reply)
-		}
-	}
-	for _, req := range []map[string]any{
-		{"id": "missing-kind", "hold": true},
-		{"id": "missing-hold", "kind": "claude"},
-		{"id": "null-hold", "kind": "claude", "hold": nil},
-		{"id": "string-hold", "kind": "claude", "hold": "true"},
-	} {
-		req["t"] = "approvals.default.set"
-		send(t, c, req)
-		if reply := until(t, c, "err"); get[string](reply, "re") != req["id"] || get[string](reply, "code") != "bad_request" {
-			t.Fatalf("unexpected malformed default reply: %v", reply)
 		}
 	}
 }
@@ -509,33 +341,20 @@ func TestFreshAppDeepLinksAndMissingAssets(t *testing.T) {
 	}
 }
 
-func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
+func TestWebsocketResumeSettingsAndRevocation(t *testing.T) {
 	for _, compression := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionContextTakeover} {
 		t.Run(fmt.Sprint(compression), func(t *testing.T) {
 			f := newAPI(t)
+			f.s.State.Box(hub.Box{Box: "host", Phase: "running"})
 			c := connect(t, f, compression)
-			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}, "sends": map[string]any{"since": 0}})
+			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}})
 			snapshot := until(t, c, "agents.snapshot")
 			epoch := get[string](snapshot, "epoch")
 			v := get[int64](snapshot, "v")
-			a, _, _ := f.s.State.Get("local", "t1")
-			a.Status = "working"
-			f.s.State.Observe(context.Background(), a)
+			change(t, f, "working")
 			delta := until(t, c, "agents.delta")
 			if get[int64](delta, "v") != v+1 || get[string](delta, "epoch") != epoch {
 				t.Fatal("nonsequential agent delta")
-			}
-			send(t, c, map[string]any{"t": "send", "id": "2", "rid": "api-send1", "m": "local", "term": "t1", "kind": "text", "aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "private text"}})
-			accepted := until(t, c, "send.state")
-			if get[string](accepted, "rid") != "api-send1" {
-				t.Fatal(accepted)
-			}
-			send(t, c, map[string]any{"t": "send.cancel", "id": "3", "rid": "api-send1"})
-			for {
-				state := until(t, c, "send.state")
-				if get[string](state, "outcome") == "cancelled" {
-					break
-				}
 			}
 			send(t, c, map[string]any{"t": "rules.set", "id": "4", "rules": map[string]any{"showText": false}})
 			rules := until(t, c, "rules")
@@ -546,8 +365,8 @@ func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
 			until(t, c, "devices")
 			send(t, c, map[string]any{"t": "history.query", "id": "6"})
 			history := until(t, c, "history.page")
-			if len(get[[]any](history, "rows")) != 1 {
-				t.Fatal("missing sighting")
+			if len(get[[]any](history, "rows")) != 0 {
+				t.Fatal("unexpected history")
 			}
 			send(t, c, map[string]any{"t": "ping", "id": "7"})
 			until(t, c, "pong")
@@ -573,216 +392,81 @@ func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
 		})
 	}
 }
-func TestConversationForwardingAndScreenDiff(t *testing.T) {
+func TestConversationForwarding(t *testing.T) {
 	f := newAPI(t)
-	f.fake.Handler = func(_ context.Context, m string, p, out any) error {
-		switch m {
-		case "transcript.open":
-			return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": "claude/session"}})
-		case "transcript.read":
-			return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "cursor", "more": false})
-		case "transcript.fetch":
-			return hubtest.Put(out, map[string]any{"text": "fixture content"})
-		default:
-			return hubtest.Put(out, coordapi.SendResult{Outcome: "delivered"})
-		}
-	}
-	screen := hubtest.NewStream()
-	conv := hubtest.NewStream()
-	var mu sync.Mutex
-	watched := []string{}
-	f.fake.WatchHandler = func(_ context.Context, m string, _ any) (hub.Stream, error) {
-		mu.Lock()
-		watched = append(watched, m)
-		mu.Unlock()
-		if m == "screen.watch" {
-			return screen, nil
-		}
-		return conv, nil
-	}
+	stream := fixtureStream(f, conv.Service{Key: "claude/session"})
 	c := connect(t, f, websocket.CompressionContextTakeover)
 	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
 	until(t, c, "conv.page")
-	conv.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
+	stream.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
 	until(t, c, "conv.events")
-	conv.Push(map[string]string{"type": "moved", "key": "claude/new"})
-	moved := until(t, c, "conv.moved")
-	if get[string](moved, "to") != "claude/new" || get[string](moved, "key") != "claude/session" {
-		t.Fatal("lost move destination")
-	}
 	send(t, c, map[string]any{"t": "conv.fetch", "id": "2", "m": "local", "key": "claude/session", "handle": "x"})
 	until(t, c, "conv.text")
-	send(t, c, map[string]any{"t": "screen.view", "m": "local", "term": "t1", "on": true, "rate": "normal"})
-	frame := hub.Frame{Hash: "h1", Stable: "s1", At: time.Now().UnixMilli(), Styles: json.RawMessage(`[{}]`), Lines: []json.RawMessage{json.RawMessage(`[["row 1",0]]`), json.RawMessage(`[["row 2",0]]`)}, RowHashes: []string{"1", "2"}}
-	screen.Push(frame)
-	full := until(t, c, "screen.frame")
-	if _, ok := full["rowHashes"]; ok {
-		t.Fatal("private coordinator analysis leaked")
-	}
-	base := get[int64](full, "rev")
-	time.Sleep(1050 * time.Millisecond)
-	frame.Hash = "h2"
-	frame.Lines[1] = json.RawMessage(`[["changed",0]]`)
-	frame.RowHashes = []string{"1", "3"}
-	screen.Push(frame)
-	diff := until(t, c, "screen.diff")
-	if get[int64](diff, "base") != base || len(get[[]any](diff, "set")) != 1 {
-		t.Fatal("bad per-viewer diff", diff)
-	}
 	send(t, c, map[string]any{"t": "conv.close", "m": "local", "key": "claude/session"})
 	select {
-	case <-conv.Done:
+	case <-stream.Done:
 	case <-time.After(time.Second):
 		t.Fatal("watch did not cancel")
 	}
 }
 
-// With no link to herdr, this computer's conversations are read by the hub, and
-// one that is open goes on when the link drops.
-func TestConversationWithoutTheLink(t *testing.T) {
-	f := newAPI(t)
-	linked, files := hubtest.NewStream(), hubtest.NewStream()
-	f.fake.Handler = func(_ context.Context, m string, _, out any) error {
-		if m == "transcript.open" {
-			return hubtest.Put(out, map[string]any{"stream": map[string]string{"key": "claude/session"}})
-		}
-		return hubtest.Put(out, map[string]any{"events": []any{}, "cursor": "a", "more": false})
-	}
-	f.fake.WatchHandler = func(context.Context, string, any) (hub.Stream, error) { return linked, nil }
-	local := &hubtest.Fake{Handler: f.fake.Handler}
-	at := make(chan any, 1)
-	local.WatchHandler = func(_ context.Context, _ string, p any) (hub.Stream, error) {
-		at <- p.(map[string]any)["cursor"]
-		return files, nil
-	}
-	f.s.Local = local
-	c := connect(t, f, websocket.CompressionContextTakeover)
-	send(t, c, map[string]any{"t": "conv.open", "id": "1", "m": "local", "key": "claude/session"})
-	until(t, c, "conv.page")
-	linked.Push(map[string]any{"events": []any{}, "cursor": "b"})
-	until(t, c, "conv.events")
-	linked.Close()
-	select {
-	case got := <-at:
-		if string(got.(json.RawMessage)) != `"b"` {
-			t.Fatalf("went on from %s", got)
-		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("not taken over")
-	}
-	files.Push(map[string]any{"events": []any{map[string]string{"text": "more"}}, "cursor": "c"})
-	until(t, c, "conv.events")
-	// And a new one is read without the link.
-	f.fake.Up = false
-	send(t, c, map[string]any{"t": "conv.open", "id": "2", "m": "local", "key": "claude/session"})
-	until(t, c, "conv.page")
-	send(t, c, map[string]any{"t": "conv.open", "id": "3", "m": "remote", "key": "claude/session"})
-	if got := until(t, c, "err"); get[string](got, "code") != "machine_unreachable" {
-		t.Fatal(got)
-	}
-}
-func TestPriorityAndCoalescingBudgets(t *testing.T) {
+func TestPriority(t *testing.T) {
 	o := &outbound{wake: make(chan struct{}, 1)}
 	o.push(map[string]string{"t": "agents.delta"}, 1)
 	o.push(map[string]string{"t": "pong"}, 0)
 	if x, _ := o.pop(); !strings.Contains(string(x.data), "pong") {
 		t.Fatal("priority inversion")
 	}
-	o.add(item{screen: &screenItem{}, key: "agent", size: 20})
-	o.add(item{screen: &screenItem{}, key: "agent", size: 30})
-	if o.bytes != len(o.items[0].data)+30 {
-		t.Fatal("coalescing accounting")
-	}
-	n := 0
-	for _, x := range o.items {
-		if x.screen != nil {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Fatal("screen queue did not coalesce")
-	}
 }
 
-func TestScreenDeliversLastChangeAfterViewerInterval(t *testing.T) {
-	s := &Server{}
-	o := &outbound{wake: make(chan struct{}, 1)}
-	x := &connection{out: o}
-	frame := hub.Frame{Hash: "changed", Styles: json.RawMessage(`[{}]`)}
-	v := &screenViewer{x: x, rate: time.Second, last: time.Now(), lastHash: "old"}
-	w := &screenWatch{m: "local", t: "t1", last: &frame, viewers: map[string]*screenViewer{"viewer": v}}
-	s.flushScreen(w)
-	if len(o.items) != 0 {
-		t.Fatal("screen sent before rate interval")
-	}
-	v.last = time.Now().Add(-2 * time.Second)
-	s.flushScreen(w)
-	if len(o.items) != 1 {
-		t.Fatal("last screen change lost without another coordinator event")
-	}
-	s.flushScreen(w)
-	if len(o.items) != 1 {
-		t.Fatal("unchanged screen resent")
-	}
-	o.dropScreen("local\x00t1")
-	if len(o.items) != 0 {
-		t.Fatal("hidden screen remained queued")
-	}
+type fixtureReader struct {
+	*history.Computer
+	svc   conv.Service
+	pages chan any
+	Done  chan struct{}
 }
 
-func TestAgentManageRequestPublishesProtocolMark(t *testing.T) {
-	f := newAPI(t)
-	manager := hub.AgentRef{M: "local", Term: "owner"}
-	if err := f.s.State.Observe(t.Context(), hub.Agent{M: manager.M, Term: manager.Term, Status: "idle"}); err != nil {
-		t.Fatal(err)
+func fixtureStream(f *apiFixture, svc conv.Service) *fixtureReader {
+	r := &fixtureReader{svc: svc, pages: make(chan any, 1024), Done: make(chan struct{})}
+	f.s.Local = r
+	return r
+}
+
+func (r *fixtureReader) OpenStream(context.Context, conv.OpenRequest) (conv.OpenReply, error) {
+	return conv.OpenReply{Stream: &conv.Stream{Key: r.svc.Key}}, nil
+}
+
+func (r *fixtureReader) Read(_ context.Context, p conv.ReadRequest) (conv.Reply, error) {
+	if r.svc.Path == "" {
+		return conv.Reply{Events: []transcript.Event{}}, nil
 	}
-	c := connect(t, f, websocket.CompressionDisabled)
-	send(t, c, map[string]any{"t": "resume", "id": "resume"})
-	for get[string](read(t, c), "t") != "agents.snapshot" {
+	switch p.Mode {
+	case "tail":
+		return r.svc.Tail(p.Budget)
+	case "before":
+		return r.svc.Before(*p.Before, p.Budget)
+	case "since":
+		return r.svc.Since(*p.Cursor, p.Budget)
 	}
-	send(t, c, map[string]any{"t": "agent.manage", "id": "no-manager", "m": "local", "term": "t1", "managed": true})
-	if msg := read(t, c); get[string](msg, "code") != "manager_required" {
-		t.Fatalf("missing manager: %s", msg)
+	return conv.Reply{}, fmt.Errorf("unexpected mode %q", p.Mode)
+}
+func (r *fixtureReader) FetchRequest(_ context.Context, p conv.FetchRequest) (conv.FetchReply, error) {
+	if r.svc.Path == "" {
+		return conv.FetchReply{Text: "fixture content"}, nil
 	}
-	send(t, c, map[string]any{"t": "agent.manage", "id": "unmark-with-manager", "m": "local", "term": "t1", "managed": false, "by": manager})
-	if msg := read(t, c); get[string](msg, "code") != "bad_request" {
-		t.Fatalf("unmark with manager: %s", msg)
-	}
-	for i, managed := range []bool{true, false} {
-		id := fmt.Sprint("manage", i)
-		request := map[string]any{"t": "agent.manage", "id": id, "m": "local", "term": "t1", "managed": managed}
-		if managed {
-			request["by"] = manager
-		}
-		send(t, c, request)
-		ack, delta := false, false
-		for !ack || !delta {
-			msg := read(t, c)
-			if get[string](msg, "t") == "err" {
-				t.Fatal(msg)
+	return r.svc.Fetch(p.Handle, p.Offset, p.Limit, p.EnvelopeBytes)
+}
+func (r *fixtureReader) Push(v any) { r.pages <- v }
+func (r *fixtureReader) Watch(ctx context.Context, _ string, _ transcript.Cursor, _ conv.Clock, send func(any) error, _ ...conv.Budget) error {
+	defer close(r.Done)
+	for {
+		select {
+		case v := <-r.pages:
+			if err := send(v); err != nil {
+				return err
 			}
-			if get[string](msg, "re") == id {
-				ack = true
-			}
-			if get[string](msg, "t") == "agents.delta" {
-				agents := get[[]hub.Agent](msg, "upsert")
-				if len(agents) > 0 && agents[0].Term == "t1" {
-					if (agents[0].Managed != nil) != managed || managed && (agents[0].Managed.By == nil || *agents[0].Managed.By != manager) {
-						t.Fatal(string(msg["upsert"]))
-					}
-					delta = true
-				}
-			}
-		}
-		var n int
-		if err := f.s.Store.DB.QueryRow("SELECT COUNT(*) FROM managed_agents").Scan(&n); err != nil || (n == 1) != managed {
-			t.Fatal(n, err)
-		}
-	}
-	for _, value := range []any{nil, "true", 1} {
-		send(t, c, map[string]any{"t": "agent.manage", "m": "local", "term": "t1", "managed": value})
-		if msg := read(t, c); get[string](msg, "code") != "bad_request" {
-			t.Fatal(msg)
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }
