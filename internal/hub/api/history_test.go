@@ -447,3 +447,23 @@ func TestHistoryOfRemovedAgents(t *testing.T) {
 		t.Errorf("found by the folder as it's shown: %q", got)
 	}
 }
+
+func TestHistoryBoxKeyAlsoOnHost(t *testing.T) {
+	f := newAPI(t)
+	check(t, f.s.Store.InstallBoxes())
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files, f.s.Boxes = computer, computer, &Boxes{}
+	onDisk(t, home, 1, 10)
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "stopped"})
+	f.s.State.BoxAgents("b-1", []hub.Agent{{
+		M: "box:b-1", Term: "a-1", Box: &hub.BoxRef{Box: "b-1", Agent: "a-1"}, Kind: "claude", Name: "Mine", Removed: true,
+		Driver: &hub.Driver{Run: "j", State: "stopped", StartedAt: 1}, Conv: &hub.Conv{Key: "claude/" + sessionID(1)},
+	}})
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "history.query", "id": "h"})
+	rows := get[[]historyRow](until(t, c, "history.page"), "rows")
+	if len(rows) != 2 || rows[1].M != "box:b-1" || rows[1].LastSeenAt != 1 || rows[1].Title != "" || rows[1].Cwd != "" {
+		t.Fatalf("box row took local file metadata: %+v", rows)
+	}
+}

@@ -228,6 +228,9 @@ func written(hosts []historyRow, sessions []history.Session) {
 	}
 	for i := range hosts {
 		r := &hosts[i]
+		if !here(r.M) {
+			continue
+		}
 		if f := at[r.Key]; f != nil {
 			r.LastSeenAt, r.file = f.At, f
 		}
