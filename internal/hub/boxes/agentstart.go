@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
@@ -357,6 +359,15 @@ func mounted(home, folder string) bool {
 	return folder == "/" || slices.ContainsFunc(append([]string{home, "/tmp"}, launch.SystemFolders...), func(root string) bool {
 		return folder == root || strings.HasPrefix(folder, root+"/")
 	})
+}
+
+// ValidFolder says whether text can name the folder of a start, whatever the box has. A bind mount's
+// folder has the budget of the same one on the host.
+func ValidFolder(folder string) bool {
+	odd := func(part string) bool { return part == "" || part == "." || part == ".." }
+	wire, _ := json.Marshal(strings.TrimPrefix(folder, launch.BindDir))
+	return folder == "/" || len(wire)-2 <= 256 && !strings.ContainsFunc(folder, unicode.IsControl) &&
+		!slices.ContainsFunc(strings.Split(strings.TrimPrefix(folder, "/"), "/"), odd)
 }
 
 // agentID begins with the time of creation, and after the newest one's even if

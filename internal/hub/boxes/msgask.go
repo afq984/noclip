@@ -92,6 +92,13 @@ var refusals = []struct {
 	{ErrCallerGone, "not_allowed", "Your run is over or being stopped. Nothing was sent."},
 }
 
+// folderSays is what an agent is told of a folder, by why it can't be used. Any other reason is ErrFolder's.
+var folderSays = map[string]string{
+	"missing":    "There is no folder %s.",
+	"not_folder": "%s isn't a folder.",
+	"no_access":  "The folder %s can't be opened.",
+}
+
 // saved answers for an agent that was started or written to. The app hears of a
 // new one here, as one without a process has nothing else to tell of it.
 func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire.Answer {
@@ -108,6 +115,9 @@ func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire
 func (x *msgServer) fault(me asker, err error) msgwire.Answer {
 	if n, ok := errors.AsType[notAllowed](err); ok {
 		return sayNo(n.code, n.message)
+	}
+	if f, ok := errors.AsType[*FolderError](err); ok && folderSays[f.Why] != "" {
+		return sayNo("bad_request", fmt.Sprintf(folderSays[f.Why], f.Folder)+" Nothing was started.")
 	}
 	for _, r := range refusals {
 		if errors.Is(err, r.err) {

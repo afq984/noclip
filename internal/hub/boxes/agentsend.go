@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/box/launch"
 )
 
 // AgentRequest is a start or a send. Box, Agent and Run say who asks, from a
@@ -231,9 +232,9 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 // A new agent gets its starter's harness, folder and mode, and the model that was
 // chosen for its starter, by the user or by the agent that started that one,
 // unless the starter names another. For Codex the effort chosen with it goes along.
-// In a box it can't have another folder. An agent of another harness gets that one's
-// own model, and its own mode if its starter's is one that asks for nothing, as every
-// mode on the host is (docs/decisions.md).
+// The folder is one that the user could start it in, as the box or the host has it.
+// An agent of another harness gets that one's own model, and its own mode if its
+// starter's is one that asks for nothing, as every mode on the host is (docs/decisions.md).
 func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, rid, sum string) (string, error) {
 	var harness, folder, mode, name string
 	err := m.store.DB.QueryRowContext(ctx, `SELECT s.harness,s.folder,s.mode,`+ShownName+` FROM `+starts+` s
@@ -245,10 +246,19 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 		return "", err
 	}
 	if q.Folder != "" && path.Clean(q.Folder) != folder {
-		if q.Box != "host" {
-			return "", ErrFolder
+		if folder = q.Folder; q.Box != launch.HostID {
+			// The box says first if it's there: what refuses it below may have no reason to tell.
+			open := m.opened(q.Box)
+			if open == nil {
+				return "", ErrNotOpen
+			}
+			if !ValidFolder(folder) {
+				return "", ErrFolder
+			}
+			if _, err := open.look(ctx, inHome(open.home, folder)); err != nil {
+				return "", err
+			}
 		}
-		folder = q.Folder
 	}
 	// The start would refuse it too, but as a fault to try again.
 	if q.Name != "" && !agentwire.ValidName(q.Name) || q.Model != "" && !agentwire.ValidModel(q.Model) {
