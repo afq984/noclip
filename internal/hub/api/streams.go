@@ -127,10 +127,6 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	if replyType == "conv.text" {
 		params["envelopeBytes"] = envelope
 	} else {
-		if x.s.Chat != nil {
-			budget["chatTimes"] = 1
-			envelope += pageChatBudget + 64
-		}
 		budget["envelopeBytes"] = envelope
 		budget["bytes"] = min(budget["bytes"], (64<<10)-envelope)
 	}
@@ -167,12 +163,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 	if id != "" {
 		page["re"], _ = json.Marshal(id)
 	}
-	if times := get[*[2]int64](page, "chatTimes"); times != nil && times[0] != 0 {
-		page["startTime"], _ = json.Marshal(times[0])
-	}
-	delete(page, "chatTimes")
-	delete(page, "peerChat")
-	delete(page, "peerChatMissing")
 	limit := 64 << 10
 	if t == "conv.text" {
 		limit = 20 << 10
@@ -182,24 +172,6 @@ func (x *connection) convReply(id, m, key, t string, page map[string]json.RawMes
 		log.Printf("conversation reply exceeds frame limit: type=%s bytes=%d limit=%d", t, len(b), limit)
 		x.err(id, "too_large")
 		return false
-	}
-	var missing []string
-	if t == "conv.page" || t == "conv.events" {
-		missing = x.pagePeerChat(m, key, page, min(pageChatBudget, limit-len(b)))
-	}
-	// Queue refs before their page so the client can persist both together.
-	// Older clients ignore this frame type and apply the real cursor unchanged.
-	for len(missing) > 0 {
-		n := min(pageChatRefBatch, len(missing))
-		refs := map[string]any{"t": "chat.peerRefs", "m": m, "key": key,
-			"forCursor": get[string](page, "cursor"), "msgs": missing[:n]}
-		if id != "" {
-			refs["forRequest"] = id
-		}
-		if !x.out.push(refs, 2) {
-			return false
-		}
-		missing = missing[n:]
 	}
 	return x.out.push(page, 2)
 }
@@ -243,9 +215,6 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, from, watchKey
 	x.mu.Unlock()
 	go func() {
 		envelope := convEnvelopeBytes("", m, key, "conv.events")
-		if x.s.Chat != nil {
-			envelope += pageChatBudget
-		}
 		params := map[string]any{"key": from, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {

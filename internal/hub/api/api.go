@@ -11,7 +11,6 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -48,7 +47,6 @@ type Server struct {
 	Limits    hub.SendLimits
 	Uploads   *uploads.Store
 	Notify    *notify.Manager
-	Chat      *channel.Service
 	Coords    hub.Coordinators
 	// Local reads this computer's conversations while "local" isn't linked. Nil
 	// for a hub that doesn't.
@@ -246,8 +244,6 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 
 type connection struct {
 	listed       chan struct{} // closed when the last history page asked for is sent
-	chatPaused   bool
-	chatVersion  int64
 	s            *Server
 	c            *websocket.Conn
 	out          *outbound
@@ -457,7 +453,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 	}
-	needsID := t != "ping" && t != "presence" && t != "conv.close" && t != "chat.seen"
+	needsID := t != "ping" && t != "presence" && t != "conv.close"
 	if needsID && id == "" {
 		x.err("", "bad_request")
 		return
@@ -473,7 +469,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		x.ids[id] = true
 	}
-	// A box's address never reaches a handler written for terminals.
 	boxFile := (t == "file.open" || t == "file.ticket") && x.s.listedFile(get[string](req, "m"))
 	if t != "presence" && t != "box.send" && !strings.HasPrefix(t, "conv.") && !boxFile && namesBox(req) {
 		if id != "" {
@@ -481,10 +476,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		}
 		return
 	}
-	m, term := get[string](req, "m"), get[string](req, "term")
-	if x.chatRequest(t, id, m, term, req) {
-		return
-	}
+	m := get[string](req, "m")
 	switch t {
 	case "blob.begin", "blob.query":
 		x.uploadRequest(t, id, req)
@@ -531,7 +523,6 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		if x.boxSends == nil { // a later resume moves this one no more than the others
 			x.boxSends = boxSends
 		}
-		x.resumeChat(req)
 		x.resumed = true
 		x.catchup(x.s.State.Resume)
 		x.mu.Unlock()
@@ -713,7 +704,6 @@ func (x *connection) publisher() {
 // Subscribe-before-read is provided by the publisher's serialized cursor: any
 // state committed during catch-up is included by this read or the next read.
 func (x *connection) catchup(agents func(epoch string, v int64) []any) {
-	x.catchupChat()
 	if len(x.unsent) == 0 {
 		for _, v := range agents(x.epoch, x.av) {
 			x.pushState(v)

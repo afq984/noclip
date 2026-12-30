@@ -14,11 +14,9 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/admin"
 	"github.com/afq984/noclip/internal/hub/api"
-	"github.com/afq984/noclip/internal/hub/approvals"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/machines"
 	"github.com/afq984/noclip/internal/hub/notify"
@@ -45,7 +43,6 @@ import (
 )
 
 type settings struct {
-	HoldDuration                                        time.Duration
 	TailscaleLogins                                     []string
 	CoordinatorArgs                                     []string
 	Machines                                            []machines.Profile
@@ -54,12 +51,11 @@ type settings struct {
 	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	Limits                                              hub.SendLimits
 	Attach                                              blob.Limits
-	Channel                                             channel.Limits
 	Retention                                           store.Retention
 }
 
 func defaults() settings {
-	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Attach: blob.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
+	return settings{PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Attach: blob.DefaultLimits(), Retention: store.DefaultRetention()}
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
@@ -88,7 +84,7 @@ func readSettings(path string, c *settings) error {
 				section = "machines"
 				continue
 			}
-			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[channel]" && line != "[attach]" && line != "[approvals]" {
+			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[attach]" {
 				return errors.New("unsupported settings section")
 			}
 			section = strings.Trim(line, "[]")
@@ -153,29 +149,10 @@ func readSettings(path string, c *settings) error {
 			}
 		default:
 			n, e := strconv.Atoi(v)
-			if e != nil || n < 0 || n == 0 && k != "channel.body_days" || n > 1<<30 {
+			if e != nil || n <= 0 || n > 1<<30 {
 				return errors.New("invalid positive integer setting: " + k)
 			}
 			switch k {
-			case "approvals.hold_s":
-				if n > 600 {
-					return errors.New("approvals.hold_s exceeds ten minutes")
-				}
-				c.HoldDuration = time.Duration(n) * time.Second
-			case "channel.body_bytes":
-				if n > channel.MaxBody {
-					return errors.New("channel.body_bytes exceeds protocol limit")
-				}
-				c.Channel.BodyBytes = n
-			case "channel.unread_per_recipient":
-				if n > 64 {
-					return errors.New("channel.unread_per_recipient exceeds protocol limit")
-				}
-				c.Channel.Unread = n
-			case "channel.sends_per_minute":
-				c.Channel.PerMinute = n
-			case "channel.body_days":
-				c.Channel.BodyDays = min(n, 90)
 			case "attach.image_mib":
 				if n > 10 {
 					return errors.New("image_mib exceeds attachment limit")
@@ -201,8 +178,6 @@ func readSettings(path string, c *settings) error {
 					return errors.New("per_message exceeds attachment limit")
 				}
 				c.Attach.PerMessage = n
-			case "channel.stop_rings_per_turn":
-				c.Channel.StopRingsPerTurn = n
 			case "limits.text_bytes":
 				if n > 16384 {
 					return errors.New("text_bytes exceeds protocol limit")
@@ -513,22 +488,9 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	agentChannel, e := channel.NewWithUploads(ctx, db, cfg.Channel, files)
-	if e != nil {
-		return e
-	}
-	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
-	manager.AgentSocket = channelService.Serve
-	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
 	unstoppable := off != nil // the app can't stop a box
-	approvalService := approvals.New(db, registry, cfg.HoldDuration)
-	approvalService.CheckProcess = manager.ApprovalProcess
-	channelService.Approvals = approvalService
-	registry.ExactGone = approvalService.Gone
-	registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
-	manager.LinkLost = approvalService.LinkLost
-	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService)
+	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files)
 	if e != nil {
 		return e
 	}
@@ -609,24 +571,10 @@ func run() error {
 	bg, stop := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	defer func() {
-		approvalService.ReleaseAgent(nil)
 		stop()
 		workers.Wait()
 	}()
-	workers.Go(func() { manager.Run(bg) })
-	workers.Go(func() { retention(bg, db, files, agentChannel) })
-	workers.Go(func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			web.handler.RefreshChat(bg)
-			select {
-			case <-bg.Done():
-				return
-			case <-t.C:
-			}
-		}
-	})
+	workers.Go(func() { retention(bg, db, files) })
 	workers.Go(func() { web.notify.Run(bg) })
 	errCh := make(chan error, 1)
 	go func() { errCh <- web.server.Serve(web.listener) }()
@@ -654,7 +602,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store, chat *channel.Service) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -679,7 +627,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Auth: authn, Store: db, State: registry, Limits: cfg.Limits, Notify: notifications, Uploads: files, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Auth: authn, Store: db, State: registry, Limits: cfg.Limits, Notify: notifications, Uploads: files, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
 		computer := history.New(home)
 		handler.Local, handler.Files = computer, computer
@@ -730,7 +678,7 @@ func (w *webHub) admin(ctx context.Context, r admin.Request) (any, error) {
 	return nil, errors.New("unknown command")
 }
 
-func retention(ctx context.Context, s *store.Store, files *uploads.Store, agentChannel *channel.Channel) {
+func retention(ctx context.Context, s *store.Store, files *uploads.Store) {
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()
 	hourly := time.NewTicker(time.Hour)
@@ -742,7 +690,6 @@ func retention(ctx context.Context, s *store.Store, files *uploads.Store, agentC
 		case <-ctx.Done():
 			return
 		case <-minute.C:
-			_ = agentChannel.Sweep(ctx)
 			_ = files.Sweep(ctx)
 			s.Checkpoint()
 		case now := <-hourly.C:
