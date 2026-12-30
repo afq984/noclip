@@ -1,5 +1,5 @@
 import "./age.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { driverShown, endedAsking, lostOutcome } from "./driver-word.ts";
 import { mustCatchUp } from "./catch-up.ts";
 import { html, nothing } from "lit";

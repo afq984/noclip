@@ -84,8 +84,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
     if (e.kind === "result") results.set(e.callId, e);
     else if (e.kind === "call") calls.set(e.callId, e);
   /** Whether a call, with its result, may be out of sight: not what was said between the two. */
-  const step = (call: Call) =>
-    !ownRow(call) && !results.get(call.callId)?.channel;
+  const step = (call: Call) => !ownRow(call);
   const hideable = (e: TranscriptEvent) => {
     switch (e.kind) {
       case "thinking":
@@ -94,7 +93,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
         return step(e);
       case "result": {
         const call = calls.get(e.callId);
-        return !e.channel && (!call || step(call));
+        return !call || step(call);
       }
       case "text":
         return !e.toUser && !answered.has(e.id) && remark(e);

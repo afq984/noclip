@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import { encodedBytes } from "../shared/box-budget.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { HubMessage } from "../shared/protocol.ts";
 import {
   homeRelative,

@@ -2,7 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { SignalWatcher } from "@lit-labs/signals";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { Box } from "../shared/protocol.ts";
 import { startsItself } from "../shared/box-status.ts";
 import {

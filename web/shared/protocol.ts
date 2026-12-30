@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition } from "./chat.ts";
+import type { AttachLimits, FileReply, FileRequest, FilePosition } from "./files.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -59,7 +59,6 @@ export interface PlanItem {
  * where the text is cut. */
 export type Proposal = { sum: string } & Clip;
 export interface ToolCall {
-  channel?: ChannelCall;
   callId: string;
   name: string;
   /** noclip's word for the tool, to write where the harness's `name` isn't one to read. What
@@ -140,7 +139,6 @@ type EventBody =
   | ({ kind: "call" } & ToolCall)
   | ({
       kind: "result";
-      channel?: ChannelResult;
       callId: string;
       /** "stopped": the user's Interrupt ended the call. Nobody had refused it. */
       status: "ok" | "error" | "denied" | "stopped" | "running";
@@ -174,7 +172,6 @@ type EventBody =
         | "row-too-large"
         | "row-overflow"
         | "joined-late"
-        | "channel"
         | "hook-prompt"
         /** A view of a box's live messages began partway through one. */
         | "joined-late"
@@ -711,7 +708,7 @@ export interface BackgroundTask {
 }
 /** A command that an ended run started and that still runs; `since` is when it started. */
 export type LeftCommand = { run: string; pid: number; start: number; since: number; command: string; folder?: string };
-export interface Agent extends ChatAgent {
+export interface Agent {
   /** The user took it off the list: History has it, and its page is as it was. Only an ended
    * box or host agent has this. */
   removed?: true;
@@ -819,7 +816,7 @@ export interface Agent extends ChatAgent {
   turnStartedAt?: number;
   settledAt?: number;
   completionSeq: number;
-  line2?: { text: string; src: "dialog" | "step" | "reply" | "chat" };
+  line2?: { text: string; src: "dialog" | "step" | "reply" };
   transcript?: boolean;
   conv?: {
     key: string;
@@ -1096,7 +1093,6 @@ export type SendState = {
 export interface Rules {
   needsYou: boolean;
   finished: boolean;
-  chat?: boolean;
   errors: boolean;
   unreachable: boolean;
   showText: boolean;
@@ -1143,7 +1139,7 @@ export type ErrorCode =
   | "rate_limited"
   | "verification_pending"
   | "verification_required"
-  | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
+  | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
   | "not_supported" | "harness_refused" | "agent_starting" | "busy" | "session_held" | "scan_incomplete" | "scan_failed" | "record_missing"
@@ -1203,7 +1199,7 @@ export type ClientMessage =
   | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
   | { t: "folder.create"; id: string; box: string; folder: string; name: string }
-  | ChatRequest
+  | FileRequest
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
   | {
       t: "box.create";
@@ -1302,7 +1298,6 @@ export type ClientMessage =
       sends?: { since: number };
       /** The highest box.send.state version the app has stored from a push. */
       boxSends?: { since: number };
-      chat?: { since: number };
       presence?: Presence;
     }
   | { t: "ping"; id: string }
@@ -1429,7 +1424,7 @@ export type HubMessage =
   | { t: "change.content"; re: string; latest: number; content: string; comments: string }
   | AskDetail
   | ElsewhereWords
-  | ChatReply
+  | FileReply
   | { t: "hello"; proto: 3; hubId: string; nonce: string; now: number }
   | {
       t: "welcome";

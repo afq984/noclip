@@ -224,8 +224,7 @@ export class LocalData {
     const held =
       pending.filter((p) => p.state === "held" && !p.dismissed).length +
       (boxSends?.messages.filter((m) => !m.state && !m.first && !m.rejected)
-        .length ?? 0) +
-      ((await this.get<unknown[]>("heldChat"))?.length ?? 0);
+        .length ?? 0);
     return [
       drafts ? "your drafts" : "",
       held ? `${held} unsent message${held > 1 ? "s" : ""}` : "",

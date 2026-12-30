@@ -1,5 +1,5 @@
 import type { Agent, LineComment } from "../shared/protocol.ts";
-import { attachmentName, chatDisplay } from "../shared/chat.ts";
+import { attachmentName, displayText } from "../shared/files.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import { boxText } from "./box-send.ts";
 import { boxOf } from "./boxes.ts";
@@ -132,7 +132,7 @@ export function toWire(
   if (!selection) return { ...c, text };
   return takesSelection
     ? { ...c, text, selection }
-    : { ...c, text: `On "${chatDisplay(selection.text)}": ${text}` };
+    : { ...c, text: `On "${displayText(selection.text)}": ${text}` };
 }
 
 /** The box whose changes the cards and comments of a conversation on `machine` are of. One that
@@ -267,7 +267,7 @@ export function tooManyComments(
     if (c.selection)
       total += limits.selection
         ? bytes(c.selection.text)
-        : bytes(`On "${chatDisplay(c.selection.text)}": `);
+        : bytes(`On "${displayText(c.selection.text)}": `);
   }
   return total > limits.bytes;
 }

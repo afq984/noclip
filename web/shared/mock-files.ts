@@ -4,7 +4,7 @@
  * the unit tests, an upload counts as done once it's begun. What a reload of the page would lose,
  * the uploads and the messages that took them, is kept in the tab's storage.
  */
-import type { AttachLimits, ChatReply } from "./chat.ts";
+import type { AttachLimits, FileReply } from "./files.ts";
 import type { SentFile, TranscriptEvent } from "./protocol.ts";
 
 const offered: AttachLimits = { imageBytes: 10 << 20, textBytes: 1 << 20, messageBytes: 20 << 20, perMessage: 10 };
@@ -12,7 +12,7 @@ const offered: AttachLimits = { imageBytes: 10 << 20, textBytes: 1 << 20, messag
 type Kept = { name: string; media: string; bytes: number; width?: number; height?: number };
 type Sent = { m: string; key: string; event: Extract<TranscriptEvent, { kind: "user" }> };
 type Saved = { blobs: Record<string, Kept>; sent: Sent[] };
-type State = Extract<ChatReply, { t: "blob.states" }>["blobs"][number];
+type State = Extract<FileReply, { t: "blob.states" }>["blobs"][number];
 
 const inPage = typeof document !== "undefined";
 const stored = "noclip-mock-files";

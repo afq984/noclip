@@ -7,7 +7,7 @@ import {
   readRecoveryText,
 } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
-import type { FilePlace } from "../shared/chat.ts";
+import type { FilePlace } from "../shared/files.ts";
 import { PushEntry } from "./push-entry.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";

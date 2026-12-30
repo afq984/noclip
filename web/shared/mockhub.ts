@@ -1,4 +1,3 @@
-import { chatFixture } from "./mock-chat.ts";
 import { boxFixtures, simulateBoxes } from "./mock-boxes.ts";
 import { boxPreview } from "./preview.ts";
 import { MockFiles } from "./mock-files.ts";
@@ -9,7 +8,7 @@ import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxStatus as fileBoxStatus } from "./box-status.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
-import type { AttachLimits, ChatMessage, FileContents } from "./chat.ts";
+import type { AttachLimits, FileContents } from "./files.ts";
 import type {
   CommentLimits,
   LineComment,
@@ -136,7 +135,6 @@ export class MockHub {
   pageBytes = boxLimits.page;
   private version = 1;
   private sendVersion = 0;
-  private chatVersion = 0;
   private files = new Map<string, { file: FileContents; content?: string; download?: string; downloadTTL?: number }>();
   /** What welcome offers of comments on lines. Null is a hub that takes none. */
   comments: CommentLimits | null = { bytes: 16384, count: 30, selection: true };
@@ -163,18 +161,7 @@ export class MockHub {
   private fileFetches: string[] = [];
   private fileTickets: string[] = [];
   private fileVersions: { m: string; v: string }[] = [];
-  private chats = new Map<string, { version: number; message: ChatMessage }>();
-  private chatRequests: Extract<ClientMessage, {t: "chat.send"}>[] = [];
-  private refuseNextChat = false;
-  private refuseHistory = false;
-  private refuseConversation = false;
-  private heldWindows: (() => void)[] | undefined;
-
-  private holdChatSwitch = false;
-  private chatSwitchUpdate: (() => void) | undefined;
-  private savedChat: Agent["chat"];
-  private heldPages: Partial<Record<HeldChatReply, (() => void)[]>> = {};
-  private chatCids = new Map<string, string>();
+  private heldPages: Partial<Record<HeldReply, (() => void)[]>> = {};
   private clock = 1794016800000;
   private agents: Agent[];
   private journal: Extract<HubMessage, { t: "agents.delta" }>[] = [];
@@ -183,10 +170,7 @@ export class MockHub {
   private pages: Map<string, Page>;
   pageRows = 0;
   private long: MockLong | undefined;
-  private chatTailStart = 0;
-  private chatHistoryLimit = 50;
   private conversationReads = 0;
-  private historyRequests: Extract<ClientMessage, { t: "chat.history" }>[] = [];
   private cursors = new Map<string, Map<string, number>>();
   private prompts = new Map<
     string,
@@ -235,7 +219,6 @@ export class MockHub {
   private rules = {
     needsYou: true,
     finished: true,
-    chat: true,
     errors: true,
     unreachable: false,
     showText: true,
@@ -262,8 +245,7 @@ export class MockHub {
   restart() {
     // Requests still waiting and replies not yet delivered go with the old process.
     this.waitingSends = [];
-    this.heldWindows &&= [];
-    for (const type in this.heldPages) this.heldPages[type as HeldChatReply] = [];
+    for (const type in this.heldPages) this.heldPages[type as HeldReply] = [];
     this.epoch = `e_fixture_${++this.restarts}`;
     this.version = 1;
     this.journal = [];
@@ -353,15 +335,6 @@ export class MockHub {
           })),
       );
     }
-  }
-  enableChat(on = true) {
-    const { kind, harnessName, capabilities } = this.fixtureAgent("claude");
-    const { builder, chatPage, messages } = chatFixture(this.fixtures.claude, this.clock, { kind, harnessName, capabilities });
-    if (!on) builder.chat = { state: "off", idleWake: false };
-    this.addFixtureAgent(builder);
-    this.pages.set(`${builder.m}/${chatPage.key}`, chatPage);
-    for (const message of messages)
-      this.chats.set(message.msg, { version: ++this.chatVersion, message });
   }
   private addFixtureAgent(agent: Agent) {
     this.agents.push(agent);
@@ -492,152 +465,6 @@ export class MockHub {
     this.delta(agent);
     this.resetPage("local", page.key);
   }
-  prepareChatGap() {
-    const page = this.pages.get("local/claude/builder")!;
-    const result = page.events.find((event) => event.id === "20:0");
-    if (result?.kind === "result") delete result.channel;
-    page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:100:anchor";
-    page.fromStart = true;
-  }
-  prepareChatEarlier() {
-    const page = this.pages.get("local/claude/builder")!;
-    page.events = page.events.filter((e) => ["5:0", "10:0", "20:0", "80:0", "90:0"].includes(e.id));
-    page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:100:anchor";
-    this.pageRows = 2;
-    this.chatHistoryLimit = 2;
-    for (const [i, row] of [...this.chats.values()].entries()) {
-      row.message.createdAt = this.clock + i;
-      if (row.message.delivery.readAt) row.message.delivery = { ...row.message.delivery, readAt: this.clock + i };
-    }
-    page.startTime = this.clock + 3;
-  }
-  prepareChatLong() {
-    const agent = this.agents.find((a) => a.term === "builder")!;
-    agent.chat = { ...agent.chat!, state: "off" };
-    const page = this.pages.get("local/claude/builder")!;
-    page.events = Array.from({ length: 151 }, (_, i) => ({
-      id: `${10 * (i + 1)}:0`, kind: "user", source: "prompt", text: `Long chat fixture ${i + 1}`,
-    }));
-    page.start = "fixture:gen:0";
-    page.cursor = "cursor:fixture:gen:pv:1600:anchor";
-    page.fromStart = true;
-  }
-  failNextHistory() { this.refuseHistory = true; }
-  failConversation() { this.refuseConversation = true; }
-  holdHistoryWindows(hold: boolean) {
-    if (hold) this.heldWindows ??= [];
-    else {
-      const replies = this.heldWindows;
-      this.heldWindows = undefined;
-      replies?.forEach((reply) => reply());
-    }
-  }
-  prepareChatWithoutTranscript() {
-    const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
-    builder.transcript = false;
-    delete builder.conv;
-    for (const row of this.chats.values()) delete row.message.conversation;
-  }
-  prepareRetainedChat() {
-    const older = this.clock - 25 * 60 * 60_000;
-    const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
-    const page = this.pages.get("local/claude/builder")!;
-    const template = this.chats.get("msg_bbbbbbbbbbbbbbbb")!.message;
-    const expired: ChatMessage = {
-      ...template,
-      msg: "msg_expired",
-      seq: 1,
-      createdAt: older,
-      body: "Unread message from yesterday",
-      attachments: [],
-      delivery: { state: "expired", cancellable: false },
-    };
-    delete expired.readConv;
-    const read: ChatMessage = {
-      ...template,
-      msg: "msg_unplaced",
-      seq: 2,
-      createdAt: older + 1,
-      delivery: { state: "read", readAt: older + 2, cancellable: false },
-    };
-    delete read.body;
-    const reply: ChatMessage = {
-      ...read,
-      msg: "msg_autoreply",
-      dir: "in",
-      seq: 3,
-      createdAt: older + 3,
-      body: "Automatic reply without a slot",
-      attachments: [],
-      autoReply: true,
-      replyTo: read.msg,
-    };
-    const newer: ChatMessage[] = Array.from({ length: 65 }, (_, i) => ({
-      ...template,
-      msg: `msg_newer${i}`,
-      dir: "in",
-      seq: i + 4,
-      createdAt: older + 4 + i,
-      body: `Newer message ${i + 1}`,
-      attachments: [],
-    }));
-    this.chats.clear();
-    for (const message of [expired, read, reply, ...newer])
-      this.chats.set(message.msg, { version: ++this.chatVersion, message });
-    delete builder.chatQuestion;
-    page.events = [{ id: "80:0", kind: "text", text: "Current transcript", ts: new Date(this.clock).toISOString() }];
-    page.start = "fixture:gen:80";
-    page.cursor = "cursor:fixture:gen:pv:100:anchor";
-    page.fromStart = true;
-  }
-  prepareScopedUnreadableChat() {
-    this.prepareRetainedChat();
-    const builder = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
-    builder.transcript = false;
-    const row = this.chats.get("msg_newer0")!.message;
-    for (let i = 0; i < 65; i++)
-      this.chatMessage({
-        ...row, msg: `msg_unrelated${i}`, createdAt: this.clock + i,
-        conversation: "claude/other", body: `Unrelated conversation ${i + 1}`,
-      }, undefined, undefined, false);
-  }
-  prepareEmptyLiveChat() {
-    this.prepareRetainedChat();
-    this.chatHistoryLimit = 15;
-    this.replayChatTranscript([], [], { start: 80 });
-  }
-  prepareUndatedChat(count: number) {
-    const template = { ...this.chats.get("msg_bbbbbbbbbbbbbbbb")!.message };
-    delete template.slot;
-    delete template.readConv;
-    this.chats.clear();
-    this.pageRows = 2;
-    const rows: ChatMessage[] = Array.from({ length: count }, (_, i) => ({
-      ...template, msg: `msg_undated${i+1}`, seq: i+1, dir: "in",
-      createdAt: this.clock + i, attachments: [],
-      body: i >= count - 5 ? "Long undated message " + "x".repeat(15 << 10) : "Earlier undated message",
-      delivery: { state: "read", cancellable: false },
-    }));
-    this.replayChatTranscript([
-      { id: "10:0", kind: "text", text: "First transcript event" },
-      { id: "30:0", kind: "text", text: "Earlier transcript event" },
-      { id: "50:0", kind: "text", text: "Earlier transcript step" },
-      { id: "90:0", kind: "text", text: "Undated transcript event" },
-      { id: "100:0", kind: "text", text: "Last transcript event" },
-    ], rows, { start: 0, storedOnly: true });
-  }
-  chatReadiness(stage: "connecting" | "unrefreshed" | "ready") {
-    const agent = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
-    const machine = this.fixtures.agents.machines.find((m) => m.m === "local")!;
-    if (agent.chat) this.savedChat = agent.chat;
-    machine.state = stage === "connecting" ? "connecting" : "up";
-    agent.stale = stage === "connecting";
-    if (stage === "unrefreshed") delete agent.chat;
-    if (stage === "ready" && this.savedChat) agent.chat = this.savedChat;
-    this.delta(agent, [machine]);
-  }
   /** The hub's link to a machine comes or goes. Going, it ends the watches without a word. */
   setMachine(m: string, state: "up" | "connecting" | "down") {
     const machine = this.fixtures.agents.machines.find((entry) => entry.m === m)!;
@@ -647,22 +474,7 @@ export class MockHub {
         for (const watch of c.watches) if (watch.startsWith(`${m}/`)) c.watches.delete(watch);
     this.agentDelta({ upsert: [], machines: [machine] });
   }
-  setChatIdleWake(idleWake: boolean) {
-    const a = this.agents.find((a) => a.m === "local" && a.term === "builder")!;
-    a.chat = { ...a.chat!, idleWake };
-    this.delta(a);
-  }
-  failNextChat() {
-    this.refuseNextChat = true;
-  }
-  holdChatSwitchUpdates(hold: boolean) {
-    this.holdChatSwitch = hold;
-    if (!hold) {
-      this.chatSwitchUpdate?.();
-      this.chatSwitchUpdate = undefined;
-    }
-  }
-  holdPageReplies(type: HeldChatReply, hold: boolean) {
+  holdPageReplies(type: HeldReply, hold: boolean) {
     if (hold) {
       this.heldPages[type] ??= [];
     } else {
@@ -671,57 +483,14 @@ export class MockHub {
       replies?.forEach((reply) => reply());
     }
   }
-  advanceChatTail() {
-    const page = this.pages.get("local/claude/builder")!;
-    const call = page.events.find((e) => e.id === "10:0")!;
-    const result = page.events.find((e) => e.id === "20:0")!;
-    page.events = [
-      ...page.events.filter((event) => event !== call && event !== result),
-      { id: "200:0", kind: "text", text: "An ordinary event in the gap" },
-      { ...call, id: "210:0" },
-      { ...result, id: "220:0" },
-      { id: "300:0", kind: "text", text: "The new tail" },
-    ];
-    page.cursor = "cursor:fixture:gen:pv:400:anchor";
-    this.chatTailStart = 300;
-    const row = this.chats.get("msg_aaaaaaaaaaaaaaaa")!;
-    this.chatMessage({ ...row.message, slot: { key: "claude/builder", event: "219:0" } });
-  }
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], bounds?: ChatReplayBounds) {
-    const page = this.pages.get("local/claude/builder");
-    if (!page) throw new Error("Chat fixture is missing");
+  replayTranscript(events: TranscriptEvent[], start: number) {
+    const page = this.pages.get("box:host/claude/a-2-idle")!;
     page.events = events;
-    const end = Math.max(bounds?.start ?? 0, ...events.map((event) => Number(event.id.split(":")[0]))) + 1;
-    page.start = `fixture:gen:${bounds?.start ?? 0}`;
-    if (bounds) {
-      page.fromStart = bounds.start === 0;
-      if (bounds.since === undefined) delete page.startTime;
-      else page.startTime = bounds.since;
-    }
+    const end = Math.max(start, ...events.map((event) => Number(event.id.split(":")[0]))) + 1;
+    page.start = `fixture:gen:${start}`;
+    page.fromStart = start === 0;
     page.cursor = `cursor:fixture:gen:pv:${end}:anchor`;
-    for (const message of messages) this.chatMessage(message, undefined, undefined, !bounds?.storedOnly);
-    this.resetPage("local", "claude/builder");
-  }
-  appendChatEvents(events: TranscriptEvent[]) {
-    const page = this.pages.get("local/claude/builder")!;
-    page.events.push(...events);
-    const end = Number(page.events.at(-1)!.id.split(":")[0]) + 1;
-    page.cursor = `cursor:fixture:gen:pv:${end}:anchor`;
-    for (const client of this.clients)
-      if (client.watches.has("local/claude/builder"))
-        this.emit(client, { t: "conv.events", m: "local", key: page.key, events, cursor: page.cursor });
-  }
-  appendChat(message: ChatMessage) { this.chatMessage(message); }
-  private chatMessage(message: ChatMessage, client?: MockTransport, re?: string, publish = true) {
-    const version = ++this.chatVersion;
-    const agent = this.agents.find((a) => agentID(a) === message.peer.addr);
-    const conversation = message.conversation ?? message.slot?.key ?? message.readConv ??
-      message.senderConv ?? this.chats.get(message.msg)?.message.conversation ?? agent?.conv?.key;
-    message = { ...message, ...(conversation ? { conversation } : {}), version };
-    this.chats.set(message.msg, { version, message });
-    if (!publish) return;
-    if (client && re) this.emit(client, { t: "chat.msg", re, version, msg: message });
-    for (const d of this.clients) if (d.resumed) this.emit(d, { t: "chat.msg", version, msg: message });
+    this.resetPage(page.m, page.key);
   }
   transport(device = "dev_phone"): MockTransport {
     const t = new MockTransport(this, device);
@@ -761,14 +530,12 @@ export class MockHub {
     return clone({
       conversationReads: this.conversationReads,
       earlierReads: this.long?.asked ?? 0,
-      historyRequests: this.historyRequests,
       fileOpens: this.fileOpens,
       fileFetches: this.fileFetches,
       fileTickets: this.fileTickets,
       fileVersions: this.fileVersions,
       stopKeys: this.boxes.stopKeys,
       agents: this.agents,
-      chatRequests: this.chatRequests,
       sends: [...this.sends.values()].map((x) => ({
         device: x.device,
         request: x.request,
@@ -785,7 +552,7 @@ export class MockHub {
   }
   private emit(c: MockTransport, m: HubMessage) {
     const message = clone(m);
-    const held = m.t === "conv.page" || m.t === "chat.page" || m.t === "chat.msg" || m.t === "box.send.state" && !m.re
+    const held = m.t === "conv.page" || m.t === "box.send.state" && !m.re
       ? this.heldPages[m.t]
       : undefined;
     if (held) held.push(() => c.emit(message));
@@ -1272,10 +1039,6 @@ export class MockHub {
           ? this.journal.filter((d) => d.v > q.agents!.v) : undefined;
         if (owed && encodedBytes(owed) <= encodedBytes(snapshot)) for (const d of owed) this.emit(c, d);
         else for (const page of snapshotPages(snapshot, this.pageBytes)) this.emit(c, page);
-        const version = q.chat?.since ?? this.chatVersion;
-        if (this.chatVersion || q.chat) this.emit(c, { t: "chat.ready", since: version });
-        for (const chat of this.chats.values()) if (chat.version > version)
-          this.emit(c, { t: "chat.msg", version: chat.version, msg: chat.message });
         const after = (box: boolean, since: number) => [...this.sends.values()]
           .filter((r) => r.device === c.device && isBoxTarget(r.request.m) === box && r.state.version > since)
           .sort((a, b) => a.state.version - b.state.version);
@@ -1324,120 +1087,6 @@ export class MockHub {
         this.emit(c,{ t: "blob.ready", re: q.id, blob, put: "/v1/blob/" + blob + "?u=fixture" });
         break;
       }
-      case "chat.set": {
-        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (!a?.chat || a.chat.state === "unavailable") { err("chat_unavailable"); break; }
-        const chat = a.chat;
-        const update = () => {
-          a.chat = { ...chat, state: q.on ? "on" : "off", ...(q.on ? { since: this.clock } : {}) };
-          this.delta(a);
-        };
-        this.emit(c, { t: "ok", re: q.id });
-        if (this.holdChatSwitch) this.chatSwitchUpdate = update;
-        else update();
-        break;
-      }
-      case "chat.get": {
-        const msgs = q.msgs.flatMap((id) => {
-          const row = this.chats.get(id);
-          return row ? [{ ...row.message, version: row.version }] : [];
-        });
-        this.emit(c, { t: "chat.page", re: q.id, msgs, more: false });
-        break;
-      }
-      case "chat.history": {
-        this.historyRequests.push(q);
-        if (q.window && this.refuseHistory) {
-          this.refuseHistory = false;
-          err("internal");
-          break;
-        }
-        const atTail = (m: ChatMessage) => m.dir === "out" && m.delivery.state !== "read";
-        const rows = [...this.chats.values()].filter(({ message: m }) =>
-          m.peer.addr === `${q.m}/${q.term}`,
-        ).sort((a,b) => b.message.createdAt - a.message.createdAt || b.message.seq - a.message.seq);
-        const index = q.before ? rows.findIndex(({ message }) => message.msg === q.before) : -1;
-        const window = q.window;
-        const scope = window?.conv ?? q.conv;
-        const scoped = ({ message: m }: { message: ChatMessage }) =>
-          (scope === undefined || (m.conversation ?? "") === scope) &&
-          (q.tail ? atTail(m) : !(atTail(m) && q.skipTails?.includes(m.conversation ?? "")));
-        const available = rows.slice(index + 1).filter(scoped);
-        const timed = window && (window.fromStart || window.since !== undefined);
-        const relevant = timed ? rows.filter(scoped).filter(({ message: m }) => {
-          const offset = Number(m.slot?.event.split(":")[0]);
-          return window.fromStart || m.createdAt >= (window.since ?? Infinity) ||
-             (m.dir === "out" && (m.delivery.readAt ?? 0) >= (window.since ?? Infinity)) ||
-             (m.slot?.key === window.conv && offset >= window.start && offset < window.end);
-        }) : [];
-        const lower = timed ? (relevant.at(-1)?.message.createdAt ?? Infinity) : -Infinity;
-        const page = available.filter(({ message }) => message.createdAt >= lower);
-        const limit = Math.min(q.limit || 50, this.chatHistoryLimit);
-        const msgs: ChatMessage[] = [];
-        let size = 2;
-        const encoder = new TextEncoder();
-        for (const {message, version} of page.slice(0, limit)) {
-          const row = { ...message, version };
-          size += encoder.encode(JSON.stringify(row)).length + 1;
-          if (msgs.length && size >= (60 << 10)) break;
-          msgs.push(row);
-        }
-        const reply = () => this.emit(c, { t: "chat.page", re: q.id, msgs, more: available.length > msgs.length,
-          ...(window && msgs.length === Math.min(page.length, limit) && (!timed || page.length <= limit) ? { bounded: true } : {}) });
-        if (window && this.heldWindows) this.heldWindows.push(reply);
-        else reply();
-        break;
-      }
-      case "chat.send": {
-        this.chatRequests.push(q);
-        if (this.refuseNextChat) {
-          this.refuseNextChat = false;
-          err("rate_limited");
-          break;
-        }
-        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (a?.chat?.state !== "on") { err("chat_off"); break; }
-        const existing = this.chatCids.get(q.cid);
-        if (existing && this.chats.has(existing)) {
-          const data = this.chats.get(existing)!;
-          this.emit(c, { t: "chat.msg", re: q.id, version: data.version, msg: data.message });
-          break;
-        }
-        const msg = `msg_${(`fixture${this.chatVersion}`).padEnd(16,"a")}`;
-        this.chatCids.set(q.cid,msg);
-        this.chatMessage({
-          msg, thread: "thr_aaaaaaaaaaaaaaaa", seq: this.chatVersion, dir: "out",
-          peer: { addr: agentID(a), label: a.name }, createdAt: this.clock, body: q.body,
-          attachments: [], awaitsReply: false, autoReply: false, delivery: { state: "queued", cancellable: true },
-        }, c, q.id);
-        this.delta(a);
-        break;
-      }
-      case "chat.answer": {
-        const row = this.chats.get(q.msg)?.message;
-        if (row?.question?.state !== "open") { err("too_late"); break; }
-        const answer = { to: row.msg, picks: q.picks, labels: q.picks.map((i) => row.question!.options?.[i]?.label ?? ""),
-          ...(q.text ? { text: q.text } : {}), by: { device: c.device, name: "This phone" }, at: this.clock };
-        this.chatMessage({ ...row, question: { ...row.question, state: "answered", answer } });
-        const a = this.agents.find((a) => agentID(a) === row.peer.addr);
-        if (a) { delete a.chatQuestion; this.delta(a); }
-        const { question: _, ...answered } = row;
-        this.chatMessage({ ...answered, msg: "msg_ffffffffffffffff", dir: "out", body: q.text || answer.labels.join(", "),
-          replyTo: row.msg, answer, awaitsReply: false,
-          delivery: { state: "queued", cancellable: true } }, c,q.id);
-        break;
-      }
-      case "chat.cancel": {
-        const m = this.chats.get(q.msg)?.message;
-        if (!m?.delivery.cancellable) { err("too_late"); break; }
-        this.chatMessage({ ...m, delivery: { state: "cancelled", cancellable: false } }, c, q.id);
-        break;
-      }
-      case "chat.seen": {
-        const a = this.agents.find((a) => a.m === q.m && a.term === q.term);
-        if (a?.unreadChat) { a.unreadChat = 0; this.delta(a); }
-        break;
-      }
       case "presence":
         c.presence = q;
         c.presenceAt = this.clock;
@@ -1450,10 +1099,6 @@ export class MockHub {
       case "conv.more":
       case "conv.before": {
         this.conversationReads++;
-        if (q.t === "conv.open" && this.refuseConversation) {
-          err("coordinator");
-          break;
-        }
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
         const away = !isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up";
         // As the hub does: it reads nothing from a machine it has no link to, but for this
@@ -1490,29 +1135,19 @@ export class MockHub {
             (e) =>
               Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
           );
-        const gapTail = this.chatTailStart > 0 && key === "claude/builder" &&
-          q.t === "conv.open" && !q.cursor;
-        if (gapTail) events = events.filter(
-          (event) => Number(event.id.split(":")[0]) >= this.chatTailStart,
-        );
         const previousPrompt = events.findLast(
           (e) => e.kind === "user" && e.source === "prompt",
         )?.id;
         if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
           events = events.slice(-this.pageRows);
-        const start = gapTail
-          ? `fixture:gen:${this.chatTailStart}`
-          : this.pageRows && events.length
+        const start = this.pageRows && events.length
           ? `${p.start.split(":").slice(0, -1).join(":")}:${events[0]!.id.split(":")[0]}`
           : p.start;
         const reply: Extract<HubMessage, { t: "conv.page" }> = {
           ...clone(p),
           start,
           ...(p.startTime && q.t === "conv.before" ? { startTime: this.clock + (events[0]?.id === "5:0" ? 0 : 1) } : {}),
-          fromStart: gapTail ? false : this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
-          ...((this.chatTailStart || this.pageRows) && q.t === "conv.before" && key === "claude/builder"
-            ? { cursor: `cursor:fixture:gen:pv:${q.before.split(":").at(-1)}:anchor` }
-            : {}),
+          fromStart: this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
           m: q.m,
           t: "conv.page",
           re,
@@ -2388,9 +2023,8 @@ export function scrollConversation(page: Page, growing = false): Page {
   };
 }
 
-type ChatReplayBounds = { start: number; since?: number; storedOnly?: boolean };
 /** `box.send.state` holds pushes alone, so a reply can overtake them as it can on the hub. */
-type HeldChatReply = "conv.page" | "chat.page" | "chat.msg" | "box.send.state";
+type HeldReply = "conv.page" | "box.send.state";
 
 type JoinedMessage = Pick<Extract<TranscriptEvent, { kind: "user" }>, "uid" | "text" | "from">;
 
@@ -2409,17 +2043,7 @@ export interface MockControl {
   answerFiles(when: "now" | "late" | "never"): void;
   setFetch(handle: string, key: string, text: string): void;
   startFreshConversation(kind: "claude" | "codex", prompt: string): void;
-  chatReadiness(stage: "connecting" | "unrefreshed" | "ready"): void;
-  setChatIdleWake(idleWake: boolean): void;
-  failNextChat(): void;
-  holdChatSwitchUpdates(hold: boolean): void;
-  holdPageReplies(type: HeldChatReply, hold: boolean): void;
-  failNextHistory(): void;
-  holdHistoryWindows(hold: boolean): void;
-  advanceChatTail(): void;
-  appendChat(message: ChatMessage): void;
-  replayChatTranscript(events: TranscriptEvent[], messages: ChatMessage[], bounds?: ChatReplayBounds): void;
-  appendChatEvents(events: TranscriptEvent[]): void;
+  holdPageReplies(type: HeldReply, hold: boolean): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
   appendEvents(m: string, key: string, events: TranscriptEvent[]): void;
@@ -2554,7 +2178,6 @@ export async function createMockTransport(): Promise<Transport> {
       Object.assign(agent, antigravity);
       agent.agyMode = "plain";
       delete agent.conv;
-      agent.chat = { state: "unavailable", reason: "agy_chat", idleWake: false };
     }
   }
   const hub = new MockHub(fixtures);
@@ -2569,23 +2192,6 @@ export async function createMockTransport(): Promise<Transport> {
   hub.restoreSent();
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
-  if (["chat", "chat-gap", "chat-earlier", "chat-no-transcript", "chat-retained", "chat-long-toggle", "chat-open-fails", "chat-no-transcript-paged", "chat-unreadable-scoped", "chat-empty-live"].includes(scenario ?? "")) hub.enableChat();
-  if (scenario === "chat-gap") hub.prepareChatGap();
-  if (scenario === "chat-earlier") hub.prepareChatEarlier();
-  if (scenario === "chat-no-transcript") hub.prepareChatWithoutTranscript();
-  if (scenario === "chat-retained") hub.prepareRetainedChat();
-  if (scenario === "chat-unreadable-scoped") hub.prepareScopedUnreadableChat();
-  if (scenario === "chat-empty-live") hub.prepareEmptyLiveChat();
-  if (scenario === "chat-undated-short" || scenario === "chat-undated-full") {
-    hub.enableChat();
-    hub.prepareUndatedChat(scenario === "chat-undated-short" ? 5 : 52);
-  }
-  if (scenario === "chat-long-toggle") hub.prepareChatLong();
-  if (scenario === "chat-open-fails") hub.failConversation();
-  if (scenario === "chat-no-transcript-paged") {
-    hub.prepareRetainedChat();
-    hub.prepareChatWithoutTranscript();
-  }
   if (scenario === "exact-bash") {
     const input = exactBashFixture.input!;
     hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },
@@ -2623,17 +2229,7 @@ export async function createMockTransport(): Promise<Transport> {
     answerFiles: (when) => hub.answerFiles(when),
     setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
     startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
-    chatReadiness: (stage) => hub.chatReadiness(stage),
-    setChatIdleWake: (idleWake) => hub.setChatIdleWake(idleWake),
-    failNextChat: () => hub.failNextChat(),
-    failNextHistory: () => hub.failNextHistory(),
-    holdHistoryWindows: (hold) => hub.holdHistoryWindows(hold),
-    holdChatSwitchUpdates: (hold) => hub.holdChatSwitchUpdates(hold),
     holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),
-    advanceChatTail: () => hub.advanceChatTail(),
-    appendChat: (message) => hub.appendChat(message),
-    replayChatTranscript: (events, messages, bounds) => hub.replayChatTranscript(events, messages, bounds),
-    appendChatEvents: (events) => hub.appendChatEvents(events),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text, from) => {
       hub.append(m, key, text, undefined, undefined, undefined, from);

@@ -81,16 +81,16 @@ async function setup(
 
 test("a page cached under the older cursor is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
+  hub.boxes.load("host-mixed");
   const storage = new Map<string, unknown>();
-  const cacheKey = "page:local/claude/builder";
+  const cacheKey = "page:box:host/claude/a-2-idle";
   const cached = () => storage.get(cacheKey) as Page | undefined;
   const sent: string[] = [];
   async function start() {
     const model = new HubStore();
     const transport = hub.transport();
     const send = transport.send.bind(transport);
-    model.route = "/a/local/builder";
+    model.route = "/a/box:host/a-2-idle";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
       return true;
@@ -105,13 +105,12 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
     await settle();
     return model;
   }
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [
       { id: "10:0", kind: "text", text: "Cached event" },
       { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
     ],
-    [],
-    { start: 0 },
+    0,
   );
   (await start()).dispose();
   const old = cached()!;
@@ -122,10 +121,9 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
     cursor: "c2:fixture:gen:pv:identity1:100:anchor",
   });
 
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [{ id: "300:0", kind: "text", text: "Fresh tail" }],
-    [],
-    { start: 300 },
+    300,
   );
   const model = await start();
   const page = model.page!;
@@ -147,13 +145,13 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
 
 test("a page cached under another parser version is replaced by the fresh tail", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
+  hub.boxes.load("host-mixed");
   const storage = new Map<string, unknown>();
-  const cacheKey = "page:local/claude/builder";
+  const cacheKey = "page:box:host/claude/a-2-idle";
   const cached = () => storage.get(cacheKey) as Page | undefined;
   async function start() {
     const model = new HubStore();
-    model.route = "/a/local/builder";
+    model.route = "/a/box:host/a-2-idle";
     model.storage.set = async (key, data) => {
       storage.set(key, structuredClone(data));
       return true;
@@ -164,13 +162,12 @@ test("a page cached under another parser version is replaced by the fresh tail",
     await settle();
     return model;
   }
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [
       { id: "10:0", kind: "text", text: "Cached event" },
       { id: "50:0", kind: "user", source: "prompt", text: "Cached prompt" },
     ],
-    [],
-    { start: 0 },
+    0,
   );
   (await start()).dispose();
   const old = cached()!;
@@ -183,10 +180,9 @@ test("a page cached under another parser version is replaced by the fresh tail",
     cursor: `c3:fixture:gen:${pv}:301:anchor`,
   });
 
-  hub.replayChatTranscript(
+  hub.replayTranscript(
     [{ id: "300:0", kind: "text", text: "Fresh tail" }],
-    [],
-    { start: 300 },
+    300,
   );
   const page = (await start()).page!;
   assert.deepEqual(
@@ -202,14 +198,12 @@ test("a page cached under another parser version is replaced by the fresh tail",
 
 test("an earlier page read by another parser version is dropped", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);
     const tail = model.page!;
@@ -2764,7 +2758,7 @@ test("emptied background work is held a second, and takes only itself away", asy
   assert.deepEqual(model.agents[0]!.background, { agents: 2 });
   // A change that comes by no upsert of the agent.
   model.agents = [
-    { ...model.agents[0]!, line2: { text: "since", src: "chat" } },
+    { ...model.agents[0]!, line2: { text: "since", src: "reply" } },
   ];
   t.mock.timers.tick(1_000);
   assert.equal(model.agents[0]!.background, undefined);
@@ -2903,14 +2897,12 @@ test("connected, a message that couldn't be saved behind one unanswered isn't to
 
 test("a refusal of an earlier page says nothing once that page is replaced", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);
     const tail = model.page!;
@@ -2934,14 +2926,12 @@ test("a refusal of an earlier page says nothing once that page is replaced", asy
 
 test("a read with no follow-ups stops at a page of nothing but steps", async (t) => {
   const hub = new MockHub(fixtures);
-  hub.enableChat(false);
-  hub.replayChatTranscript([{ id: "300:0", kind: "text", text: "Tail" }], [], {
-    start: 300,
-  });
+  hub.boxes.load("host-mixed");
+  hub.replayTranscript([{ id: "300:0", kind: "text", text: "Tail" }], 300);
   const model = new HubStore();
   const transport = hub.transport();
   const send = transport.send.bind(transport);
-  model.route = "/a/local/builder";
+  model.route = "/a/box:host/a-2-idle";
   let asked = 0;
   transport.send = (q) => {
     if (q.t !== "conv.before") return send(q);

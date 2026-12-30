@@ -2,7 +2,7 @@ import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { boxLimits, encodedBytes } from "../shared/box-budget.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { Box } from "../shared/protocol.ts";
 import {
   homeRelative,

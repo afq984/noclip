@@ -6,7 +6,7 @@ import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { uuid4 } from "../shared/uuid.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import type {
   ChangeContent,

@@ -1,4 +1,4 @@
-import type { FilePosition } from "../shared/chat.ts";
+import type { FilePosition } from "../shared/files.ts";
 
 export interface FileOccurrence {
   start: number;
@@ -337,18 +337,6 @@ export function closesFileFence(
   next: ReturnType<typeof readFileFence>,
 ) {
   return next?.mark.startsWith(fence) && !next.rest.trim();
-}
-
-export async function fileOccurrenceDigest({
-  start,
-  end,
-  target,
-}: FileOccurrence) {
-  const bytes = new TextEncoder().encode(`${start}:${end}:${target}`);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 // Keep this bounded scanner in step with internal/filelink/markdown.go. Code

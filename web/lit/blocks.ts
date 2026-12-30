@@ -34,10 +34,7 @@ export function blocks(
       // What can't be shown for what it is stays out until ⋯ asks for it: a record noclip
       // doesn't know, and a result whose call isn't loaded.
       model.recordsShown ||
-      !(
-        e.kind === "unknown" ||
-        (e.kind === "result" && !e.channel && !loaded.has(e.callId))
-      ),
+      !(e.kind === "unknown" || (e.kind === "result" && !loaded.has(e.callId))),
   );
   let places: Map<string, number> | undefined;
   /** What Copy takes under the answer that ends with this text: what stands above it on screen.
@@ -50,10 +47,7 @@ export function blocks(
         return e.kind === "result" && e.presented ? "other" : "none";
       // One sent while the turn went on has a Copy of its own, which ends the answer's.
       if (e.kind === "text") return e.toUser ? "other" : "text";
-      return (e.kind === "thinking" && model.thinkingHidden) ||
-        (e.kind === "notice" && e.code === "channel")
-        ? "none"
-        : "other";
+      return e.kind === "thinking" && model.thinkingHidden ? "none" : "other";
     });
     return { parts, partly: open && first && earlier };
   };

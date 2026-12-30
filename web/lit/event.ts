@@ -14,7 +14,7 @@ import type {
   TranscriptEvent,
 } from "../shared/protocol.ts";
 import { markdown } from "./markdown-view.ts";
-import { textMarkdown } from "./chat-markdown.ts";
+import { textMarkdown } from "./text-markdown.ts";
 import { beginsCleared } from "./clear.ts";
 import { clearedLine } from "./clear-view.ts";
 import { openAgentFile, inBox } from "./host-file.ts";
@@ -1079,7 +1079,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
         body = this.report(e);
         break;
       case "notice": {
-        if (e.code === "channel" || e.code === "left-out") return nothing;
+        if (e.code === "left-out") return nothing;
         if (e.code === "failed") {
           body = this.failed(e);
           break;

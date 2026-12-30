@@ -15,10 +15,7 @@ export const ownRow = (event: TranscriptEvent) =>
   (event.tool === "proposal" || event.tool === "question");
 
 /** The same consecutive step groups drive rendering and unmeasured heights. */
-export function groupEvents(
-  events: TranscriptEvent[],
-  split?: (event: TranscriptEvent) => boolean,
-): TranscriptEvent[][] {
+export function groupEvents(events: TranscriptEvent[]): TranscriptEvent[][] {
   const chunks: TranscriptEvent[][] = [];
   // A plan or a question is never one of a number of steps, and has its result wherever that
   // came.
@@ -37,7 +34,6 @@ export function groupEvents(
         alone.set(call.callId, chunk);
   };
   for (const event of events) {
-    if (event.kind === "notice" && event.code === "channel") continue;
     if (event.kind === "call" && ownRow(event)) {
       const chunk: TranscriptEvent[] = [event];
       alone.set(event.callId, chunk);
@@ -53,11 +49,9 @@ export function groupEvents(
     const previous = chunks.at(-1);
     if (
       isStep(event) &&
-      !split?.(event) &&
       previous &&
       !ended.has(previous) &&
       isStep(previous[0]!) &&
-      !split?.(previous[0]!) &&
       !ownRow(previous[0]!)
     )
       previous.push(event);

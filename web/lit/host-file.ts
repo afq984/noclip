@@ -1,5 +1,5 @@
 /** Files named in an agent’s conversation. */
-import type { FileContents, FilePlace } from "../shared/chat.ts";
+import type { FileContents, FilePlace } from "../shared/files.ts";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import type { Box } from "../shared/protocol.ts";

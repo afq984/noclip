@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import type { ChangeSummary, HubMessage } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";
 import { fromAgent } from "./change-card.ts";

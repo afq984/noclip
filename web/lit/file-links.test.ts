@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { FilePosition } from "../shared/chat.ts";
+import type { FilePosition } from "../shared/files.ts";
 import { parseFileTarget, scanFileMarkdown } from "./file-links.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";

@@ -1,52 +1,14 @@
 import { html } from "lit";
-import { until } from "lit/directives/until.js";
-import type { FileLink } from "../shared/chat.ts";
 import type { TextLink } from "../shared/protocol.ts";
-import {
-  fileOccurrenceDigest,
-  parseFileTarget,
-  scanFileMarkdown,
-  type FileOccurrence,
-} from "./file-links.ts";
+import { scanFileMarkdown, type FileOccurrence } from "./file-links.ts";
 import { atDesk } from "./enter.ts";
 import { markdownBlocks, spans } from "./markdown-view.ts";
 import {
-  MAX_MARKDOWN_TABLE_CELLS,
   parseInline,
   parseMarkdown,
   spansText,
   type MdSpan,
 } from "./markdown.ts";
-
-const chatOptions = {
-  breaks: true,
-  chat: true,
-  maxTableCells: MAX_MARKDOWN_TABLE_CELLS,
-};
-
-type OpenFile = (link: FileLink, trigger: HTMLElement) => void;
-
-const verified = new WeakMap<
-  FileLink,
-  { source: string; matches: boolean | Promise<boolean> }
->();
-
-function verifiedOccurrence(record: FileLink, link: FileOccurrence) {
-  const source = `${link.start}:${link.end}:${link.target}`;
-  const previous = verified.get(record);
-  if (previous?.source === source) return previous.matches;
-  const matches = fileOccurrenceDigest(link).then(
-    (digest) => record.digest === digest,
-    () => false,
-  );
-  const check: { source: string; matches: boolean | Promise<boolean> } = {
-    source,
-    matches,
-  };
-  verified.set(record, check);
-  void matches.then((valid) => (check.matches = valid));
-  return matches;
-}
 
 // Keep literal private-use characters visibly escaped so neither source text
 // nor a substituted occurrence can leak the renderer's delimiter.
@@ -61,53 +23,6 @@ function labelSpans(link: FileOccurrence) {
     undefined,
     true,
   );
-}
-
-function inertText(link: FileOccurrence) {
-  return `${spansText(labelSpans(link))} (${escapeMarker(link.target)})`;
-}
-
-export function chatMarkdown(
-  source: string,
-  records: FileLink[],
-  open: OpenFile,
-) {
-  const { links, definitions } = scanFileMarkdown(source);
-  if (!links.length && !definitions.length)
-    return markdownBlocks(parseMarkdown(escapeMarker(source), chatOptions));
-  const byOccurrence = new Map(
-    records.map((record) => [record.occurrence, record]),
-  );
-  const renderOccurrence = (link: FileOccurrence, i: number) => {
-    const record = byOccurrence.get(i);
-    const label = spans(labelSpans(link));
-    const fallback = html`${label} (${escapeMarker(link.target)})`;
-    if (!record?.digest || !parseFileTarget(link.target)) return fallback;
-    const show = (valid: boolean) =>
-      valid
-        ? html`<a
-            href="#"
-            @click=${(event: MouseEvent) => {
-              event.preventDefault();
-              open(record, event.currentTarget as HTMLElement);
-            }}
-            ><span class="words">${label}</span></a
-          >`
-        : fallback;
-    const match = verifiedOccurrence(record, link);
-    return typeof match === "boolean"
-      ? show(match)
-      : until(match.then(show), fallback);
-  };
-
-  return markedBlocks(source, links, {
-    removed: definitions,
-    options: chatOptions,
-    show: renderOccurrence,
-    plain: inertText,
-    isLink: (i) => !!byOccurrence.get(i)?.digest,
-    lost: (link) => html`<p>${inertText(link)}</p>`,
-  });
 }
 
 type Marked = {

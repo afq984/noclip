@@ -1,6 +1,6 @@
 import { commentChip } from "./comment-list.ts";
 import { commentsOf } from "./comments.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";

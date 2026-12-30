@@ -4,7 +4,7 @@ import { SignalWatcher } from "@lit-labs/signals";
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import type { ImageStub, TextLink } from "../shared/protocol.ts";
 import { fileSize } from "./attachments.ts";

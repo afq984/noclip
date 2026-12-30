@@ -9,7 +9,7 @@ import type { HubStore } from "./model.ts";
 import type { Agent, Box } from "../shared/protocol.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
-import { attachmentName } from "../shared/chat.ts";
+import { attachmentName } from "../shared/files.ts";
 import { asOf, bySince, statusWord, time } from "./presentation.ts";
 import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";

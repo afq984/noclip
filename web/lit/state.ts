@@ -11,7 +11,7 @@ import type {
   Page,
   Rules,
 } from "../shared/protocol.ts";
-import type { FilePlace } from "../shared/chat.ts";
+import type { FilePlace } from "../shared/files.ts";
 import type { Pending, InputNotice } from "./model.ts";
 
 /** What a hub that runs boxes says of them in its welcome. */

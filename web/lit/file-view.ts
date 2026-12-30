@@ -9,7 +9,7 @@ import {
   attachmentName,
   type FileContents,
   type FilePlace,
-} from "../shared/chat.ts";
+} from "../shared/files.ts";
 import { boxMachine } from "../shared/box-address.ts";
 import type { CommentSelection } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
