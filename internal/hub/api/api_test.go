@@ -35,7 +35,7 @@ type apiFixture struct {
 	fake   *hubtest.Fake
 }
 
-func newAPI(t *testing.T) *apiFixture {
+func emptyAPI(t *testing.T) *apiFixture {
 	t.Helper()
 	db := hubtest.Store(t)
 	a := hubtest.Auth(t, db)
@@ -49,9 +49,15 @@ func newAPI(t *testing.T) *apiFixture {
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
+	return &apiFixture{s, server, device, key, fake}
+}
+func newAPI(t *testing.T) *apiFixture {
+	t.Helper()
+	f := emptyAPI(t)
+	st := f.s.State
 	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle",
 		Conv: &hub.Conv{Key: "claude/session"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}})
-	return &apiFixture{s, server, device, key, fake}
+	return f
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
 	t.Helper()

@@ -25,7 +25,7 @@ func boxAgent(box string, i int, ended bool) hub.Agent {
 	return a
 }
 
-// listed is a list of every sort of record: agents in terminals and in boxes,
+// listed is a list of every sort of record: agents in boxes,
 // ended or not, with questions of 3 KiB and names of every length.
 func listed(n int) state.Snapshot {
 	s := state.Snapshot{T: "agents.snapshot", Epoch: "e", V: 7,
@@ -37,8 +37,8 @@ func listed(n int) state.Snapshot {
 		var a hub.Agent
 		switch i % 4 {
 		case 0:
-			a = hub.Agent{M: "local", Term: fmt.Sprint("t", i), Kind: "claude", Title: strings.Repeat("t", i%200),
-				Ask: &hub.Dialog{Question: strings.Repeat("q", 3<<10)}}
+			a = boxAgent(s.Boxes[i%40].Box, i, false)
+			a.Questions = []hub.BoxQuestion{{Kind: "ask", Parts: []hub.QuestionPart{{Question: strings.Repeat("q", 3<<10)}}}}
 		case 1:
 			a = boxAgent(s.Boxes[i%40].Box, i, true)
 		case 2:

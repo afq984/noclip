@@ -543,3 +543,27 @@ func TestBoxSendCopy(t *testing.T) {
 		})
 	}
 }
+
+// A resume pushes just the latest hundred. The app asks for the outstanding
+// messages before that window by their original request IDs.
+func TestBoxSendQueryBeforeResumeWindow(t *testing.T) {
+	f := emptyAPI(t)
+	f.s.Boxes = &Boxes{}
+	m := newBoxMessages(t, f)
+	for i := 1; i <= 102; i++ {
+		m.written(i, int64(i), time.UnixMilli(1))
+	}
+	c, _ := connectWelcome(t, f)
+	send(t, c, map[string]any{"t": "resume", "id": "resume", "boxSends": map[string]any{"since": 0}})
+	for i := 3; i <= 102; i++ {
+		if got := nextState(t, c); got.RID != boxRID(i) || got.Version != int64(i) || got.Re != "" {
+			t.Fatalf("push %d: %+v", i, got)
+		}
+	}
+	send(t, c, map[string]any{"t": "send.query", "id": "query", "rids": []string{boxRID(1), boxRID(2)}})
+	for i := 1; i <= 2; i++ {
+		if got := nextState(t, c); got.RID != boxRID(i) || got.Version != int64(i) || got.Re != "query" || got.State != "sending" {
+			t.Fatalf("reply %d: %+v", i, got)
+		}
+	}
+}
