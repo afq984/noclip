@@ -31,9 +31,9 @@ const keys = [
 ] as const;
 type Key = (typeof keys)[number];
 
-const radios = ["mdbook", "docusaurus", "typed"];
+const radios = ["first", "secondChoice", "typed"];
 const boxes = ["light", "dark", "typed1"];
-const targets = ["head", ...radios, "field0", ...boxes, "field1", "send"];
+
 const fields = ["field0", "field1"];
 /** The option a text field belongs to. */
 const owner: Record<string, string> = {
@@ -46,7 +46,7 @@ interface State {
   q0: string;
   /** The checked boxes of the second question. */
   q1: string[];
-  /** The first question's typed text,. */
+  /** The first question's typed text. */
   text0: string;
   text1: string;
 }
@@ -60,25 +60,26 @@ interface Outcome extends State {
 }
 
 /** The answer the card holds, or undefined while it cannot be sent. */
-function payload(s: State): object | undefined {
+function payload(s: State, multiple: boolean): object | undefined {
   const text0 = s.text0.trim();
   if (s.q0 === "typed" && !text0) return;
   const picks = s.q1.filter((b) => b !== "typed1").map((b) => boxes.indexOf(b));
   const typed = s.q1.includes("typed1");
   const text1 = typed ? s.text1.trim() : "";
-  if ((typed && !text1) || (!picks.length && !text1)) return;
+  if (multiple && ((typed && !text1) || (!picks.length && !text1))) return;
   return {
     answers: [
       s.q0 === "typed"
         ? { q: 0, picks: [], text: text0 }
         : { q: 0, picks: [radios.indexOf(s.q0)] },
-      { q: 1, picks, ...(text1 ? { text: text1 } : {}) },
+      ...(multiple ? [{ q: 1, picks, ...(text1 ? { text: text1 } : {}) }] : []),
     ],
   };
 }
 
 /** The key table, for a fresh press on a focused control of an expanded card. */
 function expected(
+  multiple: boolean,
   target: string,
   key: Key,
   start: State,
@@ -90,7 +91,7 @@ function expected(
   focus?: string;
 } {
   const same = { state: start, sent: [], collapsed: false, hint: false };
-  const send = () => ({ ...same, sent: [payload(start)!] });
+  const send = () => ({ ...same, sent: [payload(start, multiple)!] });
   const collapse = () => ({ ...same, collapsed: true, focus: "head" });
   const choose = (q0: string, focus = q0) => ({
     ...same,
@@ -236,16 +237,23 @@ const sends = (page: Page) =>
 async function setUp(
   page: Page,
 
+  multiple: boolean,
   target: string,
   variant: boolean,
 ): Promise<State> {
   await page.goto(
-    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question-long",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question" +
+      (multiple ? "-long" : ""),
   );
   const card = page.getByTestId("ask-card");
   await expect(card).toBeVisible();
   const state: State = { q0: "", q1: [], text0: "", text1: "" };
-  {
+  if (!multiple) {
+    state.q0 = variant ? "typed" : "secondChoice";
+    state.text0 = "Keep this";
+    await card.getByTestId("ask-text").fill(state.text0);
+    if (!variant) await locate(page, state.q0).click();
+  } else {
     // The variant is the typed answer of the question the control belongs to.
     const second = [...boxes, "field1"].includes(target);
     const blocks = card.locator(".qblock");
@@ -254,8 +262,8 @@ async function setUp(
     await blocks.nth(1).getByTestId("ask-text").fill("Feeds");
     if (!(second && variant))
       await blocks.nth(1).locator("label.opt-pick").click();
-    state.q0 = !second && variant ? "typed" : "docusaurus";
-    if (state.q0 === "docusaurus")
+    state.q0 = !second && variant ? "typed" : "secondChoice";
+    if (state.q0 === "secondChoice")
       await blocks
         .nth(0)
         .getByRole("radio", { name: /Docusaurus/ })
@@ -270,11 +278,12 @@ async function setUp(
 async function press(
   page: Page,
 
+  multiple: boolean,
   target: string,
   key: Key,
   variant: boolean,
 ): Promise<{ got: Outcome; want: Outcome }> {
-  const start = await setUp(page, target, variant);
+  const start = await setUp(page, multiple, target, variant);
   const control = locate(page, target);
   await expect(control).toBeVisible();
   await control.focus();
@@ -282,7 +291,7 @@ async function press(
     await control.evaluate((el: HTMLTextAreaElement) =>
       el.setSelectionRange(el.value.length, el.value.length),
     );
-  const want = expected(target, key, start);
+  const want = expected(multiple, target, key, start);
   // Hold delivery, so the card is read as it was when the key sent.
   await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
   await page.keyboard.press(key);
@@ -328,7 +337,7 @@ async function press(
     hint: seen.hint,
     ...(want.focus ? { focus: seen.focus } : {}),
   };
-  const delivers = payload(want.state);
+  const delivers = payload(want.state, multiple);
   return {
     got,
     want: {
@@ -342,43 +351,57 @@ async function press(
   };
 }
 
-test.describe("keyboard matrix", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-  for (const target of targets)
-    for (const variant of [true, false]) {
-      test(`question card, ${target}, variant ${variant ? "A" : "B"}`, async ({
-        page,
-      }) => {
-        test.setTimeout(180_000);
-        for (const key of keys) {
-          const { got, want } = await press(page, target, key, variant);
-          expect.soft(got, `${key}`).toEqual(want);
-        }
-      });
-    }
-
-  // Nothing Tab reaches on a card is missing from the matrix.
-  test(`question card: every control Tab reaches is in the matrix`, async ({
-    page,
-  }) => {
-    await setUp(page, "head", true);
+for (const multiple of [false, true])
+  test.describe(multiple ? "several questions" : "one question", () => {
+    const targets = [
+      "head",
+      ...radios,
+      "field0",
+      ...(multiple ? [...boxes, "field1"] : []),
+      "send",
+    ];
+    test.use({ viewport: { width: 1440, height: 900 } });
     for (const target of targets)
-      await locate(page, target).evaluate((el) =>
-        el.setAttribute("data-in-matrix", ""),
-      );
-    await page.getByTestId("ask-card").locator(".ask-head").focus();
-    for (let i = 0; i < 30; i++) {
-      const inside = await page.evaluate(() => {
-        const el = document.activeElement!;
-        return el.closest("[data-testid=ask-card]")
-          ? el.hasAttribute("data-in-matrix")
-            ? "listed"
-            : el.outerHTML.slice(0, 120)
-          : "left";
-      });
-      if (inside === "left") break;
-      expect(inside).toBe("listed");
-      await page.keyboard.press("Tab");
-    }
+      for (const variant of [true, false]) {
+        test(`question card, ${target}, variant ${variant ? "A" : "B"}`, async ({
+          page,
+        }) => {
+          test.setTimeout(180_000);
+          for (const key of keys) {
+            const { got, want } = await press(
+              page,
+              multiple,
+              target,
+              key,
+              variant,
+            );
+            expect.soft(got, `${key}`).toEqual(want);
+          }
+        });
+      }
+
+    // Nothing Tab reaches on a card is missing from the matrix.
+    test(`question card: every control Tab reaches is in the matrix`, async ({
+      page,
+    }) => {
+      await setUp(page, multiple, "head", true);
+      for (const target of targets)
+        await locate(page, target).evaluate((el) =>
+          el.setAttribute("data-in-matrix", ""),
+        );
+      await page.getByTestId("ask-card").locator(".ask-head").focus();
+      for (let i = 0; i < 30; i++) {
+        const inside = await page.evaluate(() => {
+          const el = document.activeElement!;
+          return el.closest("[data-testid=ask-card]")
+            ? el.hasAttribute("data-in-matrix")
+              ? "listed"
+              : el.outerHTML.slice(0, 120)
+            : "left";
+        });
+        if (inside === "left") break;
+        expect(inside).toBe("listed");
+        await page.keyboard.press("Tab");
+      }
+    });
   });
-});
