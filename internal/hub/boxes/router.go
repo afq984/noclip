@@ -818,9 +818,10 @@ func (m *Manager) Close() (joined bool) {
 type router struct {
 	home        string
 	uploads     *fileSlots
-	copying     sync.Mutex    // held for a copy of logins into the box
-	ops         chan struct{} // the runs of noclip-ops
-	programs    func() error  // the manager's
+	copying     sync.Mutex        // held for a copy of logins into the box
+	noLogin     map[string]string // under mu, the first copies that didn't work, by harness
+	ops         chan struct{}     // the runs of noclip-ops
+	programs    func() error      // the manager's
 	local       localRecords
 	client      *client.Box
 	socket      int

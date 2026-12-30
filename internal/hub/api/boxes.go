@@ -31,7 +31,9 @@ type Boxes struct {
 	// Unbind box.bindMounts.remove. Both are nil where no folder can be chosen.
 	Bind   func(ctx context.Context, box, folder string, write bool) (boxes.BindFolder, error)
 	Unbind func(ctx context.Context, box, path string) error
-	Off    string // why boxes are off, or ""
+	// SetHarness runs box.harnesses.add, and with on false box.harnesses.remove.
+	SetHarness func(ctx context.Context, box, harness string, on bool) error
+	Off        string // why boxes are off, or ""
 	// Create runs box.create, turning boxes on for the first box.
 	Create func(context.Context, boxes.CreateRequest) (boxes.Creation, error)
 	// Power runs box.start and box.stop.
@@ -119,6 +121,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.createBox(id, req)
 	case t == "box.bindMounts.add" || t == "box.bindMounts.remove":
 		x.bindMounts(id, t == "box.bindMounts.add", req)
+	case t == "box.harnesses.add" || t == "box.harnesses.remove":
+		x.setHarness(id, get[string](req, "box"), get[string](req, "harness"), t == "box.harnesses.add")
 	case t == "box.start" || t == "box.stop":
 		x.powerBox(id, get[string](req, "box"), t == "box.start")
 	case t == "agent.start":
@@ -222,6 +226,27 @@ func (x *connection) copyLogin(id, box string, req map[string]json.RawMessage) {
 			default:
 				x.reply(id, map[string]any{"t": "ok", "logins": got}, 0)
 			}
+		}()
+	}
+}
+
+// setHarness answers box.harnesses.add, after which the box has the harness from its next start on, and
+// box.harnesses.remove, which takes that back until then.
+func (x *connection) setHarness(id, box, harness string, on bool) {
+	b, listed := x.s.State.ListedBox(box)
+	switch {
+	case x.s.Boxes.SetHarness == nil:
+		x.err(id, "not_supported")
+	case !listed || box == launch.HostID || b.Reason == "closed" || b.Phase == "creating" || b.Phase == "deleting":
+		x.err(id, "not_found")
+	case harness == "" || on && CheckNewBoxHarnesses([]string{harness}) != nil:
+		x.err(id, "bad_request")
+	case !x.limit(true):
+		x.err(id, "rate_limited")
+	default:
+		go func() { // it goes on when this connection drops
+			err := x.s.Boxes.SetHarness(context.Background(), box, harness, on)
+			x.reply(id, powered(box, err), 0)
 		}()
 	}
 }
@@ -743,6 +768,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Remove != nil {
 		told["remove"] = true
+	}
+	if s.Boxes.SetHarness != nil && why == "" {
+		told["addHarness"] = true
 	}
 	if s.Boxes.CopyLogin != nil && why == "" {
 		told["copyLogin"] = true

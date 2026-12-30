@@ -297,6 +297,10 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 - **Keep the hub's state out of every mount.** Box state sits beside the hub's (`$XDG_STATE_HOME/noclip/`), so only
   the box's own subfolder is mounted, never a parent. Each of the box's own folders may sit inside its one root
   (`$XDG_DATA_HOME/noclip/boxes`, the hub's state folder) and no other protected path.
+- **A box can get another harness later** (`Manager.SetHarness`): it is mounted from the box's next start on. The hub
+  first checks as the launcher does that it is installed, as the box couldn't start otherwise. Its login is copied from
+  inside the box once that runs (`firstLogins`), as any login into a box that has run. noclip can't take away a harness
+  that the box has started with.
 - **Only the table's harness installations and the programs folder are read-only sources.** The settings name
   harnesses; the launcher derives their mounts from a table compiled into it, and checks both the command and the
   target it opens. Installs as checked on the hub's computer:

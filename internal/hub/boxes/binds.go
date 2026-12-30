@@ -100,36 +100,18 @@ func (m *Manager) RemoveBindMount(ctx context.Context, s Setup, id, path string)
 	})
 }
 
-// editBindMounts changes box id's list in the box's turn, so that no start or
-// deletion goes on meanwhile.
+// editBindMounts changes box id's list.
 func (m *Manager) editBindMounts(ctx context.Context, s Setup, id string, edit func([]launch.Bind) ([]launch.Bind, error)) error {
-	if !disposable.MatchString(id) || s.Unboxed || s.NoBoxes {
-		return errStale
-	}
-	r, done, err := m.takeTurn(ctx, s, CreateRequest{}, id, nil, false)
-	if err != nil {
-		return err
-	}
-	defer done()
-	b, err := r.load(ctx, id)
-	if err != nil {
-		return err
-	}
-	if b.Phase == "deleting" || b.Phase == "creating" {
-		return errStale
-	}
-	list, err := launch.ReadBindMounts(b.ConfigHome, id)
-	if err != nil {
-		return err
-	}
-	if list, err = edit(list); err != nil {
-		return err
-	}
-	if err := launch.WriteBindMounts(b.ConfigHome, id, list); err != nil {
-		return err
-	}
-	m.changed(id, nil)
-	return nil
+	return m.editBox(ctx, s, id, func(_ records, b box) error {
+		list, err := launch.ReadBindMounts(b.ConfigHome, id)
+		if err != nil {
+			return err
+		}
+		if list, err = edit(list); err != nil {
+			return err
+		}
+		return launch.WriteBindMounts(b.ConfigHome, id, list)
+	})
 }
 
 // bindRows is b's list as the app shows it, with the home as ~. invocation is

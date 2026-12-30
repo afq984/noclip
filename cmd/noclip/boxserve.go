@@ -205,6 +205,23 @@ func (h *hubBoxes) unbind(serving hubServing) func(context.Context, string, stri
 	}
 }
 
+// setHarness runs the app's box.harnesses.add and box.harnesses.remove. One that isn't installed would
+// keep the box from starting.
+func (h *hubBoxes) setHarness(serving hubServing) func(context.Context, string, string, bool) error {
+	return func(ctx context.Context, id, name string, on bool) error {
+		m, setup, err := h.ready(serving, id)
+		if err != nil {
+			return err
+		}
+		if on {
+			if err := launch.CheckHarness(setup.Home, name); err != nil {
+				return unready(err)
+			}
+		}
+		return m.SetHarness(ctx, setup, id, name, on)
+	}
+}
+
 // copyLogin runs the app's box.copyLogin, with the logins of the hub's home.
 func (h *hubBoxes) copyLogin(serving hubServing) func(context.Context, string, string, []string) (map[string]string, error) {
 	return func(ctx context.Context, device, id string, names []string) (map[string]string, error) {

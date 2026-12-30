@@ -1084,6 +1084,15 @@ message on: one of the same account, that is, as one of another can need the age
 several harnesses, none is ticked at first. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no login bytes
 are in the hub's records, logs or replies. What a box answers is its own word about itself.
 
+**Adding a harness.** Where `welcome.boxes.addHarness` is true, the app may send `box.harnesses.add{box, harness}`, for a
+harness that has `box` in its `places`. The answer is `ok`, also if the box has it. The box has it from its next start on
+and lists it in `addedHarnesses` until then, a stopped box too. `box.harnesses.remove{box, harness}` takes it back until
+then; one that the box has started with is refused `box_failed`. If the harness isn't installed on Host, the box couldn't
+start with it: that is refused `box_failed` with a line to show. That start copies the login in, as soon as the box is
+open. There is one such try, since the box may have a login of its own later. If it doesn't work the box runs all the
+same, and `noLogin` says why for each harness: `none`, `failed` or `unknown`, as for `box.copyLogin`, until a copy works, the
+box ends or the hub connects to it again.
+
 **Bind mounts** ([boxes.md](boxes.md#bind-mounts)). Where `welcome.boxes.bindMounts` is true, the app may send
 `box.bindMounts.add{box?, path, write?}` and `box.bindMounts.remove{box, path}`. `path` is in full or with the home as
 `~`; `write` left out is read-only. `add` follows links and answers `ok{path, keys?}`: the folder as listed, and the

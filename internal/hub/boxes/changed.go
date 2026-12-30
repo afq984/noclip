@@ -5,6 +5,7 @@ package boxes
 import (
 	"database/sql"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -69,6 +70,9 @@ func (m *Manager) changed(id string, now *found) {
 		} else if r := m.opened(id); r != nil {
 			b.FilesIn = b.Kind != "host" && r.client.CanAttach()
 			b.Router = ""
+			r.mu.Lock()
+			b.NoLogin = maps.Clone(r.noLogin)
+			r.mu.Unlock()
 		}
 	}
 	m.tell(b)

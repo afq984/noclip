@@ -163,6 +163,9 @@ func TestHarnessTable(t *testing.T) {
 	t.Cleanup(func() { harness.Table = original })
 	harness.Table = []harness.Entry{codex}
 	c.Harnesses = []string{"codex"}
+	if err := CheckHarness(c.Home, "codex"); err != nil {
+		t.Error(err)
+	}
 	args, err := prepare(c)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +180,12 @@ func TestHarnessTable(t *testing.T) {
 	}
 	if _, err := prepare(c); err == nil || !strings.Contains(err.Error(), codex.Command) {
 		t.Errorf("missing system command: %v", err)
+	}
+	if err := CheckHarness(c.Home, "codex"); err == nil || !strings.Contains(err.Error(), codex.Command) {
+		t.Errorf("missing system command: %v", err)
+	}
+	if err := CheckHarness(c.Home, "claude"); err == nil {
+		t.Error("one that isn't in the table")
 	}
 }
 

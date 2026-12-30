@@ -53,9 +53,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 	if err == nil && (b.Desired == 0 || b.Phase == "deleting") {
 		err = json.Unmarshal([]byte(b.initialHarnesses), &v.Harnesses)
 	} else if err == nil {
-		var s launch.Settings
-		s, err = r.settings(ctx, b.ID, b.Desired)
-		v.Harnesses = s.Harnesses
+		v.Harnesses, v.AddedHarnesses, err = r.harnesses(ctx, b)
 	}
 	if err != nil {
 		if now, again := r.load(ctx, id); again == nil && now != b {
@@ -164,7 +162,7 @@ func hasTables(ctx context.Context, db *store.Store) (found bool, err error) {
 
 // loginsCopied is when each harness's login was last copied into the box again.
 func (r records) loginsCopied(ctx context.Context, id string) (map[string]int64, error) {
-	rows, err := r.db.DB.QueryContext(ctx, "SELECT harness,copied_at FROM login_copies WHERE box=?", id)
+	rows, err := r.db.DB.QueryContext(ctx, "SELECT harness,copied_at FROM login_copies WHERE box=? AND copied_at>0", id)
 	if err != nil {
 		return nil, err
 	}

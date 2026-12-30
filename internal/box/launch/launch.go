@@ -377,16 +377,8 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 		return nil, nil, err
 	}
 	for _, name := range slices.Sorted(slices.Values(c.Harnesses)) {
-		in, _ := harness.Lookup(name) // validate checked each name
-		command := in.Command
-		if !filepath.IsAbs(command) {
-			command = filepath.Join(c.Home, command)
-		}
-		obj, err := s.open(command, 0)
+		in, command, obj, err := s.command(c.Home, home, name)
 		if err != nil {
-			return nil, nil, fmt.Errorf("harness %s: %w", name, err)
-		}
-		if err := checkCommand(in, home, command, obj); err != nil {
 			return nil, nil, err
 		}
 		if in.Under != "" {
@@ -495,6 +487,42 @@ func executablesOnly(obj object, given string) error {
 		}
 	}
 	return nil
+}
+
+// command opens the harness's command. home is userHome resolved.
+func (s *setup) command(userHome, home, name string) (in harness.Entry, command string, obj object, err error) {
+	in, ok := harness.Lookup(name)
+	if !ok {
+		return in, "", obj, fmt.Errorf("unknown harness %q", name)
+	}
+	if command = in.Command; !filepath.IsAbs(command) {
+		command = filepath.Join(userHome, command)
+	}
+	if obj, err = s.open(command, 0); err != nil {
+		return in, command, obj, fmt.Errorf("harness %s: %w", name, err)
+	}
+	return in, command, obj, checkCommand(in, home, command, obj)
+}
+
+// CheckHarness says why a box of the user with this home couldn't start with the harness, as when
+// it isn't installed.
+func CheckHarness(userHome, name string) error {
+	home, err := resolve(userHome)
+	if err != nil {
+		return err
+	}
+	table, err := mountTable()
+	if err != nil {
+		return err
+	}
+	s := &setup{g: &guard{table: table}}
+	defer func() {
+		for _, fd := range s.opened {
+			unix.Close(fd)
+		}
+	}()
+	_, _, _, err = s.command(userHome, home, name)
+	return err
 }
 
 // checkCommand requires an executable file where the table says the command
