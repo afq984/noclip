@@ -49,72 +49,6 @@ notifications_days = 7
 	}
 }
 
-func TestConfiguredMachines(t *testing.T) {
-	const data = `coordinator_args = ["--herdr-session", "work"]
-[[machines]]
-id = "Site.2_sandbox-west"
-name = "Application #1"
-target = "builder@build-host" # SSH destination
-
-[limits]
-text_bytes = 1000
-
-[[machines]]
-id = "sandbox"
-name = "Sandbox"
-target = "local"
-`
-	path := filepath.Join(t.TempDir(), "noclip.toml")
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := defaults()
-	if err := readSettings(path, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Machines) != 2 || cfg.Limits.TextBytes != 1000 ||
-		len(cfg.CoordinatorArgs) != 2 || cfg.CoordinatorArgs[1] != "work" {
-		t.Fatalf("settings: %+v", cfg)
-	}
-	first, second := cfg.Machines[0], cfg.Machines[1]
-	if first.ID != "Site.2_sandbox-west" || first.Name != "Application #1" || first.Target != "builder@build-host" ||
-		second.ID != "sandbox" || second.Name != "Sandbox" || second.Target != "local" {
-		t.Fatalf("machines: %+v", cfg.Machines)
-	}
-}
-
-func TestInvalidConfiguredMachines(t *testing.T) {
-	const valid = "[[machines]]\nid = \"sandbox\"\nname = \"Sandbox\"\ntarget = \"build-host\"\n"
-	for _, tc := range []struct{ name, data, want string }{
-		{"missing", "[[machines]]\nid = \"sandbox\"\n", "id, name and target are required"},
-		{"empty", strings.Replace(valid, "Sandbox", "", 1), "name must be a nonempty"},
-		{"reserved", strings.Replace(valid, "\"sandbox\"", "\"local\"", 1), "id local is reserved"},
-		{"colon", strings.Replace(valid, "\"sandbox\"", "\"site:sandbox\"", 1), "id may contain only"},
-		{"slash", strings.Replace(valid, "\"sandbox\"", "\"site/sandbox\"", 1), "id may contain only"},
-		{"dot segment", strings.Replace(valid, "\"sandbox\"", "\"..\"", 1), "id may contain only"},
-		{"non-ASCII", strings.Replace(valid, "\"sandbox\"", "\"cafè\"", 1), "id may contain only"},
-		{"duplicate ID", valid + valid, "duplicate id"},
-		{"duplicate field", valid + "name = \"Other\"\n", "duplicate field"},
-		{"unknown field", valid + "host = \"Other\"\n", "unknown field"},
-		{"unquoted", strings.Replace(valid, "\"build-host\"", "build-host", 1), "double-quoted string"},
-		{"SSH option", strings.Replace(valid, "build-host", "-V", 1), "single SSH destination"},
-		{"SSH args", strings.Replace(valid, "build-host", "build-host extra", 1), "single SSH destination"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "noclip.toml")
-			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
-				t.Fatal(err)
-			}
-			cfg := defaults()
-			err := readSettings(path, &cfg)
-			if err == nil || !strings.HasPrefix(err.Error(), "invalid [[machines]] entry ") ||
-				!strings.Contains(err.Error(), tc.want) || strings.ContainsRune(err.Error(), '\n') {
-				t.Fatalf("invalid machine diagnostic: %v", err)
-			}
-		})
-	}
-}
-
 func TestServeAndAdminCLIIsolated(t *testing.T) {
 	root := resolverRoot(t)
 	if root == "" {
@@ -133,7 +67,7 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 	config := filepath.Join(configDir, "noclip.toml")
 	httpSocket := filepath.Join(dir, "http.sock")
 	const publicURL = "https://hub.example.com"
-	if e = os.WriteFile(config, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \""+publicURL+"\"\ntailscale_logins = [\"owner@example.com\"]\ncoordinator = \"/nonexistent-test-coordinator\"\n"), 0600); e != nil {
+	if e = os.WriteFile(config, []byte("listen = \"unix:"+httpSocket+"\"\npublic_url = \""+publicURL+"\"\ntailscale_logins = [\"owner@example.com\"]\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
 	socket := filepath.Join(dir, "runtime", "noclip", "admin.sock")

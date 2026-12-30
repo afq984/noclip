@@ -1013,7 +1013,6 @@ export class HubStore extends HubState {
         const page: Page = {
           ...m,
           start: keep && oldStartsFirst ? keep.start : m.start,
-          startTime: keep && oldStartsFirst ? keep.startTime : m.startTime,
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,

@@ -372,7 +372,6 @@ export class MockHub {
       // As a box's hub opens one: whatever the app had is replaced.
       reset: { reason: "opened" },
     };
-    delete page.startTime;
     delete page.previousPrompt;
     this.pages.set(identity, page);
     this.cursors.set(identity, new Map([[page.cursor, page.events.length]]));
@@ -895,7 +894,6 @@ export class MockHub {
         const reply: Extract<HubMessage, { t: "conv.page" }> = {
           ...clone(p),
           start,
-          ...(p.startTime && q.t === "conv.before" ? { startTime: this.clock + (events[0]?.id === "5:0" ? 0 : 1) } : {}),
           fromStart: this.pageRows ? events[0]?.id === p.events[0]?.id : p.fromStart,
           m: q.m,
           t: "conv.page",

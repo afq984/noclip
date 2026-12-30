@@ -49,8 +49,6 @@ show)
 esac
 `
 
-const testCoordinator = "/nonexistent-test-coordinator"
-
 // serveEnv runs `noclip serve` as a subprocess on the temporary roots below
 // root, which holds home, cfg, data, run and state.
 type serveEnv struct {
@@ -90,7 +88,7 @@ func newServe(t *testing.T) *serveEnv {
 }
 
 func (s *serveEnv) config(listen string) {
-	putTestFile(s.t, s.root+"/cfg/noclip/noclip.toml", "coordinator = \""+testCoordinator+"\"\nlisten = \""+listen+"\"\n")
+	putTestFile(s.t, s.root+"/cfg/noclip/noclip.toml", "listen = \""+listen+"\"\n")
 }
 
 func (s *serveEnv) start() {
@@ -230,7 +228,7 @@ func (s *serveEnv) settings() launch.Settings {
 	s.t.Helper()
 	hubEnv(s.t, s.root+"/home", s.env)
 	cfg := defaults()
-	cfg.Listen, cfg.Coordinator = "unix:"+s.root+"/web.sock", testCoordinator
+	cfg.Listen = "unix:" + s.root + "/web.sock"
 	exe, err := filepath.EvalSymlinks(s.bin)
 	createCheck(s.t, err)
 	state, protect, err := hubServing{State: s.root + "/state", Admin: s.env["XDG_RUNTIME_DIR"] + "/noclip/admin.sock",
@@ -353,10 +351,10 @@ func (s *serveEnv) linkedAssets(id string) string {
 	return dist
 }
 
-// program has the hub run a coordinator that every box mounts.
-func (s *serveEnv) program(string) string {
-	s.args = []string{"--coord", "/usr/bin/true"}
-	return "/usr/bin/true"
+// Every box mounts /usr.
+func (s *serveEnv) sharedAssets(string) string {
+	s.args = []string{"--assets", "/usr/share"}
+	return "/usr/share"
 }
 
 // A box may be running and can reach a hub path: the hub names the path, the
@@ -381,10 +379,10 @@ func TestServeBoxRefused(t *testing.T) {
 		{"harness folder", "running", func(s *serveEnv, _ string) string {
 			return s.assets(s.root + "/home/.local/share/claude/versions/web")
 		}},
-		{"program", "starting", (*serveEnv).program},
+		{"shared assets", "starting", (*serveEnv).sharedAssets},
 		{"TCP listener", "running", func(s *serveEnv, id string) string {
 			s.config("127.0.0.1:0")
-			return s.program(id)
+			return s.sharedAssets(id)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -415,8 +413,8 @@ func TestServeBoxRefusedBeforeStore(t *testing.T) {
 			if tc.fault != "" {
 				putTestFile(t, s.root+"/home/"+tc.fault, "")
 			}
-			s.program("")
-			s.refused("noclip will not serve: boxes can reach /usr/bin/true", tc.command)
+			s.sharedAssets("")
+			s.refused("noclip will not serve: boxes can reach /usr/share", tc.command)
 			if _, err := os.Lstat(s.root + "/state/hub.db"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("store opened", err)
 			}
@@ -430,7 +428,7 @@ func TestServeBoxesOff(t *testing.T) {
 		name, unit, want string
 		change           func(*serveEnv, string)
 	}{
-		{"overlap, unit dead", "dead", "boxes can reach /usr/bin/true", func(s *serveEnv, id string) { s.program(id) }},
+		{"overlap, unit dead", "dead", "boxes can reach /usr/share", func(s *serveEnv, id string) { s.sharedAssets(id) }},
 		{"overlap behind a link, no unit", "", "boxes can reach ", func(s *serveEnv, id string) { s.linkedAssets(id) }},
 		{"TCP listener", "running", "unix: socket", func(s *serveEnv, _ string) { s.config("127.0.0.1:0") }},
 		{"abstract socket", "running", "abstract socket", func(s *serveEnv, _ string) {

@@ -19,9 +19,6 @@ go_library(
         "boxprogram_plain.go",
         "boxserve.go",
         "boxsettings.go",
-        "coordinators.go",
-        "coordinators_bazel.go",
-        "coordinators_plain.go",
         "host.go",
         "listen.go",
         "main.go",
@@ -31,7 +28,6 @@ go_library(
     ],
     embedsrcs = [
         ":box_asset",
-        ":coordinator_assets",
         ":msg_asset",
         "noclip.service",
     ],  # keep
@@ -41,7 +37,6 @@ go_library(
         "//internal/agentwire",
         "//internal/box/creds",
         "//internal/box/launch",
-        "//internal/herdrsock",
         "//internal/hub",
         "//internal/hub/admin",
         "//internal/hub/api",
@@ -50,7 +45,6 @@ go_library(
         "//internal/hub/boxes",
         "//internal/hub/boxes/claude",
         "//internal/hub/history",
-        "//internal/hub/machines",
         "//internal/hub/notify",
         "//internal/hub/secrets",
         "//internal/hub/state",
@@ -128,21 +122,6 @@ go_test(
         "@com_github_coder_websocket//:websocket",
         "@org_golang_x_sys//unix",
     ],
-)
-
-genrule(
-    name = "coordinator_assets",
-    srcs = ["//:coordinators"],
-    outs = [
-        "coordinators/coord-linux-amd64",
-        "coordinators/coord-linux-arm64",
-    ],
-    cmd = """for src in $(locations //:coordinators); do
-case "$$src" in
-  */linux_amd64) cp "$$src" "$(location :coordinators/coord-linux-amd64)" ;;
-  */linux_arm64) cp "$$src" "$(location :coordinators/coord-linux-arm64)" ;;
-esac
-done""",
 )
 
 genrule(

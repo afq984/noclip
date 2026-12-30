@@ -786,7 +786,6 @@ export interface Page {
   subagent?: SubagentInfo | undefined;
   previousPrompt?: EventID | undefined;
   start: Pos;
-  startTime?: number | undefined;
   cursor: Cursor;
   fromStart: boolean;
   more: boolean;

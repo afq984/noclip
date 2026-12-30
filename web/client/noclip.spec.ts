@@ -48,7 +48,7 @@ test.beforeAll(async () => {
   socketDir = process.env.NOCLIP_TEST_SOCKET_ROOT ? mkdtempSync(resolve(process.env.NOCLIP_TEST_SOCKET_ROOT, "hcs-")) : root;
   try {
     for (const dir of ["home", "config", "state", "runtime", "bin"]) mkdirSync(resolve(root, dir), { mode: 0o700 });
-    env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("HERDR_") && !["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_DATA_HOME"].includes(key)));
+    env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_DATA_HOME"].includes(key)));
     Object.assign(env, { HOME: resolve(root, "home"), XDG_CONFIG_HOME: resolve(root, "config"), XDG_STATE_HOME: resolve(root, "state"), XDG_RUNTIME_DIR: resolve(root, "runtime"), XDG_CACHE_HOME: resolve(root, "cache"), XDG_DATA_HOME: resolve(root, "data"),
       PATH: `${root}/bin:${process.env.PATH}` });
     socket = resolve(socketDir, "a.sock");
@@ -79,8 +79,6 @@ test.beforeAll(async () => {
         socket,
         "--state",
         resolve(root, "noclip-state"),
-        "--coord",
-        resolve(root, "unused"),
         "--assets",
         assets,
       ],

@@ -6,9 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,7 +19,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/herdrsock"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
@@ -32,7 +29,7 @@ import (
 type hubServing struct {
 	State, Admin, Config string   // --state, --admin and --config
 	Exe, Cwd             string   // the running hub's executable and working folder
-	Cfg                  settings // with --assets and --coord applied
+	Cfg                  settings // with --assets applied
 }
 
 // boxPaths returns the folder holding the boxes' journals and the paths no
@@ -100,19 +97,10 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 	add("assets folder", h.Cfg.Assets)
 	need("hub executable", h.Exe)
 	need("installed hub", home+"/.local/bin/noclip")
-	// The local coordinator is run from this cache, whatever its source.
-	need("coordinator cache", home+"/.cache/noclip")
+	need("noclip cache", home+"/.cache/noclip")
 	need("program staging folder", dataHome+"/noclip/box-staging")
-	add("coordinator", h.Cfg.Coordinator)
 	need("herdr folder", configHome+"/herdr")
-	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
-		socket("HERDR_SOCKET_PATH", p)
-	}
-	herdr, err := herdrSocket(h.Cfg.CoordinatorArgs)
-	if err != nil {
-		return "", nil, err
-	}
-	socket("herdr socket", herdr)
+	socket("herdr socket", cmp.Or(os.Getenv("HERDR_SOCKET_PATH"), filepath.Join(configHome, "herdr", "herdr.sock")))
 	for _, p := range agentwire.SocketCandidates() {
 		socket("agent socket", p)
 	}
@@ -135,24 +123,6 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 		}
 	}
 	return state, protect, nil
-}
-
-// herdrSocket is the socket the local coordinator will use, which it chooses
-// from its own flags as cmd/coord does: --herdr-socket, else the named
-// --herdr-session, else the unnamed default.
-func herdrSocket(args []string) (string, error) {
-	fs := flag.NewFlagSet("coordinator", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.Bool("debug", false, "")
-	fs.Bool("stdio", false, "")
-	session, socket := fs.String("herdr-session", "", ""), fs.String("herdr-socket", "", "")
-	if err := fs.Parse(append([]string{"--stdio"}, args...)); err != nil {
-		return "", fmt.Errorf("coordinator_args: %w", err)
-	}
-	if strings.ContainsAny(*session, "/\\") || *session == "." || *session == ".." {
-		return "", errors.New("coordinator_args: invalid herdr session name")
-	}
-	return cmp.Or(*socket, herdrsock.SocketPath(*session)), nil
 }
 
 // maxBoxSettings is the most the launcher reads of a settings file.

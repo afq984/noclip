@@ -1,4 +1,4 @@
-// noclip serves the phone hub. It never connects directly to a herdr socket.
+// noclip serves the phone hub.
 package main
 
 import (
@@ -17,7 +17,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
-	"github.com/afq984/noclip/internal/hub/machines"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/secrets"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -37,14 +36,11 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 )
 
 type settings struct {
 	TailscaleLogins                                     []string
-	CoordinatorArgs                                     []string
-	Machines                                            []machines.Profile
-	PublicURL, PushSubject, Listen, Coordinator, Assets string
+	PublicURL, PushSubject, Listen, Assets              string
 	Dev, HostAgents                                     bool
 	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
 	Limits                                              hub.SendLimits
@@ -70,18 +66,12 @@ func readSettings(path string, c *settings) error {
 	sc := bufio.NewScanner(f)
 	section := ""
 	seen := map[string]bool{}
-	var configured []machines.Profile
 	for sc.Scan() {
 		line := stripComment(sc.Text())
 		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			if line == "[[machines]]" {
-				configured = append(configured, machines.Profile{})
-				section = "machines"
-				continue
-			}
 			if line != "[limits]" && line != "[delays]" && line != "[retention]" && line != "[attach]" {
 				return errors.New("unsupported settings section")
 			}
@@ -90,18 +80,9 @@ func readSettings(path string, c *settings) error {
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
-			if section == "machines" {
-				return fmt.Errorf("invalid [[machines]] entry %d: expected key = value", len(configured))
-			}
 			return errors.New("invalid settings line")
 		}
 		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		if section == "machines" {
-			if err := readMachineField(&configured[len(configured)-1], k, v); err != nil {
-				return fmt.Errorf("invalid [[machines]] entry %d: %w", len(configured), err)
-			}
-			continue
-		}
 		if section != "" {
 			k = section + "." + k
 		}
@@ -110,7 +91,7 @@ func readSettings(path string, c *settings) error {
 		}
 		seen[k] = true
 		switch k {
-		case "public_url", "push_subject", "listen", "coordinator", "assets":
+		case "public_url", "push_subject", "listen", "assets":
 			value, e := strconv.Unquote(v)
 			if e != nil {
 				return errors.New("settings strings require double quotes")
@@ -122,8 +103,6 @@ func readSettings(path string, c *settings) error {
 				c.PushSubject = value
 			case "listen":
 				c.Listen = value
-			case "coordinator":
-				c.Coordinator = value
 			case "assets":
 				c.Assets = value
 			}
@@ -136,10 +115,6 @@ func readSettings(path string, c *settings) error {
 				c.Dev = b
 			} else {
 				c.HostAgents = b
-			}
-		case "coordinator_args":
-			if e = json.Unmarshal([]byte(v), &c.CoordinatorArgs); e != nil || len(c.CoordinatorArgs) > 16 {
-				return errors.New("invalid coordinator_args")
 			}
 		case "tailscale_logins":
 			if e = json.Unmarshal([]byte(v), &c.TailscaleLogins); e != nil || !strings.HasPrefix(v, "[") {
@@ -198,52 +173,7 @@ func readSettings(path string, c *settings) error {
 			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return err
-	}
-	ids := make(map[string]bool, len(configured))
-	for i, p := range configured {
-		switch {
-		case p.ID == "" || p.Name == "" || p.Target == "":
-			return fmt.Errorf("invalid [[machines]] entry %d: id, name and target are required", i+1)
-		case ids[p.ID]:
-			return fmt.Errorf("invalid [[machines]] entry %d: duplicate id %q", i+1, p.ID)
-		}
-		ids[p.ID] = true
-	}
-	c.Machines = configured
-	return nil
-}
-
-func readMachineField(profile *machines.Profile, key, raw string) error {
-	var field *string
-	switch key {
-	case "id":
-		field = &profile.ID
-	case "name":
-		field = &profile.Name
-	case "target":
-		field = &profile.Target
-	default:
-		return fmt.Errorf("unknown field %q", key)
-	}
-	if *field != "" {
-		return fmt.Errorf("duplicate field %q", key)
-	}
-	value, err := strconv.Unquote(raw)
-	if err != nil || !strings.HasPrefix(raw, "\"") || strings.TrimSpace(value) == "" || strings.ContainsFunc(value, unicode.IsControl) {
-		return fmt.Errorf("%s must be a nonempty double-quoted string without control characters", key)
-	}
-	switch {
-	case key == "id" && value == "local":
-		return errors.New("id local is reserved")
-	case key == "id" && !hub.ValidMachineID(value):
-		return errors.New("id may contain only ASCII letters, digits, dots, underscores and hyphens and cannot be . or ..")
-	case key == "target" && (strings.HasPrefix(value, "-") || strings.ContainsFunc(value, unicode.IsSpace)):
-		return errors.New("target must be a single SSH destination")
-	}
-	*field = value
-	return nil
+	return sc.Err()
 }
 
 func (c settings) validate() error {
@@ -356,7 +286,6 @@ func run() error {
 	socket := fs.String("admin", filepath.Join(runtime, "noclip", "admin.sock"), "admin socket")
 	config := fs.String("config", filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "noclip", "noclip.toml"), "settings file")
 	assets := fs.String("assets", "", "PWA asset directory")
-	coord := fs.String("coord", "", "single native coordinator override")
 	arguments := os.Args[1:]
 	commandFirst := ""
 	if len(arguments) > 0 && !strings.HasPrefix(arguments[0], "-") {
@@ -429,9 +358,6 @@ func run() error {
 	}
 	if e := cfg.validate(); e != nil {
 		return e
-	}
-	if *coord != "" {
-		cfg.Coordinator = *coord
 	}
 	// Boxes are looked at before the store and any listener.
 	serving := hubServing{State: *dir, Admin: *socket, Config: *config, Cfg: cfg}
