@@ -5,7 +5,6 @@ export function snapshot() {
     t: "agents.snapshot",
     epoch: "test",
     v: 1,
-    machines: [],
     boxes: [
       {
         box: "host",

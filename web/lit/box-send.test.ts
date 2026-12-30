@@ -20,7 +20,7 @@ import { composerLine } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "fetch"].map((name) => [
+  ["agents", "claude", "codex", "long", "fetch"].map((name) => [
     name,
     JSON.parse(
       readFileSync(
@@ -94,11 +94,6 @@ test("a message is saved before it's posted, and a later run posts it again unde
   assert.deepEqual(asked!.aim, { run: "j-scenario" });
   assert.match(asked!.rid, /^b[0-9a-f]{64}$/);
   assert.equal(first.saved().messages[0]!.posted, true);
-  // It isn't a terminal send as well.
-  assert.equal(
-    first.sent.some((m) => m.t === "send"),
-    false,
-  );
   first.model.dispose();
 
   const second = await run(t, hub, first.storage);
@@ -1022,7 +1017,6 @@ test("a missed deletion is learned from the next snapshot and a lost reply never
   (model as unknown as { receive(m: object): void }).receive({
     t: "agents.snapshot",
     v: 101,
-    machines: [],
     agents: [],
     boxes: [],
   });

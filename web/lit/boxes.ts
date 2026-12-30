@@ -83,7 +83,6 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
   const [asked] = (a.status === "blocked" && a.questions) || [],
     words = asked?.parts[0]?.question;
   return (
-    (a.ask?.kind === "plan" ? planSays(a.ask.title) : a.ask?.title) ??
     (asked?.kind === "plan" && words ? planSays(words) : words) ??
     // Messages to it wait meanwhile, and nothing else would show it.
     (a.elsewhere?.state === "open"

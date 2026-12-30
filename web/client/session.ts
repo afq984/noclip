@@ -14,7 +14,6 @@ export class Session implements Transport {
   private seq = 0;
   private ready = false;
   private started = false;
-  private agents: Resume["agents"];
   /** The pages of a list, held until its last one. */
   private list: Snapshot | undefined;
   private transport: Transport;
@@ -48,7 +47,6 @@ export class Session implements Transport {
     }
     if (m.t === "welcome") {
       const resume = this.resume();
-      this.agents = resume.agents;
       try { this.transport.send({ t: "resume", id: `~r${++this.seq}`, ...resume }); }
       catch { return; }
       this.ready = true;
@@ -61,14 +59,6 @@ export class Session implements Transport {
       if (!whole) return;
       m = whole;
     }
-    if (m.t === "agents.snapshot" || m.t === "agents.delta") this.agents = { epoch: m.epoch, v: m.v };
-    if (this.ready && m.t === "sends.more") {
-      const resume = this.resume();
-      // Name the latest agents position: a resume without one asks for a snapshot.
-      this.transport.send({ ...resume, ...(this.agents ? { agents: this.agents } : {}),
-        t: "resume", id: `~r${++this.seq}`, sends: { since: m.since } });
-      return;
-    }
     if (this.ready) for (const fn of this.messages) fn(m);
   }
   /** The whole list, once its last page is in (api.md §2.9). A new snapshot starts over, and a page
@@ -76,7 +66,6 @@ export class Session implements Transport {
   private whole(m: Snapshot | Page): Snapshot | undefined {
     if (m.t === "agents.snapshot") this.list = { ...m };
     else if (this.list && m.epoch === this.list.epoch && m.v === this.list.v) {
-      this.list.machines = this.list.machines.concat(m.machines ?? []);
       this.list.boxes = (this.list.boxes ?? []).concat(m.boxes ?? []);
       this.list.agents = this.list.agents.concat(m.agents ?? []);
     } else return;

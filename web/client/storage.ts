@@ -1,4 +1,4 @@
-/** Shared by page and worker. Notification Ask copies are consumed on app entry. */
+/** Shared by page and worker. Notification addresses are consumed on app entry. */
 export const DATABASE = "hub-client";
 export interface Credential {
   hubId: string;

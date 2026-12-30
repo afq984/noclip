@@ -13,7 +13,6 @@ const fixtures = {
   claude: read("claude"),
   codex: read("codex"),
   long: read("long"),
-  asks: read("asks"),
   fetch: read("fetch"),
 } as Fixtures;
 const flush = () => new Promise<void>((r) => queueMicrotask(r));

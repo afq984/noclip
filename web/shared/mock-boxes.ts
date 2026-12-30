@@ -72,7 +72,7 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
     agent("infra", "plan", claude, "idle", "Plan: 3 to add, 0 to change.",
       [["user", "Plan the staging network change."], ["text", "Plan: 3 to add, 0 to change."]], stale(20)),
   ];
-  return { agents: { ...f.agents, machines: [], boxes, agents }, pages };
+  return { agents: { ...f.agents, boxes, agents }, pages };
 }
 
 /** Box agents answer after a simulated delay that says nothing about real latency. */

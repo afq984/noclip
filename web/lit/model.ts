@@ -1,11 +1,7 @@
 import { uuid4 } from "../shared/uuid.ts";
 import { Signal } from "signal-polyfill";
 import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
-import {
-  boxReadText,
-  inputRecoveryText,
-  readRecoveryText,
-} from "../shared/recovery.ts";
+import { boxReadText, readRecoveryText } from "../shared/recovery.ts";
 import type { FilePlace } from "../shared/files.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";
@@ -190,7 +186,6 @@ export class HubStore extends HubState {
     ...(!this.boxSends.unsent && this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
-    sends: { since: 0 },
     boxSends: { since: this.boxSends.cursor },
   });
   /** The earlier page asked for, until it comes. `refused` is the hub's no, kept until the

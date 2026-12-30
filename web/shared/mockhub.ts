@@ -20,7 +20,6 @@ import type {
   BoxReceipt,
   BoxSendState,
   Agent,
-  Ask,
   BoxSend,
   Cleared,
   ClientMessage,
@@ -43,7 +42,6 @@ export interface Fixtures {
   long?: Page;
   /** Conversations beyond the per-machine fixture pages. */
   pages?: Page[];
-  asks: { permission: Ask; question: Ask; codex: Ask };
   fetch: Record<
     string,
     | { key: string; text: string; diff?: never }
@@ -413,11 +411,11 @@ export class MockHub {
     if (held) held.push(() => c.emit(message));
     else c.emit(message);
   }
-  private delta(a: Agent, machines?: Extract<HubMessage, { t: "agents.delta" }>["machines"]) {
+  private delta(a: Agent) {
     if (a.box && a.driver) this.derive(a);
     // A stale box agent keeps the time of the last contact.
     if (!(a.box && a.stale)) a.asOf = this.clock;
-    this.agentDelta({ upsert: [a], ...(machines ? { machines } : {}) });
+    this.agentDelta({ upsert: [a] });
   }
   /** A box agent's liveness, status and staleness follow its driver and its box (api.md §2.9). */
   private derive(a: Agent) {
@@ -440,7 +438,7 @@ export class MockHub {
     this.agentDelta({ upsert, boxUpsert });
   }
   private agentDelta(changes: Pick<Extract<HubMessage, { t: "agents.delta" }>,
-    "upsert" | "machines" | "boxUpsert">) {
+    "upsert" | "boxUpsert">) {
     const d: Extract<HubMessage, { t: "agents.delta" }> = clone({
       t: "agents.delta",
       epoch: this.epoch,
@@ -776,15 +774,12 @@ export class MockHub {
         break;
       }
       case "ask.fetch": {
-        if (!("box" in q)) { err("bad_request"); break; }
-        {
           const asking = this.agents.find((a) => agentID(a) === agentID({ m: boxMachine(q.box), term: q.agent }));
           const questions = asking && this.boxes.whole(asking, q.dialog);
           if (!questions) err("not_found");
           else this.emit(c, { t: "ask.detail", re: q.id, dialog: q.dialog, inputSha: "", input: {}, questions,
             ...(q.dialog === "q-plan-endless" ? { truncated: { bytes: 70000, lines: 900 } } : {}) });
           break;
-        }
       }
       case "resume": {
         c.resumed = true;
@@ -797,7 +792,6 @@ export class MockHub {
           t: "agents.snapshot",
           epoch: this.epoch,
           v: this.version,
-          machines: [],
           ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
           agents,
         };
@@ -1428,12 +1422,11 @@ export async function loadFixtures(long = false): Promise<Fixtures> {
     if (!r.ok) throw Error(`Fixture ${name}: ${r.status}`);
     return r.json() as Promise<unknown>;
   };
-  const [agents, claude, codex, asks, fetchData, longPage] =
+  const [agents, claude, codex, fetchData, longPage] =
     await Promise.all([
       read("agents"),
       read("claude"),
       read("codex"),
-      read("asks"),
       read("fetch"),
       long ? read("long") : Promise.resolve(undefined),
     ]);
@@ -1441,7 +1434,6 @@ export async function loadFixtures(long = false): Promise<Fixtures> {
     agents,
     claude,
     codex,
-    asks,
     fetch: fetchData,
     ...(longPage ? { long: longPage } : {}),
   } as Fixtures;

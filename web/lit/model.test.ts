@@ -30,7 +30,7 @@ const read = (name: string): unknown =>
     ),
   );
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "fetch"].map((name) => [
+  ["agents", "claude", "codex", "long", "fetch"].map((name) => [
     name,
     read(name),
   ]),
@@ -564,7 +564,6 @@ test("a host agent's row reads done until its result has been on screen", async 
       epoch: "e",
       v: 1,
       agents: [a],
-      machines: [],
     });
   // A device that has had no list says Done of nothing, and takes its first as seen.
   model.read = {};
@@ -2388,7 +2387,7 @@ for (const t of ["agents.delta", "agents.snapshot"])
       v: 1,
       ...(t === "agents.delta"
         ? { upsert: told }
-        : { epoch: "e", agents: told, machines: [], boxes: [] }),
+        : { epoch: "e", agents: told, boxes: [] }),
     });
     assert.equal(model.draftKey, of("a-new"));
     assert.equal(model.draft, "> quoted\n\nand the first");

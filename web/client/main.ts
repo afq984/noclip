@@ -29,7 +29,7 @@ const harness = {
       if (badSignature) auth.sig = await sign((await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])).privateKey,
         hello.hubId, location.origin, hello.nonce, auth.device);
       return auth;
-    }, () => agents ? { agents, sends: { since: 0 } } : { sends: { since: 0 } });
+    }, () => agents ? { agents } : {});
     session.subscribe(m => { messages.push(m); if (m.t === "agents.snapshot" || m.t === "agents.delta") agents = { epoch: m.epoch, v: m.v }; });
     detachPush = attachPush(session);
     session.connect();

@@ -16,7 +16,7 @@ const read = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
 const fixtures = {
   agents: read("agents"), claude: read("claude"), codex: read("codex"),
-  asks: read("asks"), fetch: read("fetch"),
+  fetch: read("fetch"),
 } as Fixtures;
 const flush = () => new Promise<void>((r) => setImmediate(r));
 type Without<T> = T extends unknown ? Omit<T, "id"> : never;
@@ -48,7 +48,7 @@ async function setup(scenario?: keyof typeof boxScenarios | "old-hub" | "off" | 
   const result = async (q: Without<ClientMessage>) => {
     const r = await request(q);
     if (r.t === "err") return r.code;
-    if (r.t !== "send.state" && r.t !== "box.send.state") return r.t;
+    if (r.t !== "box.send.state") return r.t;
     const last = messages.findLast((m) => m.t === r.t && m.rid === r.rid) as typeof r;
     return last.state === "done" ? last.reason ?? last.outcome : last.state;
   };
@@ -157,9 +157,9 @@ test("a long list comes in pages at one version, with no agent left out", () => 
   // More running agents than one frame may hold, after more ended ones than that.
   const all = Array.from({ length: 440 }, (_, i) => realAgent(box.box, i >= 400 ? { questions, status: "blocked" }
     : { driver: { state: "stopped", run: real("j-"), resume: true }, ...(i === 5 ? { outcome: "unknown" } : {}) }));
-  const frame = { t: "agents.snapshot", epoch: real("e_"), v: 7, machines: [], boxes: [box], agents: all } as const;
+  const frame = { t: "agents.snapshot", epoch: real("e_"), v: 7, boxes: [box], agents: all } as const;
   assert.ok(encodedBytes(frame) > 128 * 1024);
-  const pages = snapshotPages({ ...frame, machines: [], boxes: [box] }) as (Snapshot | Extract<HubMessage, { t: "agents.page" }>)[];
+  const pages = snapshotPages({ ...frame, boxes: [box] }) as (Snapshot | Extract<HubMessage, { t: "agents.page" }>)[];
   assert.ok(pages.length > 2 && pages.every((p) => encodedBytes(p) <= boxLimits.page));
   assert.deepEqual(pages.map((p) => [p.t, p.v, !!p.more]), pages.map((_, i) =>
     [i ? "agents.page" : "agents.snapshot", 7, i < pages.length - 1]));
@@ -676,7 +676,7 @@ test("questions stand several at once, until withdrawn or the turn ends", async 
   const { hub, snapshot, result, agent } = await setup("agent-question");
   const id = "a-scenario", open = () => agent(id).questions?.map((q) => q.parts[0]!.question);
   assert.deepEqual(open(), ["Which generator?", "Which theme?"]);
-  assert.deepEqual([snapshot.agents.find((a) => a.term === id)!.status, agent(id).ask], ["blocked", undefined]);
+  assert.equal(snapshot.agents.find((a) => a.term === id)!.status, "blocked");
   assert.equal(await result({ t: "box.send", rid: rid("answer-01"), box: "b-scenario", agent: id, clientAt: 0, heldMs: 0,
     kind: "ask", aim: { question: "q-scenario-0" }, payload: { option: "1" } } as unknown as Without<BoxSend>),
     "not_supported");

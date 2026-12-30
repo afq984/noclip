@@ -55,7 +55,7 @@ const shade = (part: Locator) =>
   });
 
 for (const query of ["", "&scenario=boxes"])
-  test(`nothing scrolls sideways, nor the page itself (${query || "machines"})`, async ({
+  test(`nothing scrolls sideways, nor the page itself (${query || "empty list"})`, async ({
     newPage,
   }) => {
     const page = await newPage(desk);
@@ -278,14 +278,16 @@ for (const width of [900, 1106])
     newPage,
   }) => {
     const page = await newPage({ ...desk, viewport: { width, height: 723 } });
-    await open(page, "");
+    await open(page, "&scenario=box-agent-question");
     const button = page.locator(".desktop-empty .btn");
     const box = async (part: Locator) => {
       const { x, width } = (await part.boundingBox())!;
       return { left: x, right: x + width, middle: x + width / 2 };
     };
     const target = await page.evaluate(() => {
-      const waits = window.__mockHub!.inspect().agents.filter((a) => a.ask);
+      const waits = window
+        .__mockHub!.inspect()
+        .agents.filter((a) => a.questions?.length);
       return waits.map(({ m, term }) => ({ m, term }));
     });
     for (const name of [

@@ -126,30 +126,28 @@ test("heartbeat sends every 20 seconds, exposes RTT and reconnects after two mis
   assert.equal(s.transport.health.closeCode, 4400); assert.equal(s.transport.health.state, "reconnecting");
 });
 
-test("session authenticates, reports online before welcome and continues sends without resetting agents", async t => {
+test("session authenticates, reports online before welcome and resumes the agent list and messages", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const s = setup(); const seen: HubMessage[] = [];
-  const session = new Session(s.transport, mockAuth, () => ({ agents: { epoch: "epoch", v: 7 }, sends: { since: 3 } }));
+  const session = new Session(s.transport, mockAuth, () => ({ agents: { epoch: "epoch", v: 7 }, boxSends: { since: 3 } }));
   let online = false;
   session.onConnection(value => { online = value; });
   t.after(() => session.close()); session.subscribe(m => { if (m.t === "welcome") assert.equal(online, true); seen.push(m); }); session.connect();
   s.sockets[0]!.message(hello); await flush(); assert.equal(s.sockets[0]!.sent[0]?.t, "auth");
   s.sockets[0]!.message(welcome);
-  assert.deepEqual(s.sockets[0]!.sent[1], { t: "resume", id: "~r1", agents: { epoch: "epoch", v: 7 }, sends: { since: 3 } });
+  assert.deepEqual(s.sockets[0]!.sent[1], { t: "resume", id: "~r1", agents: { epoch: "epoch", v: 7 }, boxSends: { since: 3 } });
   assert.deepEqual(seen.map(m => m.t), ["welcome"]);
-  s.sockets[0]!.message({ t: "agents.snapshot", epoch: "current", v: 8, machines: [], agents: [] });
-  s.sockets[0]!.message({ t: "sends.more", since: 503 });
-  assert.deepEqual(s.sockets[0]!.sent[2], { t: "resume", id: "~r2", agents: { epoch: "current", v: 8 }, sends: { since: 503 } });
+  s.sockets[0]!.message({ t: "agents.snapshot", epoch: "current", v: 8, agents: [] });
 });
 
-test("session passes on a paged list only when whole, and keeps its cursor until then", async t => {
+test("session passes on a paged list only when whole", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const s = setup(); const seen: HubMessage[] = [];
-  const session = new Session(s.transport, mockAuth, () => ({ agents: { epoch: "old", v: 1 }, sends: { since: 0 } }));
+  const session = new Session(s.transport, mockAuth, () => ({ agents: { epoch: "old", v: 1 } }));
   t.after(() => session.close()); session.subscribe(m => { if (m.t !== "welcome") seen.push(m); }); session.connect();
-  const agent = (term: string) => ({ m: "local", term }) as Agent;
+  const agent = (term: string) => ({ m: "box:host", term }) as Agent;
   const box = (id: string) => ({ box: id }) as Box;
-  const first: HubMessage = { t: "agents.snapshot", epoch: "e", v: 5, machines: [], agents: [agent("a")], more: true };
+  const first: HubMessage = { t: "agents.snapshot", epoch: "e", v: 5, agents: [agent("a")], more: true };
   const middle: HubMessage = { t: "agents.page", epoch: "e", v: 5, boxes: [box("b-1")], agents: [agent("b")], more: true };
   const last: HubMessage = { t: "agents.page", epoch: "e", v: 5, agents: [agent("c")] };
   const open = async () => {
@@ -167,13 +165,9 @@ test("session passes on a paged list only when whole, and keeps its cursor until
   // A new snapshot starts over. A page of another list is dropped.
   socket.message(first); socket.message(first);
   socket.message({ ...last, v: 4 }); socket.message(middle);
-  socket.message({ t: "sends.more", since: 9 });
-  assert.deepEqual(socket.sent.at(-1), { t: "resume", id: "~r3", agents: { epoch: "old", v: 1 }, sends: { since: 9 } });
   socket.message(last);
-  assert.deepEqual(seen, [{ t: "agents.snapshot", epoch: "e", v: 5, machines: [], boxes: [box("b-1")],
+  assert.deepEqual(seen, [{ t: "agents.snapshot", epoch: "e", v: 5, boxes: [box("b-1")],
     agents: [agent("a"), agent("b"), agent("c")] }]);
-  socket.message({ t: "sends.more", since: 10 });
-  assert.deepEqual(socket.sent.at(-1), { t: "resume", id: "~r4", agents: { epoch: "e", v: 5 }, sends: { since: 10 } });
   assert.deepEqual(first.agents, [agent("a")]);
 });
 
@@ -266,7 +260,7 @@ test("4426 waits for activation and reloads once per immutable shell version", a
 
 test("same session wrapper preserves mock handshake and reconnect stream", async t => {
   const read = (name: string) => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url), "utf8"));
-  const fixtures = Object.fromEntries(["agents", "claude", "codex", "asks", "fetch"].map(n => [n, read(n)])) as unknown as Fixtures;
+  const fixtures = Object.fromEntries(["agents", "claude", "codex", "fetch"].map(n => [n, read(n)])) as unknown as Fixtures;
   const hub = new MockHub(fixtures); const session = new Session(hub.transport(), mockAuth);
   t.after(() => session.close()); const seen: string[] = []; session.subscribe(m => seen.push(m.t)); session.connect(); await flush();
   assert.deepEqual(seen.slice(0, 2), ["welcome", "agents.snapshot"]);

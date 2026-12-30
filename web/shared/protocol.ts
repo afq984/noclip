@@ -199,27 +199,6 @@ type EventBody =
 /** `uid` names an event of a box for good, also where `id` is numbered anew:
  * for the reader's place and opened groups, never for merging. */
 export type TranscriptEvent = { id: EventID; uid?: string; ts?: string } & EventBody;
-export interface AskInput {
-  command?: string;
-  description?: string;
-  reason?: string;
-  cwd?: string;
-  timeoutMs?: number;
-  background?: boolean;
-  path?: string;
-  diff?: FileDiff;
-  edits?: number;
-  replaceAll?: boolean;
-  exists?: boolean;
-  content?: Clip;
-  url?: string;
-  prompt?: string;
-  server?: string;
-  tool?: string;
-  json?: string;
-  files?: FileDiff[];
-  patch?: string;
-}
 export interface AskQuestion {
   header?: string;
   question: string;
@@ -236,7 +215,7 @@ export interface AskDetail {
   re: string;
   dialog: string;
   inputSha: string;
-  input: AskInput;
+  input: Record<string, never>;
   questions?: AskQuestion[];
   truncated?: { bytes: number; shownBytes?: number; lines: number };
 }
@@ -248,62 +227,6 @@ export interface ElsewhereWords {
   words: { by: "user" | "agent"; text: string }[];
   /** Something was left out to fit into 48 KiB: answers first, then the user's own. */
   cut?: true;
-}
-export interface AskOption {
-  reason?: boolean;
-  clipped?: boolean;
-  hint?: string;
-  n: string;
-  key?: string;
-  label: string;
-  role:
-    | "approve"
-    | "approve_always"
-    | "deny"
-    | "deny_feedback"
-    | "answer"
-    | "submit"
-    | "other";
-  def?: boolean;
-  needsText?: boolean;
-}
-export interface Ask {
-  badge?: string;
-  source?: "hook" | "screen";
-  state?: "pending" | "sending" | "answered" | "answered_elsewhere" | "unknown" | "fallback";
-  inputSha?: string;
-  prev?: string;
-  fallbackCause?: "interrupted" | "disconnected";
-  hold?: { until: number };
-  tool?: {
-    name: string;
-    kind: "bash" | "edit" | "multiedit" | "notebookedit" | "write" | "webfetch" | "mcp" | "codex_exec" | "codex_patch" | "question" | "other";
-  };
-  input?: AskInput;
-  questions?: AskQuestion[];
-  more?: boolean;
-  lines?: number;
-  id: string;
-  hash: string;
-  exact: string;
-  kind: "permission" | "question" | "plan" | "trust" | "unknown";
-  parsed: boolean;
-  title: string;
-  subject?: string;
-  question?: string;
-  options: AskOption[];
-  footerKeys?: string[];
-  multi?: [number, number];
-  callId?: string;
-  openedAt: number;
-  asOf: number;
-}
-export interface Machine {
-  m: string;
-  label: string;
-  state: "up" | "connecting" | "down" | "incompatible";
-  since?: number;
-  error?: string;
 }
 /** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
 export type BoxReason =
@@ -715,9 +638,6 @@ export interface Agent {
   /** Absent where the hub can't tell; an empty list says that all that was listed has ended. */
   left?: { commands: LeftCommand[]; more?: number };
   harnessName?: string;
-  capabilities?: {
-    typedAnswers: boolean;
-  };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
@@ -822,15 +742,6 @@ export interface Agent {
     key: string;
     liveness?: Liveness["state"];
   };
-  ask?: Ask;
-  answered?: {
-    dialog: string;
-    by: string;
-    label: string;
-    typed?: boolean;
-    elsewhere?: boolean;
-    at: number;
-  };
   queued: number;
   stale: boolean;
   asOf?: number;
@@ -889,115 +800,26 @@ export interface Page {
 }
 /** When, in ms, and the key of the conversation before it, on `local`, if the hub can show that. */
 export type Cleared = { at: number; before?: string };
-export type Key =
-  | "Up"
-  | "Down"
-  | "Left"
-  | "Right"
-  | "Tab"
-  | "shift+tab"
-  | "Enter"
-  | "Escape"
-  | "Backspace"
-  | "ctrl+c"
-  | "1"
-  | "2"
-  | "3"
-  | "4"
-  | "5"
-  | "6"
-  | "7"
-  | "8"
-  | "9";
-export type SendInput =
-  | {
-      kind: "text";
-      aim: {
-        conv: string;
-        lastPrompt: EventID | null;
-        dialog: string | null;
-        confirmMoved?: true;
-      };
-      payload: { text: string };
-    }
-  | {
-      kind: "ask";
-      aim: { dialog: string; hash?: string; inputSha?: string };
-      payload: { option: string; text?: string; reason?: string; answers?: never } |
-        { answers: AskAnswer[]; option?: never; text?: never; reason?: never };
-    }
-  | {
-      kind: "keys";
-      aim: { dialog: string; exact: string } | { stable: string };
-      payload: { keys: Key[]; count: number };
-    }
-  | {
-      kind: "raw";
-      aim: { stable: string };
-      payload: { text: string; submit: boolean };
-    }
-  | {
-      kind: "interrupt";
-      /** `turn` is required for a box agent, which ignores `key`. */
-      aim: { conv?: string };
-      payload: { key: "Escape" | "ctrl+c" };
-    };
-export type Send = {
-  t: "send";
-  id: string;
-  rid: string;
-  m: string;
-  term: string;
-  clientAt: number;
-  heldMs: number;
-  resendOf?: string;
-} & SendInput;
 export type Outcome =
   | "delivered"
   | "refused"
   | "unconfirmed"
-  | "mismatch"
   | "cancelled"
   | "expired"
   | "unknown"
   | "failed";
 export type Reason =
-  | "dialog_open"
-  | "conversation_moved"
-  | "session_changed"
   | "agent_gone"
-  | "dialog_changed"
-  | "dialog_gone"
-  | "screen_changed"
-  | "input_busy"
   | "status_unknown"
   | "agent_starting"
   | "agent_suspended"
-  | "no_session"
-  | "machine_unreachable"
   | "queue_full"
   | "too_large"
   /** The hub no longer has one of the message's files, or it is another device's. */
   | "file_gone" | "old_box" | "no_room" | "copy_failed" | "copy_timeout"
-  | "answer_field_busy"
-  | "answer_not_focused"
-  | "answer_not_cleared"
-  | "answer_not_echoed"
-  | "answer_not_settled"
-  | "answer_not_visible"
   | "not_supported"
   | "held_too_long"
   | "queued_too_long"
-  | "not_echoed"
-  | "not_submitted"
-  | "coordinator_lost"
-  | "hub_restart"
-  | "timeout"
-  | "herdr_error"
-  | "lock_timeout"
-  | "timeout_before_typing"
-  | "verification_pending"
-  | "verification_required"
   | "box_unavailable"
   /** A box send's run was replaced; or, after its write was committed, the box says nothing was written. */
   | "run_changed" | "not_written"
@@ -1008,28 +830,11 @@ export type Reason =
   | "turn_changed"
   /** An answer to a box agent: the question was withdrawn or its turn is over; or another answer was first. */
   | "question_gone" | "question_answered";
-export type Verification = "pending" | "not_found" | "exhausted" | "failed";
-export interface SendDetail {
-  verification?: Verification;
-  prompts?: number;
-  from?: string[];
-  latest?: EventID;
-  dialog?: string;
-  key?: string;
-  by?: string;
-  at?: number;
-  rev?: number;
-  hash?: string;
-  stable?: string;
-  dialogExact?: string;
-  next?: string;
-  since?: number;
-}
 /** What a box's harness said about a send, apart from its outcome (api.md §2.9). */
 export type BoxReceipt =
   | "acknowledged" | "started" | "still_queued" | "refused" | "cancelled" | "discarded" | "conflict";
 /**
- * A box message's state: its own stream and cursor, apart from send.state.
+ * A box message's state.
  * `version` is from 1 to Number.MAX_SAFE_INTEGER, no two of a device's messages
  * share one, and it is 0 with `none`.
  */
@@ -1049,24 +854,6 @@ export type BoxSendState = {
   hit?: string[];
 } & (
   | { state: "queued" | "sending"; queuePos?: number }
-  | { state: "done"; outcome: Outcome; reason?: Reason }
-  | { state: "none" }
-);
-export type SendState = {
-  t: "send.state";
-  re?: string;
-  rid: string;
-  m?: string;
-  term?: string;
-  kind?: SendInput["kind"];
-  /** An integer from 0 to Number.MAX_SAFE_INTEGER, as is `since`. */
-  version: number;
-  at: number;
-  detail?: SendDetail;
-  promptId?: EventID;
-  verification?: Verification;
-} & (
-  | { state: "accepted" | "queued" | "sending"; queuePos?: number }
   | { state: "done"; outcome: Outcome; reason?: Reason }
   | { state: "none" }
 );
@@ -1114,11 +901,7 @@ export type ErrorCode =
   | "not_found"
   | "too_large"
   | "internal"
-  | "machine_unreachable"
-  | "coordinator"
   | "rate_limited"
-  | "verification_pending"
-  | "verification_required"
   | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
@@ -1156,7 +939,6 @@ export type PairError = {
     | "internal";
 };
 export type ClientMessage =
-  | { t: "ask.fetch" | "ask.release"; id: string; dialog: string }
   /** The whole of a box agent's question: `dialog` is its `id`. The `ask.detail` has an empty `input` and `inputSha`. */
   | { t: "ask.fetch"; id: string; box: string; agent: string; dialog: string }
   /**
@@ -1275,7 +1057,6 @@ export type ClientMessage =
       t: "resume";
       id: string;
       agents?: { epoch: string; v: number };
-      sends?: { since: number };
       /** The highest box.send.state version the app has stored from a push. */
       boxSends?: { since: number };
       presence?: Presence;
@@ -1324,8 +1105,6 @@ export type ClientMessage =
       limit?: number;
     }
   | { t: "history.summaries"; id: string; items: { m: string; key: string }[] }
-  | Send
-  | { t: "send.verify"; id: string; rid: string }
   | { t: "send.cancel"; id: string; rid: string }
   | { t: "send.query"; id: string; rids: string[] }
   | { t: "rules.get"; id: string }
@@ -1342,8 +1121,7 @@ export type ClientMessage =
   | { t: "devices.list"; id: string }
   | { t: "devices.revoke"; id: string; device: string };
 /**
- * A prompt or Interrupt for a box agent. It has no `m` or `term`, so nothing
- * that handles terminals can take it. Its state comes back as box.send.state;
+ * A box message, its answer or an Interrupt. Its state comes back as box.send.state.
  * send.query and send.cancel take its `rid`.
  */
 export type BoxSend = {
@@ -1496,7 +1274,6 @@ export type HubMessage =
       t: "agents.snapshot";
       epoch: string;
       v: number;
-      machines: Machine[];
       /** Every box, oldest first: by creation time, then ID. */
       boxes?: Box[];
       agents: Agent[];
@@ -1508,7 +1285,6 @@ export type HubMessage =
       t: "agents.page";
       epoch: string;
       v: number;
-      machines?: Machine[];
       boxes?: Box[];
       agents?: Agent[];
       more?: true;
@@ -1519,15 +1295,12 @@ export type HubMessage =
       v: number;
       upsert: Agent[];
       remove: { m: string; term: string; at: number }[];
-      machines?: Machine[];
       /** Each changed box, whole. A new box goes last. */
       boxUpsert?: Box[];
       boxRemove?: string[];
       /** New lines of box agents that didn't otherwise change. */
       lines?: { m: string; term: string; line2: NonNullable<Agent["line2"]> | null }[];
     }
-  | { t: "sends.more"; since: number }
-  | SendState
   | BoxSendState
   | ({ t: "conv.page"; re?: string } & Page)
   | {

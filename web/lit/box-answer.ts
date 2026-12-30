@@ -103,7 +103,7 @@ export function outcomeWords(
   if (s.reason === "run_changed")
     return { lead: "The agent was restarted, so your answer wasn’t used." };
   if (s.reason === "not_written") return { lead: unsent };
-  return { lead: recoveryText({ ...s, t: "send.state" }) };
+  return { lead: recoveryText(s) };
 }
 
 export class BoxAnswers {
