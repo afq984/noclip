@@ -279,8 +279,7 @@ export function folds(
     thinkingHidden: boolean;
     /** Whether the conversation has more before these events. */
     earlier: boolean;
-    /** Whether the times say how long it worked: a terminal agent's wait for a permission
-     * isn't recorded. */
+    /** Whether the times record how long the agent worked. */
     timed: boolean;
   },
 ): Folds {

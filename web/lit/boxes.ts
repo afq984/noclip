@@ -95,13 +95,7 @@ export function rowSays(a: Agent, driven: { line?: string } | undefined) {
     (driven
       ? (driven.line ?? line2Says(a))
       : (line2Says(a) ??
-        (a.status === "unknown" && !lostOutcome(a)
-          ? "Status unknown"
-          : // Said of a terminal agent that has had output before: a start
-            // isn't trouble. A box's agent with no line says nothing.
-            a.completionSeq && !a.box
-            ? "No recent output"
-            : "")))
+        (a.status === "unknown" && !lostOutcome(a) ? "Status unknown" : "")))
   );
 }
 /** The counts the conversation's header puts after the state's word. */
@@ -204,21 +198,19 @@ export function inStoppedFold(model: HubStore, a: Agent) {
 const begun = (a: Agent) =>
   a.driver?.startedAt ??
   parseInt(/^a-([0-9a-f]{12})-/.exec(a.term)?.[1] ?? "0", 16);
-/** Agents as the list shows them: box by box, then the terminals'. A box's rows go newest
+/** Agents as the list shows them: box by box. A box's rows go newest
  * first, by when each was started or resumed, and after them its stopped ones, in the same
  * order. No row moves as work begins or ends, whatever order the hub sent them in. */
 export function listOrder(model: HubStore) {
   const boxes = model.boxes.map((box) => box.box);
   const place = (a: Agent) => (a.box ? boxes.indexOf(a.box.box) : boxes.length);
-  const id = (a: Agent) => (a.box ? a.term : "");
-  const start = (a: Agent) => (a.box ? begun(a) : 0);
   const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
   return model.listed.sort(
     (a, b) =>
       place(a) - place(b) ||
       fold(a) - fold(b) ||
-      start(b) - start(a) ||
-      (id(a) < id(b) ? 1 : id(a) > id(b) ? -1 : 0),
+      begun(b) - begun(a) ||
+      (a.term < b.term ? 1 : a.term > b.term ? -1 : 0),
   );
 }
 // The heading's word for each of the contract's statuses (api.md §2.9).
@@ -424,7 +416,7 @@ export function stopWarning(box: Box, agents: Agent[], deleting = false) {
 }
 /** Whether noclip shows an agent's conversation and writes to it. It can't to a box's or host
  * agent that a later version left, whose harness this one can't start. */
-export const talksTo = (a: Agent) => !a.box || a.transcript !== false;
+export const talksTo = (a: Agent) => a.transcript !== false;
 /**
  * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
  * is gone; boxes are off (never the host); it ended on a stopped host, which Resume starts; its
@@ -457,8 +449,7 @@ export function boxHold(model: HubStore, a: Agent) {
   // Only where Resume is the way on. A starting agent keeps the outcome until it is live.
   if (lostOutcome(a) && (!a.driver || a.driver.resume))
     return "Resume the agent to send";
-  // The preview's box agents behave as terminals.
-  if (!isBoxTarget(a.m) || !a.driver) return "";
+  if (!a.driver) return "";
   // A starting or initializing agent takes a message too: it waits for the agent.
   const ended = {
     stopping: "Can't send: the agent is stopping",

@@ -177,7 +177,7 @@ test("a message during a turn starts a stretch with its own line", () => {
   ]);
 });
 
-test("a wait for the user isn't counted, and a terminal agent has no time", () => {
+test("a wait for the user isn't counted, and local History shows no time", () => {
   const events = [
     asked(0),
     said(1),

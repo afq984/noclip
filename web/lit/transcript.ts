@@ -294,7 +294,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     return false;
   }
   /** A box's page can replace the one on screen and begin below what the reader is at, which is
-   * then read for, by `uid`. Terminal agents have none, and nothing changes for them. */
+   * then read for, by `uid`. Local History uses file positions. */
   private findPlace(page: Page) {
     const top = this.places[0];
     if (this.following || this.seek || !top || !this.previousPage) return;

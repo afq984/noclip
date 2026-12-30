@@ -37,7 +37,7 @@ export class MockLong {
   /** How many earlier pages were asked for. */
   asked = 0;
   readonly identity: string;
-  /** A box's or the host's events have `uid`s; a terminal agent's have none. */
+  /** A box's or the host's events have `uid`s; a local History file has none. */
   private uids: boolean;
   constructor(identity: string, uids: boolean) {
     this.identity = identity;

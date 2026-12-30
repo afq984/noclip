@@ -1277,8 +1277,7 @@ test("Check again sends a start, and a box's sheet closes when the box changes",
   ]);
 });
 
-// A hub's box agents have the address `box:<box>`, which takes no terminal message (api.md §2.9).
-test("an agent at a box's address offers no terminal Stop or Resume", async ({
+test("Resume takes a message while starting and a working agent queues it", async ({
   page,
 }) => {
   const open = async (scenario: string) => {
@@ -1295,7 +1294,6 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
   // While a Resume is under way the outcome is still unknown, and the card shows.
   await open("box-agent-resuming");
   await expect(page.getByTestId("outcome-unknown")).toBeVisible();
-  // Its status is unknown, and a box agent has no terminal to type into.
   await expect(page.getByTestId("composer-input")).toHaveAttribute(
     "placeholder",
     "Message the agent…",
@@ -1310,8 +1308,6 @@ test("an agent at a box's address offers no terminal Stop or Resume", async ({
 
   await open("box-agent-working");
   await expect(page.locator(".working-row")).toBeVisible();
-  await expect(page.getByTestId("stop")).toHaveCount(0);
-  // What it sends names the box, never a terminal.
   await send.click();
   await expect(page.getByTestId("pending-message")).toContainText("Go on");
   // The row stands before the post: the message is saved first.

@@ -379,9 +379,7 @@ export interface BoxHarness {
 }
 /**
  * A box agent's identity: the box's ID and the agent's ID within it, for the
- * life of the box. Its Agent record has `m` = `box:<box>` and `term` = `agent`,
- * an address no terminal can have. (The preview's older fixtures still put
- * box agents on the machine `local`, and behave as terminals there.)
+ * life of the box. Its Agent record has `m` = `box:<box>` and `term` = `agent`.
  */
 export type BoxRef = { box: string; agent: string };
 export type BoxMachine = `box:${string}`;

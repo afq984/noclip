@@ -290,10 +290,7 @@ async function listOf(page: Page, change: object) {
     change,
   );
 }
-for (const [completionSeq, words] of [
-  [0, ""],
-  [3, "No recent output"],
-] as const)
+for (const completionSeq of [0, 3])
   test(`a row with no output line, after ${completionSeq} results`, async ({
     page,
   }) => {
@@ -305,7 +302,7 @@ for (const [completionSeq, words] of [
     });
     const row = page.getByTestId("agent-row").filter({ hasText: "quiet" });
     await expect(row.first()).toContainText("Working");
-    await expect(row.getByText("No recent output")).toHaveCount(words ? 1 : 0);
+    await expect(row.first().locator(".row-line2")).toHaveText("Working");
   });
 
 test("a long name is cut to fit its row", async ({ page }) => {

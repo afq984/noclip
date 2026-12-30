@@ -2055,10 +2055,6 @@ div.step--said:hover {
   color: var(--danger);
   font-weight: var(--weight-medium);
 }
-.chip--attention {
-  color: var(--attention-text);
-  font-weight: var(--weight-medium);
-}
 .add {
   color: var(--diff-add-sign);
   font-weight: var(--weight-medium);
