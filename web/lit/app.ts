@@ -125,7 +125,7 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { driverShown, lostOutcome, lostTrack } from "./driver-word.ts";
+import { lostOutcome, lostTrack } from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
 import "./changes-sheet.ts";
@@ -1811,13 +1811,14 @@ export class HubApp extends SignalWatcher(LitElement) {
     const box = machine ? boxOf(m, agent) : undefined;
     const note =
       box && box.phase === "stopped" ? conversationBoxNote(m, box) : "";
-    const running = agent
-      ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
-      : row.live;
+    const word = agent
+      ? statusWord({ ...agent, status: shownStatus(m, agent) })
+      : row.live
+        ? "Running"
+        : "";
     // A box's folder is written from its home, as where it was chosen.
     const folder = agent?.box && row.cwd ? shownFolder(row.cwd) : row.cwd;
     const where = machine || folder;
-    const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
       class="row history-row"
@@ -1828,7 +1829,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       >
       <span class="row-line2 history-line"
         >${machine ? html`<span class="history-machine">${machine}</span>` : nothing}${note ? html`<span>&nbsp;(${note})</span>` : nothing}${folder ? html`<span class="history-where">${machine ? " · " : ""}${folder}</span>` : nothing}${where ? html`<span>&nbsp;·&nbsp;</span>` : nothing}<span
-          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${running ? " · Running" : failed ? " · Couldn't start" : ""}</span
+          >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${word && word !== note ? ` · ${word}` : ""}</span
         ></span
       >
     </button>`;

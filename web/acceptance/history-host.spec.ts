@@ -1,4 +1,5 @@
 import { test, expect } from "../shared/browser-test.ts";
+import type { Driver } from "../shared/protocol.ts";
 import type { Page } from "@playwright/test";
 
 // History reads local conversations from their files and opens Host agents directly.
@@ -125,13 +126,43 @@ test("what's in the list of agents is left out, but for a search", async ({
   );
   const search = page.getByRole("searchbox");
   await search.fill("work");
-  await expect(rows(page)).toHaveText(/At work now.*· Running/s);
+  await expect(rows(page)).toHaveText(/At work now.*· Working/s);
   // A listed agent that has stopped is found too, and isn't running.
   await search.fill("host agent");
   await expect(rows(page)).toHaveText(/A host agent's/);
   await expect(rows(page)).not.toContainText("Running");
   await search.fill("");
   await expect(rows(page)).toHaveCount(2);
+});
+
+test("History follows the agent's driver while the result stays open", async ({
+  page,
+}) => {
+  await withHistory(page, []);
+  await page.goto("/history?mock=1&scenario=box-agent-working");
+  await page.getByRole("searchbox").fill("a-scenario");
+  const line = rows(page).locator(".history-line");
+  const words = {
+    live: "Working",
+    unconfirmed: "Unknown",
+    starting: "Starting…",
+    initializing: "Starting…",
+    stopping: "Stopping…",
+    failed: "Couldn't start",
+    stopped: "Stopped",
+  } satisfies Record<Driver["state"], string>;
+  await expect(line).toBeVisible();
+  for (const state of Object.keys(words) as Driver["state"][]) {
+    await page.evaluate(
+      (state) =>
+        window.__mockHub!.boxScene("a-scenario", {
+          status: state === "live" ? "working" : "unknown",
+          driver: { state, run: "j-scenario" },
+        }),
+      state,
+    );
+    await expect(line).toContainText("· " + words[state]);
+  }
 });
 
 test("History with nothing but listed agents says where they are", async ({
