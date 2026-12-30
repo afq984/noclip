@@ -1,7 +1,7 @@
 package boxes
 
 // Messages the app sends to box agents (docs/design/api.md §2.9). Each is one
-// box_sends record per device and rid, apart from the terminal send queue.
+// box_sends record per device and rid.
 
 import (
 	"bytes"

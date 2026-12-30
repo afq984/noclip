@@ -24,7 +24,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/hub/webpush"
-	"github.com/afq984/noclip/internal/transport"
 	"net"
 	"net/http"
 	"net/netip"
@@ -434,7 +433,7 @@ func run() error {
 	if *coord != "" {
 		cfg.Coordinator = *coord
 	}
-	// Boxes are looked at before the store, the coordinators and any listener.
+	// Boxes are looked at before the store and any listener.
 	serving := hubServing{State: *dir, Admin: *socket, Config: *config, Cfg: cfg}
 	serving.Cwd, _ = os.Getwd() // box paths need both, and say so
 	serving.Exe, _ = os.Executable()
@@ -474,12 +473,6 @@ func run() error {
 			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-msg for running agents:", err)
 		}
 	}
-	binaries, e := coordinatorPaths(*dir, cfg.Coordinator)
-	if e != nil {
-		return e
-	}
-	manager := machines.New(registry, machines.List, machines.Connector(transport.Config{Binaries: binaries, Args: cfg.CoordinatorArgs, Stderr: &machines.SafeStderr{}}))
-	manager.Configured = cfg.Machines
 	if err := boxes.PruneUploads(ctx, db); err != nil {
 		fmt.Fprintln(os.Stderr, "could not finish deleting attachments:", err)
 	}
@@ -489,7 +482,7 @@ func run() error {
 	}
 	db.Retention = cfg.Retention
 	unstoppable := off != nil // the app can't stop a box
-	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files)
+	web, e := prepareWeb(ctx, cfg, *dir, db, registry, files)
 	if e != nil {
 		return e
 	}
@@ -601,7 +594,7 @@ type webHub struct {
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, files *uploads.Store) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -626,7 +619,7 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Auth: authn, Store: db, State: registry, Limits: cfg.Limits, Notify: notifications, Uploads: files, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Auth: authn, Store: db, State: registry, Limits: cfg.Limits, Notify: notifications, Uploads: files, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
 		computer := history.New(home)
 		handler.Local, handler.Files = computer, computer

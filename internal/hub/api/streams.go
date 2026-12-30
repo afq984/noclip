@@ -20,12 +20,7 @@ func randomNonce() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// transcripts is who reads the conversations of machine m: its coordinator, or
-// for this computer without one, the hub.
 func (s *Server) transcripts(m string) (hub.Coordinator, bool) {
-	if c, up := s.Coords.Get(m); up {
-		return c, true
-	}
 	return s.Local, m == "local" && s.Local != nil
 }
 
@@ -72,15 +67,9 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 			open["parent"] = parent
 			delete(open, "key")
 		}
-		for _, a := range x.s.State.All() {
-			if a.M == m && a.Conv != nil && a.Conv.Key == key {
-				open["terminal"] = a.Term
-				break
-			}
-		}
 		var opened map[string]json.RawMessage
 		if e := x.call(c, "transcript.open", open, &opened); e != nil {
-			x.err(id, "coordinator")
+			x.err(id, "internal")
 			return
 		}
 		if stream := get[map[string]json.RawMessage](opened, "stream"); stream != nil {
@@ -132,7 +121,7 @@ func (x *connection) conversation(t, id, m string, req map[string]json.RawMessag
 	}
 	var page map[string]json.RawMessage
 	if e := x.call(c, method, params, &page); e != nil {
-		x.err(id, "coordinator")
+		x.err(id, "internal")
 		return
 	}
 	if cleared != nil {
@@ -218,40 +207,21 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, from, watchKey
 		params := map[string]any{"key": from, "cursor": cursor, "budget": map[string]int{"bytes": min(60<<10, (64<<10)-envelope), "turns": 3, "envelopeBytes": envelope}}
 		stream, e := c.Watch(ctx, "transcript.watch", params)
 		if e != nil {
-			x.err("", "coordinator")
+			x.err("", "internal")
 			return
 		}
 		pages := make(chan map[string]json.RawMessage, 1)
 		go func() {
 			defer close(pages)
-			defer func() { stream.Close() }()
-			local := c == x.s.Local
+			defer stream.Close()
 			for {
 				raw, e := stream.Recv(ctx)
 				if e != nil {
-					// The link went: go on from the files, at the same place.
-					if local || ctx.Err() != nil || m != "local" || x.s.Local == nil {
-						return
-					}
-					local = true
-					next, e := x.s.Local.Watch(ctx, "transcript.watch", params)
-					if e != nil {
-						return
-					}
-					stream.Close()
-					stream = next
-					continue
+					return
 				}
 				var page map[string]json.RawMessage
 				if json.Unmarshal(raw, &page) != nil {
 					return
-				}
-				// A conversation that moved on isn't followed from the files.
-				if get[string](page, "type") == "moved" || get[string](page, "t") == "moved" {
-					local = true
-				}
-				if at, ok := page["cursor"]; ok {
-					params["cursor"] = at
 				}
 				select {
 				case pages <- page:

@@ -201,7 +201,7 @@ func TestPastMessages(t *testing.T) {
 	check(t, m.Attach(f.s.Store))
 	computer := history.New(home)
 	computer.Mark(m.MarkFile)
-	f.fake.Up, f.s.Local = false, computer
+	f.s.Local = computer
 	exec := func(q string, args ...any) {
 		_, err := f.s.Store.DB.Exec(q, args...)
 		check(t, err)

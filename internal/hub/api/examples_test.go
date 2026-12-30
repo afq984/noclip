@@ -394,7 +394,7 @@ func restarted(t *testing.T, f *apiFixture) *apiFixture {
 	f.http.Close()
 	st := state.New(f.s.Store)
 	n := notify.New(f.s.Store, st, &webpush.Sender{Key: f.s.Auth.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Coords: f.fake, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
+	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Local: f.fake, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)

@@ -34,24 +34,20 @@ type socketState struct {
 }
 
 type Server struct {
-	connMu    sync.Mutex
-	conns     map[*websocket.Conn]socketState
-	fileSends map[[2]string]context.CancelFunc // device and RID, across reconnects
-	connWG    sync.WaitGroup
-	closed    bool
-	rateMu    sync.Mutex
-	rates     map[string]*deviceRate
-	Auth      *auth.Auth
-	Store     *store.Store
-	State     *state.Registry
-	Limits    hub.SendLimits
-	Uploads   *uploads.Store
-	Notify    *notify.Manager
-	Coords    hub.Coordinators
-	// Local reads this computer's conversations while "local" isn't linked. Nil
-	// for a hub that doesn't.
-	Local hub.Coordinator
-	// Files lists this computer's conversations, for while it isn't linked.
+	connMu          sync.Mutex
+	conns           map[*websocket.Conn]socketState
+	fileSends       map[[2]string]context.CancelFunc // device and RID, across reconnects
+	connWG          sync.WaitGroup
+	closed          bool
+	rateMu          sync.Mutex
+	rates           map[string]*deviceRate
+	Auth            *auth.Auth
+	Store           *store.Store
+	State           *state.Registry
+	Limits          hub.SendLimits
+	Uploads         *uploads.Store
+	Notify          *notify.Manager
+	Local           hub.Coordinator
 	Files           Conversations
 	PublicURL       string
 	TailscaleLogins []string
