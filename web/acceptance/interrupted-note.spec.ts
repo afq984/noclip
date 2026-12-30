@@ -33,9 +33,9 @@ test("an interrupted turn says so between its steps", async ({ page }) => {
   await expect(row).toBeVisible();
   await expect(row).toHaveText("Interrupted");
   await expect(row.locator("details")).toHaveCount(0);
-  await expect(page.locator('details [data-event-id="u-900004:0"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator('details [data-event-id="u-900004:0"]'),
+  ).toHaveCount(0);
   // The steps on each side fold by themselves.
   await expect(page.locator(".folded-steps")).toHaveCount(2);
 });

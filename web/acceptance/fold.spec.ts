@@ -102,13 +102,17 @@ function fixed(first = 1) {
   ];
 }
 
-async function opened(page: Page, events: TranscriptEvent[], scenario = "") {
+async function opened(
+  page: Page,
+  events: TranscriptEvent[],
+  scenario = "host-transcript",
+) {
   await page.route("**/fixtures/claude.json", (route) =>
     route.fulfill({
       json: { ...claude, events, more: false, fromStart: true },
     }),
   );
-  await page.goto(`/a/local/claude?mock=1${scenario}`);
+  await page.goto(`/a/box:host/a-2-idle?mock=1&scenario=${scenario}`);
   await expect(page.getByTestId("app-ready")).toBeVisible();
 }
 const lines = (page: Page) => page.locator(".worked-line");
@@ -122,10 +126,10 @@ const copied = async (page: Page) => {
   return page.evaluate(() => navigator.clipboard.readText());
 };
 const away = async (page: Page) => {
-  await page.getByRole("button", { name: /^live / }).click();
-  await expect(page).toHaveURL(/\/a\/local\/live/);
-  await page.getByRole("button", { name: /^claude / }).click();
-  await expect(page).toHaveURL(/\/a\/local\/claude/);
+  for (const term of ["a-6-working", "a-2-idle"]) {
+    await page.locator(`[data-agent="box:host/${term}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(`/a/box:host/${term}`));
+  }
 };
 
 test("a finished turn folds to its report and answer, and opens in place", async ({
@@ -133,7 +137,7 @@ test("a finished turn folds to its report and answer, and opens in place", async
 }) => {
   await opened(page, fixed());
   const [line] = [lines(page)];
-  await expect(line).toHaveText("Worked · 3 steps · 1 failed");
+  await expect(line).toHaveText("Worked for 4m 12s · 3 steps · 1 failed");
   await expect(line).toHaveAttribute("aria-expanded", "false");
   await expect(steps(page)).toHaveCount(0);
   await expect(prose(page, "Now the fix.")).toHaveCount(0);
@@ -175,8 +179,8 @@ for (const [filled, before] of [
       said(1, "Hello to you."),
     ]);
     await page.evaluate((events) => {
-      window.__mockHub!.setStatus("local", "claude", "working");
-      window.__mockHub!.appendEvents("local", "claude/fixture", events);
+      window.__mockHub!.setStatus("box:host", "a-2-idle", "working");
+      window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", events);
     }, fixed(20));
     await expect(prose(page, "Done.").last()).toBeVisible();
     await expect(page.locator(".working-row")).toBeVisible();
@@ -187,7 +191,7 @@ for (const [filled, before] of [
     const was = await stands();
     const folded = await lines(page).count();
     await page.evaluate(() =>
-      window.__mockHub!.setStatus("local", "claude", "done"),
+      window.__mockHub!.setStatus("box:host", "a-2-idle", "done"),
     );
     await expect(page.locator(".working-row")).toHaveCount(0);
     await expect(
@@ -220,8 +224,8 @@ test("a question and a message sent during the turn stay in sight", async ({
     said(90, "Done."),
   ]);
   await expect(lines(page)).toHaveText([
-    "Worked · 2 steps",
-    "Worked · 2 steps",
+    "Worked for 12s · 2 steps",
+    "Worked for 10s · 2 steps",
   ]);
   await expect(page.getByText("Which one?").first()).toBeVisible();
   await expect(prose(page, "Leave the tests alone.")).toBeVisible();
@@ -263,7 +267,7 @@ test("older messages that arrive leave what's read where it was", async ({
       ),
     );
   // Pages of 40 events, the first of which begins inside a turn.
-  await opened(page, events, "&scenario=fold-paged");
+  await opened(page, events, "fold-paged");
   // The turn the page begins in says no numbers, as they'd be a part.
   await expect(lines(page).first()).toHaveText("Worked");
   const before = await page.locator(".msg-user").count();
@@ -287,7 +291,7 @@ test("older messages that arrive leave what's read where it was", async ({
     .toBeLessThanOrEqual(1);
   // And its beginning there, the turn that had none says its numbers.
   await expect(
-    page.getByText("Worked · 3 steps · 1 failed").first(),
+    page.getByText("Worked for 4m 12s · 3 steps · 1 failed").first(),
   ).toBeVisible();
 });
 
@@ -335,7 +339,7 @@ test("the place holds where the start of a folded turn comes in", async ({
   ];
   await page.setViewportSize({ width: 390, height: 420 });
   // A page of two events, and two more at each read back.
-  await opened(page, events, "&scenario=midturn");
+  await opened(page, events, "host-midturn");
   const log = page.getByTestId("transcript"),
     next = page.locator(".msg-user", { hasText: "Next." }),
     line = page.locator(".worked-line"),

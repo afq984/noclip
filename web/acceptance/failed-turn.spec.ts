@@ -41,9 +41,9 @@ test("a failed turn says why between its steps", async ({ page }) => {
     "The model <b>*Big 1.0*</b> is not allowed.\nAsk for it.",
   );
   await expect(row.locator("details")).toHaveCount(0);
-  await expect(page.locator('details [data-event-id="u-900004:0"]')).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator('details [data-event-id="u-900004:0"]'),
+  ).toHaveCount(0);
   // The steps on each side fold by themselves.
   await expect(page.locator(".folded-steps")).toHaveCount(2);
   await expect(page.locator('[data-event-id="u-900008:0"]')).toContainText(

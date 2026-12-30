@@ -2183,7 +2183,7 @@ export async function createMockTransport(): Promise<Transport> {
   const hub = new MockHub(fixtures);
   if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
   const scroll = scenario === "scroll" || scenario?.startsWith("scroll-");
-  if (scroll || scenario === "host-transcript" || scenario === "host-long" || scenario === "host-midturn") {
+  if (scroll || scenario === "fold-paged" || scenario === "host-transcript" || scenario === "host-long" || scenario === "host-midturn") {
     hub.boxes.load("host-mixed");
     const page = scroll ? scrollConversation(fixtures.claude, scenario === "scroll-growing") : fixtures.long ?? fixtures.claude;
     hub.appendEvents("box:host", "claude/a-2-idle", page.events);

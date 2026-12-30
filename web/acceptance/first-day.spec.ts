@@ -314,7 +314,7 @@ for (const [what, viewport, touch] of [
     test(`the cursor ${touch ? "leaves the field" : "stays in the field"} after Send on ${what}`, async ({
       page,
     }) => {
-      await page.goto("/a/local/claude?mock=1");
+      await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
       await expect(page.getByTestId("app-ready")).toBeVisible();
       const field = page.getByTestId("composer-input");
       await field.fill("first words");
@@ -503,7 +503,7 @@ test("a conversation says its records in the reader's words", async ({
       },
     });
   });
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   // A reply of one line is no count at its step's row.
   await expect(page.getByRole("button", { name: /^Bash/ })).not.toContainText(
     "line",
