@@ -1048,6 +1048,7 @@ export class MockHub {
     this.pushEvents(m, key, [{ id: `${off}:0`, kind: "text", text }]);
   }
   private pushEvents(m: string, key: string, events: TranscriptEvent[], publish = true) {
+    if (isBoxTarget(m)) events = events.map(e => ({ ...e, uid: e.uid ?? "u-" + e.id }));
     const page = this.pages.get(`${m}/${key}`)!;
     page.events.push(...events);
     page.cursor = `mock:${page.events.length}`;

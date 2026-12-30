@@ -24,7 +24,7 @@ test("a task notification is a collapsed Background task step", async ({
     }),
   );
   await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
-  const event = page.locator('[data-event-id="9000:0"]');
+  const event = page.locator('[data-event-id="u-9000:0"]');
   await expect(event).toBeAttached();
   const folded = event.locator(
     "xpath=ancestor::details[contains(@class,'folded-steps')]",
@@ -38,7 +38,7 @@ test("a task notification is a collapsed Background task step", async ({
   await expect(event.locator(".msg-user")).toHaveCount(0);
   // The raw origin is inside the fold.
   await expect(
-    page.locator('[data-event-id="9001:0"] summary .tool'),
+    page.locator('[data-event-id="u-9001:0"] summary .tool'),
   ).toHaveText("Automatic message");
   await page.getByRole("button", { name: "More", exact: true }).click();
   const prompts = page.locator(".prompt-row");
