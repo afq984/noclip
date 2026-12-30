@@ -200,7 +200,7 @@ test("a rejected login is copied from its conversation, and only that one", asyn
     }),
   );
   const line = page.getByTestId("login-rejected");
-  const copied = "If you just copied it, stop the agent and press Resume.";
+  const copied = "If you just copied it, stop the agent and send a message.";
   await expect(line).not.toContainText(copied);
   await line.getByRole("button", { name: "Copy login again…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);

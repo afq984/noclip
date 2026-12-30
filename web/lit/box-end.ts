@@ -221,7 +221,7 @@ export function loginNotice(model: HubStore) {
     ${
       // Of another account, for one: a running agent may keep to the one it began with.
       copied
-        ? html`<p>If you just copied it, stop the agent and press Resume.</p>`
+        ? html`<p>If you just copied it, stop the agent and send a message.</p>`
         : nothing
     }
     ${
