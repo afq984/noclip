@@ -1,38 +1,35 @@
 # noclip
 
-noclip is a self-hosted web app for working with coding agents from a phone or a desktop. You run its hub on your own
-Linux computer. The hub starts the agents, keeps them running while you're away, and serves the app, where you read
-what they do and send them more work.
+noclip is a self-hosted web app for working with coding agents from a phone or a desktop. Its hub runs on your
+own Linux computer, starts the agents, and keeps them running while you're away.
 
 Agents run in one of two places:
 
 - **Host:** directly on the computer, as you, with your files and your logins. Claude Code, Codex and Antigravity.
-- **A box:** a sandbox with its own files, processes and network. The same three agents, with copies of
-  your logins.
+- **A box:** a sandbox with its own files, processes and network. The same agents, each with a copy of your login.
 
-noclip is early software for one user, and you build it from source.
+noclip is early software, built from source.
 
 ## What works
 
-- **Agents:** start one in a folder with a first message, stop it, write to it to resume it, rename it. Several run side by side, and
-  the list shows which ones need you. Agents keep running when the hub restarts.
+- **Agents:** start one in a folder with a first message, rename it, stop it. A message to a stopped agent resumes it.
+  The list shows which need you. They keep running when the hub restarts.
 - **Conversations:** read answers and tool steps as they happen, interrupt a turn, and write while the agent works. Your
   message goes in between two steps, or after the turn for Antigravity. You can answer questions from Claude Code and
   Antigravity, and pick each agent's model and effort.
-- **Files:** attach pictures and text files, open the files an agent names, and comment on their lines.
-- **Boxes:** create, start, stop and delete them from the app, and bind-mount folders of the host into them, read-only or
-  read-write.
-- **Agents together:** agents can start and message other agents, in a box only those of the same box, and present a diff
-  for you to comment on.
-- **Host only:** you can browse folders from a conversation, read earlier conversations of Claude Code, Codex and
-  Antigravity from the same computer, and continue those of Claude Code.
+- **Files:** attach pictures and text files, browse folders from a conversation, open files and comment on their lines.
+- **Boxes:** create, start, stop and delete them from the app, choose their agents, and bind-mount folders of the host,
+  read-only or read-write. Codex and Antigravity in boxes haven't been tried with a real login yet.
+- **Agents together:** agents can start and message others, in a box only those of the same box, and present a diff for
+  you to comment on.
+- **History:** read earlier conversations, also those from a terminal on this computer. Of these you can continue Claude
+  Code's, on Host. To read one from a stopped box, start the box.
 - **Notifications:** Web Push when an agent needs you or finishes. The tests don't cover delivery to real phones.
 
 ## What doesn't work yet
 
-- Approvals: every agent noclip starts acts without asking first.
-- Answering a question that Codex asks through its interface: noclip shows it, but declines it.
-- Browsing a box's files. You can open the ones an agent names.
+- Approvals: every agent acts without asking first.
+- Answering questions from Codex: noclip shows them, but declines them.
 - A terminal in the app, and viewing PDFs or rendered HTML.
 - More than one user, starting agents on other computers, and hubs on anything but Linux x86-64.
 
@@ -40,21 +37,25 @@ noclip is early software for one user, and you build it from source.
 
 ## Risks
 
-- **Host agents have full access.** They can do anything your account can, without asking, including changing or deleting
-  your files, using your logins and controlling noclip itself. They are off until you turn them on.
+- **Host agents have full access.** They can do anything your account can, without asking, including deleting your
+  files, using your logins and controlling noclip itself. They are off until you turn them on.
 - **A folder can run programs.** On Host, only start agents in folders you trust: Claude Code and Antigravity run the
-  hooks and MCP servers that a folder's files name, without asking. Codex uses the folder's settings, MCP servers
-  included, unless you marked the folder untrusted, but runs its hooks only once you approved them in Codex's terminal.
-- **Boxes guard against accidents. Don't use them to run code you know is hostile.** They share the computer's kernel. An
-  agent in a box can't use your other files or reach your local network, but it can reach the public internet, and it can
-  use and send away anything you put in the box.
-- **A bind mount is the real folder.** Through it a box can also use the sockets in the folder, even when it's
-  read-only. With read-write, it can change scripts and git hooks that you or your Host agents run later.
-- **A box gets a copy of the login of each agent you pick for it.** Anything in the box can use it, and either copy may be
-  logged out when the other renews it.
-- **A paired device acts as you.** Revoke a lost one with `noclip devices revoke ID`.
+  hooks and MCP servers that a folder's files name, without asking. So does Codex, unless you marked the folder
+  untrusted, but it runs hooks only once you approved them in its terminal.
+- **Boxes guard against accidents. Don't use them to run code you know is hostile.** They share the computer's kernel.
+  An agent in a box can't use files you didn't give the box or reach your local network. It can reach the public
+  internet, and use and send away anything in the box or mounted into it.
+- **A bind mount is the real folder.** A box can use the sockets in it, even read-only. With read-write, it can change
+  scripts and git hooks that you or your Host agents run later.
+- **A box gets a copy of the login of each agent you pick for it.** Anything in the box can use it, and either copy may
+  be logged out when the other renews it.
+- **A paired device acts as you.** Revoke a lost one: `noclip devices list` shows its ID for `noclip devices revoke ID`.
+  That may not be enough. Whoever held it could have had a Host agent do anything your account can, or changed your
+  files through a read-write bind mount. So also stop agents and revoke devices you don't know, check
+  `~/.ssh/authorized_keys` and what starts by itself, and replace your logins and keys. Only reinstalling the computer
+  removes all doubt.
 
-[Security promises](docs/decisions.md#security-promises) lists what noclip promises and what it doesn't.
+See also what noclip [promises and doesn't](docs/decisions.md#security-promises).
 
 ## Set up
 
@@ -68,7 +69,7 @@ You need:
   `/etc/resolv.conf` must be a [supported layout](docs/build.md#host-resolver-for-boxes).
 - An HTTPS address for the app. These steps use [Tailscale Serve](https://tailscale.com/kb/1312/serve).
 
-**1. Build and install,** from a checkout of this repository, as your own user:
+**1. Build and install,** from a checkout, as your own user:
 
 ```sh
 bazel build //cmd/noclip //web/lit:dist
@@ -77,11 +78,11 @@ cp -rL --no-preserve=mode bazel-bin/web/lit/dist/. ~/.local/share/noclip-web/
 bazel run //cmd/noclip -- setup
 ```
 
-`setup` installs `~/.local/bin/noclip` and its systemd user units, and asks systemd to keep them running after you log
-out. The commands below assume that `~/.local/bin` is on your `PATH`.
+`setup` installs `~/.local/bin/noclip` and its systemd user units, and has them keep running after you log out. Put
+`~/.local/bin` on your `PATH`.
 
 **2. Write the settings** in `~/.config/noclip/noclip.toml` (create the folder with `mkdir -m 700 -p ~/.config/noclip`).
-Paths must be written out in full:
+Write paths in full:
 
 ```toml
 public_url = "https://<name>.<tailnet>.ts.net"
@@ -116,17 +117,15 @@ Agents keep running.
 
 ## Development
 
-`bazel test //...` checks everything. It needs a few system packages, listed in
-[docs/build.md](docs/build.md). The design notes are in [docs/design/](docs/design/), many of them drafts. Start with
-[boxes](docs/design/boxes.md) and the [hub's API](docs/design/api.md).
+`bazel test //...` checks everything. [docs/build.md](docs/build.md) lists the system packages it needs. Design notes are
+in [docs/design/](docs/design/), many of them drafts.
 
 ## License and acknowledgements
 
 noclip is under the [MIT License](LICENSE). It includes or builds on:
 
 - **[collie](https://github.com/AltanS/collie)** (MIT, Copyright (c) 2026 Altan Sarisin): Markdown parser
-  (`web/lit/markdown.ts`), transcript fixtures (`internal/transcript/testdata/collie/`),
-  and design ideas.
+  (`web/lit/markdown.ts`), transcript fixtures (`internal/transcript/testdata/collie/`), and design ideas.
 - **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT, Copyright (c) 2026 T3 Tools Inc.): design tokens and
   measurements, re-implemented in `web/lit/tokens.css` and `web/lit/style.css`. Its palette steps are those of
   [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) v4 (MIT, Copyright (c) Tailwind Labs, Inc.).
