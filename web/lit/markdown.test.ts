@@ -234,23 +234,19 @@ test("Code keeps its own indentation, however its fence stands", () => {
     "",
     "\n  \n",
   ];
-  for (const chat of [false, true])
-    for (const code of flush) {
-      const fenced = `  \`\`\`\n${code}\n  \`\`\``;
-      assert.deepEqual(outline(parseMarkdown(fenced, { chat })), [{ code }]);
-      assert.deepEqual(outline(parseMarkdown(`1. a\n${fenced}`, { chat })), [
-        [["a", { code }]],
-      ]);
-      assert.deepEqual(
-        outline(
-          parseMarkdown(
-            `- a\n  - b\n${fenced.replaceAll("  ```", "    ```")}`,
-            { chat },
-          ),
-        ),
-        [[["a", [["b", { code }]]]]],
-      );
-    }
+  for (const code of flush) {
+    const fenced = `  \`\`\`\n${code}\n  \`\`\``;
+    assert.deepEqual(outline(parseMarkdown(fenced)), [{ code }]);
+    assert.deepEqual(outline(parseMarkdown(`1. a\n${fenced}`)), [
+      [["a", { code }]],
+    ]);
+    assert.deepEqual(
+      outline(
+        parseMarkdown(`- a\n  - b\n${fenced.replaceAll("  ```", "    ```")}`),
+      ),
+      [[["a", [["b", { code }]]]]],
+    );
+  }
   // Indented with its fence, it loses that much and no more.
   assert.deepEqual(
     outline(
@@ -261,31 +257,26 @@ test("Code keeps its own indentation, however its fence stands", () => {
 });
 
 test("Code can start on an item's own line", () => {
-  for (const chat of [false, true])
-    assert.deepEqual(
-      outline(
-        parseMarkdown("- ```sh\n  ls\n    -l\n  ```\n- b\n\nAfter.", { chat }),
-      ),
-      [[["", { code: "ls\n  -l" }], ["b"]], { p: "After." }],
-    );
+  assert.deepEqual(
+    outline(parseMarkdown("- ```sh\n  ls\n    -l\n  ```\n- b\n\nAfter.")),
+    [[["", { code: "ls\n  -l" }], ["b"]], { p: "After." }],
+  );
 });
 
 test("A definition under a point gives its link the address", () => {
-  for (const chat of [false, true])
-    for (const indent of ["  ", "    ", "\t\t"]) {
-      const [list, ...rest] = parseMarkdown(
-        `- a\n  - see [docs][d]\n\n${indent}[d]: http://x.test/\n`,
-        { chat },
-      );
-      assert.ok(list?.kind === "list" && !rest.length);
-      const inner = list.items[0]!.blocks![0]!;
-      assert.ok(inner.kind === "list");
-      assert.deepEqual(inner.items[0]!.spans, [
-        text("see "),
-        { kind: "link", href: "http://x.test/", spans: [text("docs")] },
-      ]);
-      assert.ok(!JSON.stringify(list).includes("[d]"));
-    }
+  for (const indent of ["  ", "    ", "\t\t"]) {
+    const [list, ...rest] = parseMarkdown(
+      `- a\n  - see [docs][d]\n\n${indent}[d]: http://x.test/\n`,
+    );
+    assert.ok(list?.kind === "list" && !rest.length);
+    const inner = list.items[0]!.blocks![0]!;
+    assert.ok(inner.kind === "list");
+    assert.deepEqual(inner.items[0]!.spans, [
+      text("see "),
+      { kind: "link", href: "http://x.test/", spans: [text("docs")] },
+    ]);
+    assert.ok(!JSON.stringify(list).includes("[d]"));
+  }
   // A path can't be opened from here, so it stays readable.
   assert.deepEqual(
     outline(parseMarkdown("- see [docs][d]\n\n    [d]: ./x.md")),
@@ -295,16 +286,15 @@ test("A definition under a point gives its link the address", () => {
 
 test("A definition no link uses reads as text, but not in a file", () => {
   const lines = "Failed:\n[FAIL]: TestFoo\n[FAIL]: TestBar";
-  for (const chat of [false, true])
-    assert.deepEqual(parseMarkdown(lines, { chat, breaks: true }), [
-      paragraph(
-        text("Failed:"),
-        br,
-        text("[FAIL]: TestFoo"),
-        br,
-        text("[FAIL]: TestBar"),
-      ),
-    ]);
+  assert.deepEqual(parseMarkdown(lines, { breaks: true }), [
+    paragraph(
+      text("Failed:"),
+      br,
+      text("[FAIL]: TestFoo"),
+      br,
+      text("[FAIL]: TestBar"),
+    ),
+  ]);
   assert.deepEqual(parseMarkdown(lines, { file: true }), [
     paragraph(text("Failed:")),
   ]);
