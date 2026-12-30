@@ -357,6 +357,9 @@ func (s *state) reply(out *adapter.Output, f frame, o adapter.Observation) bool 
 				if s.Failed {
 					why := strings.TrimPrefix(strings.TrimPrefix(string(s.Said), warning), "agent executor error: ")
 					p["subtype"], p["status"], p["error"] = "error", "failed", clip(strings.TrimSpace(why))
+					if n, ok := stepNumber(s.Step); ok {
+						p["step"] = n // for LoginRefused
+					}
 				}
 			case "cancelled":
 				p["status"] = "interrupted"

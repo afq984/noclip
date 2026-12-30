@@ -236,6 +236,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 		maps.DeleteFunc(said[k], func(at int64, _ adapter.Said) bool { return at < end })
 	}
+	loop := ctx // commit's own ends with the reading
 	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
@@ -248,6 +249,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		if err == nil {
 			ended(k, math.MaxInt64)
 			said[k] = d.Said
+			x.loginRefused(loop, by[k], d.Observations)
 		}
 		return err
 	}

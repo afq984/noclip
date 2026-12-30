@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -459,4 +460,30 @@ func recordLoginResult(ctx context.Context, c *sql.Conn, k child, payload []byte
 	_, err := c.ExecContext(ctx, `DELETE FROM login_rejections WHERE box=?1 AND agent=
 		(SELECT agent FROM box_starts WHERE box=?1 AND instance=?2 AND process=?3)`, k.Box, k.Instance, k.Process)
 	return err
+}
+
+// loginRefused looks beside the loop whether a's login was refused in the turn that all ended, for a
+// harness that says so only in its file. A hub that ends meanwhile doesn't look again.
+func (x *liveLoop) loginRefused(ctx context.Context, a *liveAgent, all []adapter.Observation) {
+	refused := codecs[a.harness].loginRefused
+	all = slices.DeleteFunc(slices.Clone(all), func(o adapter.Observation) bool { return o.Kind != "result" })
+	if refused == nil || len(all) == 0 || x.local.id == launch.HostID {
+		return
+	}
+	o, at := all[len(all)-1], time.Now().UnixMilli()
+	x.beside.Go(func() {
+		is, err := refused(ctx, x.place(), a.session, o.Payload)
+		if is {
+			// Only if nothing later is known of the agent.
+			_, err = x.local.db.DB.ExecContext(ctx, `INSERT INTO login_rejections(box,agent,first_at,last_at)
+				SELECT box,agent,?5,?5 FROM box_drivers WHERE box=?1 AND job=?4 AND ?6=(SELECT max(end_offset) FROM box_events
+					WHERE box=?1 AND instance=?2 AND process=?3 AND kind='result' AND decision='applied')
+				ON CONFLICT(box,agent) DO UPDATE SET last_at=excluded.last_at`, x.local.id, a.Instance, a.Process, a.Run, at, o.End)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Printf("box %s: agent %s: whether its login was refused: %v", x.local.id, a.Agent, err)
+		} else if is && err == nil && x.m.agents.Changed != nil {
+			x.m.agents.Changed(a.AgentRun)
+		}
+	})
 }

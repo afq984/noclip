@@ -54,6 +54,9 @@ type codec struct {
 	// setModel has a session use a model from its next turn on, on its own and only as long as its
 	// process runs (tellModel). nil: a prompt can name one, or the harness can't change it so.
 	setModel func(id, session string, use modelUse) (inputLine, error)
+	// loginRefused reads in the session's file whether a result means that its login was refused.
+	// nil: decode tells.
+	loginRefused func(ctx context.Context, place ops.Place, session string, result []byte) (bool, error)
 }
 
 // modeUnknown is the code of a start that was refused because of its mode.

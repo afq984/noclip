@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -50,6 +51,24 @@ var LoggedOut = ops.Func[struct{}, bool]{Name: "agy.loggedOut",
 		}
 		return gone(login) && gone("settings.json"), nil
 	}}
+
+// LoginRefused says whether an error, by the step that a failed result names, is that Google didn't
+// take the login. Its words are for people and differ by the kind of login. Its code is HTTP's or,
+// where the login ran out, gRPC's. The step is in the file before the result comes.
+func (s Source) LoginRefused(ctx context.Context, result []byte) (bool, error) {
+	var at struct{ Step *int64 }
+	if json.Unmarshal(result, &at) != nil || at.Step == nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, readFor)
+	defer cancel()
+	b, err := s.copy(ctx, *at.Step, *at.Step+1)
+	if err != nil || len(b.Rows) == 0 || b.Rows[0].Kind != 17 {
+		return false, err
+	}
+	code := unpack(unpack(b.Rows[0].Body).at(24, 3))[7].number
+	return code == 401 || code == 16, nil
+}
 
 // Filed says whether a session has a conversation, without opening it.
 var Filed = ops.Func[string, bool]{Name: "agy.filed", Errors: fileErrors,

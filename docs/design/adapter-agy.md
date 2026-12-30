@@ -29,7 +29,9 @@ logins against a stand-in for the provider, 1.6.4 and 1.6.6 alike, and to be che
 - A running agent keeps the login that it began with, also after a new one is copied in. It needs a Stop, and the next
   message then resumes it with the new one. So its report has `rereadsLogin` false.
 - When the provider refuses the login, the turn ends with Antigravity's words for it and nothing else in the protocol. The
-  page shows them, and not yet the login rejection of api.md.
+  error's step in the conversation's file has a code, 401 or 16, and is there before the turn's result comes. So after a
+  turn that failed the hub reads that one step, and with such a code it's the login rejection of api.md. A hub that isn't
+  running just then, or is connecting to the box again, doesn't look later; the next refused turn tells.
 
 **Model and effort.** The list is in the answer that opens a session. It has a model once for each effort
 ("big-1-low"), and the session's options have the names without one, so the hub shows each model once, with its

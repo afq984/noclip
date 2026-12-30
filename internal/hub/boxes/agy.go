@@ -14,6 +14,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 // The modes that an Antigravity agent can be saved in: with agyAsks it asks for what its settings
@@ -43,6 +44,9 @@ func agyCodec() codec {
 				return "", err
 			}
 			return noModel, nil
+		},
+		loginRefused: func(ctx context.Context, place ops.Place, session string, result []byte) (bool, error) {
+			return agy.Source{Place: place, Session: session, Running: true}.LoginRefused(ctx, result)
 		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
 	}

@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,5 +163,31 @@ func TestLoggedOut(t *testing.T) {
 	}
 	if got, err := LoggedOut.At(t.Context(), Stored{Home: t.TempDir()}.inBox().Place, struct{}{}); !got || err != nil {
 		t.Error("in a new home:", got, err)
+	}
+}
+
+// Only an error's code says that the login was refused, never its words.
+func TestLoginRefused(t *testing.T) {
+	s, db := database(t, "schema")
+	field := func(n byte, b []byte) []byte { return append([]byte{n<<3 | 2, byte(len(b))}, b...) }
+	for i, tc := range []struct {
+		kind, code int
+		want       bool
+	}{{17, 401, true}, {17, 16, true}, {17, 403, false}, {17, 503, false}, {17, 7, false}, {17, 0, false}, {15, 401, false}} {
+		body := append(field(2, []byte("Error 401, login")), binary.AppendUvarint([]byte{7 << 3}, uint64(tc.code))...)
+		body = field(3, body)
+		execSQL(t, db, "INSERT INTO steps(idx,step_type,status,step_payload) VALUES (?,?,3,?)", i, tc.kind, append([]byte{24<<3&0x7f | 2 | 0x80, 24 >> 4, byte(len(body))}, body...))
+		if got, err := s.inBox().LoginRefused(t.Context(), fmt.Appendf(nil, `{"status":"failed","step":%d}`, i)); got != tc.want || err != nil {
+			t.Errorf("a step of type %d with code %d: %v, %v", tc.kind, tc.code, got, err)
+		}
+	}
+	for _, result := range []string{`{"status":"completed"}`, `{"step":99}`} {
+		if got, err := s.inBox().LoginRefused(t.Context(), []byte(result)); got || err != nil {
+			t.Error(result, got, err)
+		}
+	}
+	s.Session = id(9)
+	if _, err := s.inBox().LoginRefused(t.Context(), []byte(`{"step":0}`)); err == nil {
+		t.Error("a file that isn't there says nothing")
 	}
 }
