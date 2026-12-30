@@ -97,9 +97,6 @@ export function transcriptRange(page: Pick<Page, "start" | "cursor">) {
 export function legacyPage(page: Pick<Page, "cursor">) {
   return page.cursor.startsWith("c2:");
 }
-function latestEventID(a?: EventID, b?: EventID): EventID | undefined {
-  return a && (!b || compareEventIDs(a, b) > 0) ? a : b;
-}
 export function compareEventIDs(a: EventID, b: EventID): number {
   const [aOff, aIndex] = a.split(":").map(BigInt);
   const [bOff, bIndex] = b.split(":").map(BigInt);
@@ -1016,9 +1013,6 @@ export class HubStore extends HubState {
           fromStart: m.fromStart || !!keep?.fromStart,
           cursor: earlier ? (previous?.cursor ?? m.cursor) : m.cursor,
           more: earlier ? (previous?.more ?? m.more) : m.more,
-          previousPrompt: replace
-            ? m.previousPrompt
-            : latestEventID(previous?.previousPrompt, m.previousPrompt),
           agents: { ...keep?.agents, ...m.agents },
           subagent: m.subagent ?? previous?.subagent,
           cleared: m.cleared ?? previous?.cleared,

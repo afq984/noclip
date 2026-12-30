@@ -57,14 +57,14 @@ func stamp(events []t.Event, ids ...*t.Value) {
 // Claude Code joins prompts, it ends all but the last with a newline of its own.
 // The parts are pieces of the message's text, so they take no more memory, and
 // there are none if it doesn't consist of them, as where a paste's tags went.
-func keepParts(events []t.Event, blocks []*t.Value, exact bool) {
+func keepParts(events []t.Event, blocks []*t.Value) {
 	other := func(b *t.Value) bool { return b.Get("type").String() != "text" }
 	if len(events) != 1 || events[0].User == nil || len(blocks) < 2 || slices.ContainsFunc(blocks, other) {
 		return
 	}
 	rest, parts := events[0].User.Text, make([]t.Part, len(blocks))
 	for i, b := range blocks {
-		text, last := unwrapPastes(t.StripANSI(b.Get("text").String()), exact), i == len(blocks)-1
+		text, last := UnwrapPastes(t.StripANSI(b.Get("text").String())), i == len(blocks)-1
 		n := len(text)
 		if !strings.HasPrefix(rest, text) || last && n < len(rest) || !last && !strings.HasPrefix(rest[n:], "\n") {
 			return
@@ -76,13 +76,9 @@ func keepParts(events []t.Event, blocks []*t.Value, exact bool) {
 	events[0].User.Parts = parts
 }
 
-func UnwrapPastes(s string) string { return unwrapPastes(s, false) }
-func unwrapPastes(s string, exact bool) string {
+func UnwrapPastes(s string) string {
 	if !strings.Contains(s, "<pasted_content ") {
 		return s
-	}
-	if exact {
-		s = strings.Trim(s, "\r\n")
 	}
 	// Rows may be hostile, so the text is gone through once. closes holds the
 	// closing tags not yet passed, by ID; the tag without one is under "".
@@ -125,9 +121,6 @@ func unwrapPastes(s string, exact bool) string {
 	}
 	out.WriteString(s[written:])
 	s = out.String()
-	if exact {
-		return s
-	}
 	return strings.TrimSpace(s)
 }
 func inner(s, tag string) string {
@@ -160,7 +153,7 @@ func unescaped(s string) string {
 }
 
 func envelope(s, tag string) bool { return strings.HasPrefix(strings.TrimSpace(s), "<"+tag+">") }
-func userText(raw, source string, exact bool) []t.Event {
+func userText(raw, source string) []t.Event {
 	s := t.StripANSI(raw)
 	switch {
 	case envelope(s, "system-reminder"), envelope(s, "local-command-caveat"):
@@ -196,7 +189,7 @@ func userText(raw, source string, exact bool) []t.Event {
 		}
 		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "background", Clip: t.Clip{Text: s}}}}
 	}
-	s = unwrapPastes(s, exact)
+	s = UnwrapPastes(s)
 	if notice := t.Doorbell(s); notice != nil {
 		return []t.Event{{Kind: "notice", Notice: notice}}
 	}
@@ -287,7 +280,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			}
 		}
 		if envelope(text, "task-notification") {
-			out = userText(text, source, ctx.PromptHash)
+			out = userText(text, source)
 			break
 		}
 		mode := !a.Has("commandMode") || a.Get("commandMode").String() == "prompt"
@@ -298,7 +291,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			if blocks {
 				out = userBlocks(v, prompt.List(), "prompt", ctx)
 			} else {
-				out = userText(text, "prompt", ctx.PromptHash)
+				out = userText(text, "prompt")
 			}
 			ts, _ := time.Parse(time.RFC3339Nano, a.Get("timestamp").String())
 			for i := range out {
@@ -316,7 +309,7 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 		case "local_command":
 			s := v.Get("content").String()
 			if envelope(t.StripANSI(s), "command-name") || envelope(t.StripANSI(s), "local-command-stdout") {
-				out = userText(s, source, ctx.PromptHash)
+				out = userText(s, source)
 			} else if envelope(t.StripANSI(s), "local-command-stderr") { // a failed command, only here: a user row may quote it
 				out = commandOutput(inner(t.StripANSI(s), "local-command-stderr"))
 			}
@@ -337,10 +330,10 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			if typed, ran := ranCommand(text); ran && !v.Has("promptSource") {
 				text = typed
 			}
-			out = userText(text, source, ctx.PromptHash)
+			out = userText(text, source)
 		} else {
 			out = userBlocks(v, content.List(), source, ctx)
-			keepParts(out, content.List(), ctx.PromptHash)
+			keepParts(out, content.List())
 		}
 		stamp(out, append(v.Get("mergedSendUuids").List(), v.Get("uuid"))...)
 	case "assistant":
@@ -402,7 +395,7 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	var texts []string
 	flush := func() {
 		if pending != nil {
-			pending.Text = unwrapPastes(t.StripANSI(strings.Join(texts, "\n")), ctx.PromptHash)
+			pending.Text = UnwrapPastes(t.StripANSI(strings.Join(texts, "\n")))
 			if notice := t.Doorbell(pending.Text); notice != nil && len(pending.Images) == 0 {
 				out = append(out, t.Event{Kind: "notice", Notice: notice})
 			} else {
@@ -484,7 +477,7 @@ func originNotice(kind string, content *t.Value) t.Event {
 	// userText strips the codes once more, which can leave less than there was here.
 	if kind == "task-notification" && envelope(text, kind) &&
 		(inner(text, "tool-use-id") != "" || agentID.MatchString(inner(text, "task-id"))) {
-		if events := userText(text, "prompt", false); len(events) > 0 {
+		if events := userText(text, "prompt"); len(events) > 0 {
 			return events[0]
 		}
 	}

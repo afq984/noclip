@@ -110,10 +110,9 @@ func TestSubagent(t *testing.T) {
 			Type, Desc string
 			Nested     bool
 		}
-		Cursor         json.RawMessage
-		Start          string
-		FromStart      bool
-		PreviousPrompt string
+		Cursor    json.RawMessage
+		Start     string
+		FromStart bool
 	}
 	tail := func() (p page) {
 		t.Helper()
@@ -158,7 +157,7 @@ func TestSubagent(t *testing.T) {
 		write(t, file, aSide(strings.Replace(more, "Done", strings.Repeat("word ", 200), 1)))
 	}
 	p = tail()
-	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 || p.PreviousPrompt != "" { // finding that reads all of it
+	if p.Subagent == nil || p.FromStart || len(p.Events) == 0 {
 		t.Fatalf("a long one: %+v", p)
 	}
 	for n := len(p.Events); !p.FromStart || n != 302; n += len(p.Events) {

@@ -784,7 +784,6 @@ export interface Page {
   agents?: Record<string, AgentInfo>;
   /** On a page of the end of a subagent's own conversation, or with what is new in it. */
   subagent?: SubagentInfo | undefined;
-  previousPrompt?: EventID | undefined;
   start: Pos;
   cursor: Cursor;
   fromStart: boolean;
@@ -1311,7 +1310,6 @@ export type HubMessage =
       subagent?: SubagentInfo;
       liveness?: Liveness;
     }
-  | { t: "conv.moved"; m: string; key: string; to: string }
   | {
       t: "conv.text";
       re: string;

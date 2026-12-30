@@ -8,7 +8,7 @@ const hubTypes: Record<HubMessage["t"], true> = {
   "agents.snapshot": true, "agents.page": true, "agents.delta": true, "box.send.state": true,
   "ask.detail": true,
   "elsewhere.words": true,
-  "conv.page": true, "conv.events": true, "conv.moved": true, "conv.text": true,
+  "conv.page": true, "conv.events": true, "conv.text": true,
   "history.page": true, "history.summaries": true,
   rules: true, devices: true,
   "blob.ready": true, "blob.states": true, "file.content": true, "file.ticket": true, "change.listed": true, "change.content": true, "change.deleted": true, "folder.listed": true, "folder.created": true,

@@ -268,17 +268,6 @@ func (x *connection) watchConversation(c hub.Coordinator, m, key, from, watchKey
 					x.convReply("", m, key, "conv.page", page)
 					continue
 				}
-				if get[string](page, "type") == "moved" || get[string](page, "t") == "moved" {
-					flush()
-					to := get[string](page, "to")
-					if to == "" {
-						to = get[string](page, "key")
-					}
-					page["to"], _ = json.Marshal(to)
-					delete(page, "type")
-					x.convReply("", m, key, "conv.moved", page)
-					continue
-				}
 				if pending == nil {
 					pending = page
 					continue

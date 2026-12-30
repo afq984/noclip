@@ -8,7 +8,6 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
-	"math"
 	"os"
 )
 
@@ -38,17 +37,16 @@ type Subagent struct {
 	Nested bool   `json:"nested,omitempty"` // another subagent started it
 }
 type Reply struct {
-	Stream         Stream               `json:"stream"`
-	Liveness       Liveness             `json:"liveness"`
-	Events         []transcript.Event   `json:"events"`
-	Agents         map[string]AgentInfo `json:"agents,omitzero"`
-	Subagent       *Subagent            `json:"subagent,omitempty"`
-	PreviousPrompt string               `json:"previousPrompt,omitempty"`
-	Start          transcript.Pos       `json:"start"`
-	Cursor         transcript.Cursor    `json:"cursor"`
-	FromStart      bool                 `json:"fromStart"`
-	More           bool                 `json:"more"`
-	Reset          *Reset               `json:"reset,omitempty"`
+	Stream    Stream               `json:"stream"`
+	Liveness  Liveness             `json:"liveness"`
+	Events    []transcript.Event   `json:"events"`
+	Agents    map[string]AgentInfo `json:"agents,omitzero"`
+	Subagent  *Subagent            `json:"subagent,omitempty"`
+	Start     transcript.Pos       `json:"start"`
+	Cursor    transcript.Cursor    `json:"cursor"`
+	FromStart bool                 `json:"fromStart"`
+	More      bool                 `json:"more"`
+	Reset     *Reset               `json:"reset,omitempty"`
 }
 type Budget struct {
 	Bytes int `json:"bytes"`
@@ -71,15 +69,14 @@ func (b Budget) defaults() Budget {
 }
 
 type Service struct {
-	Path, Key  string
-	Root       string
-	Subagent   bool
-	Parser     transcript.Parser
-	PV         string
-	Liveness   Liveness
-	AgentMap   func() map[string]AgentInfo
-	Self       func() *Subagent // for a subagent's
-	promptHash bool
+	Path, Key string
+	Root      string
+	Subagent  bool
+	Parser    transcript.Parser
+	PV        string
+	Liveness  Liveness
+	AgentMap  func() map[string]AgentInfo
+	Self      func() *Subagent // for a subagent's
 	// repeated says that another row near this one tells what it does, and more.
 	// A page leaves it out.
 	repeated func(context.Context, *jsonl.Reader, jsonl.Row) (bool, error)
@@ -110,7 +107,7 @@ func (s Service) row(row jsonl.Row) []transcript.Event {
 	if parse == nil {
 		parse = claude.Parse
 	}
-	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent, PromptHash: s.promptHash})
+	return parse(v, transcript.Context{Off: row.Off, Subagent: s.Subagent})
 }
 
 // shown is a row's events as a page has them, but for their length.
@@ -183,8 +180,6 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 	// Reserve the largest reset reason even on ordinary pages. Since may add it.
 	out.Reset = &Reset{Reason: "truncated"}
 	if anchor {
-		// Reserve space for an off-page prompt ID in the same frame budget.
-		out.PreviousPrompt = (transcript.EventID{Off: math.MaxInt64, N: math.MaxInt}).String()
 		out.Subagent = s.self()
 	}
 	pos, turns := end, 0
@@ -235,14 +230,6 @@ func (s Service) backward(r *jsonl.Reader, end int64, b Budget, anchor bool) (Re
 		}
 	}
 	out.Reset = nil
-	out.PreviousPrompt = ""
-	// Nobody writes to a subagent, which is what the prompt is for, and its only one is the first
-	// row: the search would read the whole file.
-	if anchor && turns == 0 && !s.Subagent {
-		var err error
-		out.PreviousPrompt, err = s.previousPrompt(r, out.Start.Off)
-		return out, err
-	}
 	return out, nil
 }
 

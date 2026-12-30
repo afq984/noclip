@@ -193,7 +193,6 @@ test("a page cached under the older cursor is replaced by the fresh tail", async
   );
   assert.equal(page.start, "fixture:gen:300");
   assert.equal(page.fromStart, false);
-  assert.equal(page.previousPrompt, undefined);
   assert.deepEqual(transcriptRange(page), { start: 300, end: 301 });
   assert.deepEqual(cached(), page);
 
@@ -252,7 +251,6 @@ test("a page cached under another parser version is replaced by the fresh tail",
   assert.equal(page.stream.pv, old.stream.pv);
   assert.equal(page.start, "fixture:gen:300");
   assert.equal(page.fromStart, false);
-  assert.equal(page.previousPrompt, undefined);
   assert.deepEqual(cached(), page);
 });
 

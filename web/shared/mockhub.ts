@@ -372,7 +372,6 @@ export class MockHub {
       // As a box's hub opens one: whatever the app had is replaced.
       reset: { reason: "opened" },
     };
-    delete page.previousPrompt;
     this.pages.set(identity, page);
     this.cursors.set(identity, new Map([[page.cursor, page.events.length]]));
   }
@@ -883,9 +882,6 @@ export class MockHub {
             (e) =>
               Number(e.id.split(":")[0]) < Number(q.before.split(":").at(-1)),
           );
-        const previousPrompt = events.findLast(
-          (e) => e.kind === "user" && e.source === "prompt",
-        )?.id;
         if (this.pageRows && !(q.t === "conv.more" || (q.t === "conv.open" && q.cursor)))
           events = events.slice(-this.pageRows);
         const start = this.pageRows && events.length
@@ -901,12 +897,6 @@ export class MockHub {
           // Read from a file, the session may still run: the hub can't tell (api.md).
           ...(q.m === "local" ? { liveness: { state: "none" as const, reason: "unwatched" } } : {}),
           events: clone(events),
-          previousPrompt:
-            q.t === "conv.open" &&
-            !q.cursor &&
-            !events.some((e) => e.kind === "user" && e.source === "prompt")
-              ? previousPrompt
-              : undefined,
         };
         // An earlier page is read from a file: it comes in a task of its own, never before the
         // app has drawn the last one.

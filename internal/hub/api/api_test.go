@@ -425,11 +425,6 @@ func TestConversationForwarding(t *testing.T) {
 	until(t, c, "conv.page")
 	conv.Push(map[string]any{"events": []any{map[string]string{"text": "fixture event"}}, "cursor": "next"})
 	until(t, c, "conv.events")
-	conv.Push(map[string]string{"type": "moved", "key": "claude/new"})
-	moved := until(t, c, "conv.moved")
-	if get[string](moved, "to") != "claude/new" || get[string](moved, "key") != "claude/session" {
-		t.Fatal("lost move destination")
-	}
 	send(t, c, map[string]any{"t": "conv.fetch", "id": "2", "m": "local", "key": "claude/session", "handle": "x"})
 	until(t, c, "conv.text")
 	send(t, c, map[string]any{"t": "conv.close", "m": "local", "key": "claude/session"})
