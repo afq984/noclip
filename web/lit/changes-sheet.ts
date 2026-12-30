@@ -226,12 +226,12 @@ export class HubChangesSheet extends SheetElement {
       }`;
   }
 
-  /** Each box has room of its own for changes, and so has Host. */
+  /** Older hubs gave a total for all changes together. */
   private place() {
+    if (!this.model.boxSupport?.boxChanges) return "Changes";
+    if (this.box === "host") return "Changes from Host";
     const box = this.model.boxes.find((b) => b.box === this.box);
-    return box && box.kind !== "host"
-      ? `Changes from box ${box.label}`
-      : "Changes from Host";
+    return box ? `Changes from box ${box.label}` : "Changes";
   }
 
   protected render() {

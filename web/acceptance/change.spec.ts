@@ -346,6 +346,15 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   await expect(list.locator(".change-room")).toHaveText(
     /^\s*Changes from Host: 1[2-9] KB of\s+100 MB\s+used\s*$/,
   );
+  // Earlier hubs counted the whole store together.
+  await page.evaluate(() => {
+    const m = document.querySelector("hub-transcript")!.model;
+    const { boxChanges: _, ...support } = m.boxSupport!;
+    m.boxSupport = support;
+  });
+  await expect(list.locator(".change-room")).toHaveText(
+    /^\s*Changes: [\s\S]*used\s*$/,
+  );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
   await expect(more).toBeFocused();
@@ -2194,6 +2203,14 @@ test.describe("changes of another box than the one on screen", () => {
     await openList(page);
     await expect(list(page).locator(".change-room")).toHaveText(
       /^\s*Changes from box agent-working: 4 KB of\s+100 MB\s+used\s*$/,
+    );
+    // The label can disappear while the sheet is open.
+    await page.evaluate(() => {
+      const m = document.querySelector("hub-transcript")!.model;
+      m.boxes = m.boxes.filter((b) => b.box !== "b-scenario");
+    });
+    await expect(list(page).locator(".change-room")).toHaveText(
+      "Changes: 4 KB of 100 MB used",
     );
   });
 
