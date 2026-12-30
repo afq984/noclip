@@ -448,7 +448,8 @@ func TestBoxStopKeepsAgentMessages(t *testing.T) {
 				f.ended(t, box, a.Agent)
 			}
 			stop(kid)
-			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n"), 0700))
+			quiet := []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n")
+			check(t, os.WriteFile(cli, quiet, 0700))
 			kid = resume(kid, "quiet")
 			if a := f.request(t, box, boss, msgwire.Request{Op: "send", Key: "waits" + box, To: kid.Agent, Text: "waits for you"}); !a.OK {
 				t.Fatal(a)
@@ -471,9 +472,22 @@ func TestBoxStopKeepsAgentMessages(t *testing.T) {
 			if s.Reason == "" || held() != 1 {
 				t.Fatal(s, held())
 			}
-			check(t, os.WriteFile(cli, script, 0700))
 			check(t, f.m.SetRunning(t.Context(), box, f.s, true))
 			f.opened(t, box)
+			// Neither a run that ends by itself nor one the user stops, both before
+			// it's ready, loses the message.
+			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
+			kid = resume(f.current(t, box, kid.Agent), "exits")
+			f.ended(t, box, kid.Agent)
+			if held() != 1 {
+				t.Fatal("after a run that exited:", held())
+			}
+			check(t, os.WriteFile(cli, quiet, 0700))
+			stop(resume(f.current(t, box, kid.Agent), "stopped"))
+			if held() != 1 {
+				t.Fatal("after a run that was stopped:", held())
+			}
+			check(t, os.WriteFile(cli, script, 0700))
 			kid = resume(f.current(t, box, kid.Agent), "again")
 			said := f.heard(t, kid, "waits for you")
 			if strings.Contains(said, "the user's") || held() != 0 {

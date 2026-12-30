@@ -542,6 +542,10 @@ func checkStartup(ctx context.Context, c *sql.Conn, k child) error {
 		AND d.resume_job IS s.origin_job AND d.resume_turn IS s.origin_turn`, k.Box, k.Job); err != nil {
 		return err
 	}
+	// Only now: a run that fails before this would drop what's held for it.
+	if _, err := c.ExecContext(ctx, keptSends, k.Box, k.Job); err != nil {
+		return err
+	}
 	return changeOne(ctx, c, `UPDATE box_processes SET startup='ready' WHERE box=? AND instance=? AND process=? AND startup='waiting'`,
 		k.Box, k.Instance, k.Process)
 }

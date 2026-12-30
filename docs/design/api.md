@@ -1221,7 +1221,8 @@ resolver, so private names may be visible.
   consecutive rejections. They are absent on Host and clear on a subsequent turn without an error: one that found no
   network or an overloaded API, or was interrupted, says nothing about the login.
   A retry within a turn, a local command or an empty notification leaves them alone.
-- **agent.resume** never sends a prompt again. After `scan_incomplete`, the user may accept the incomplete scan. On the
+- **agent.resume** never sends a prompt again. A message from another agent or from noclip that was kept when the
+  box stopped goes in once the new run is ready, and starts a turn. After `scan_incomplete`, the user may accept the incomplete scan. On the
   host the new run gets the environment the hub has now, and starts in the folder the agent ran in, under the same rules
   as `agent.start` then and there. A folder that is gone, or is now a link, is refused as `agent.start` refuses one, with
   `why: "missing"` for the link. A conversation is saved from its first message on: where none was written to any run of

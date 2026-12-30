@@ -29,7 +29,8 @@ type Refusal string
 func (r Refusal) Error() string { return "resume refused: " + string(r) }
 
 // ResumeAgent saves a new run of an agent on the session its last ready one
-// had, and starts its harness. Nothing is sent to it. A nil error means the run
+// had, and starts its harness. The request carries no prompt, though a message
+// kept for the agent goes in once the run is ready. A nil error means the run
 // is saved, however it went. The same device and key give the same run again.
 // ErrUnknown means the records couldn't say whether it is saved.
 func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (string, error) {

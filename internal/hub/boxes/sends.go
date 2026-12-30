@@ -292,10 +292,11 @@ const unsettled = `SELECT r.request_key,r.hub_id,CASE WHEN r.state<>'held' THEN 
 	ORDER BY r.hub_id`
 
 // keptSends moves what agents and noclip have held for an agent's earlier runs
-// to the run that now has a process. Their hub IDs are older than any later
+// to the run that is now ready. Their hub IDs are older than any later
 // message's, so they go in first.
-const keptSends = `UPDATE box_requests AS r SET job=?3 WHERE box=?1 AND state='held' AND job<>?3
-	AND job IN (SELECT job FROM box_starts WHERE box=?1 AND agent=?2) AND ` + fromNoclip
+const keptSends = `UPDATE box_requests AS r SET job=?2 WHERE box=?1 AND state='held' AND job<>?2
+	AND job IN (SELECT job FROM box_starts WHERE box=?1
+		AND agent=(SELECT agent FROM box_starts WHERE box=?1 AND job=?2)) AND ` + fromNoclip
 
 // fromNoclip says that a request r is one that no app has: another agent's
 // message or noclip's notice.
