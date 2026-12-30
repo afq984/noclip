@@ -7,9 +7,8 @@ import type { Locator, Page } from "@playwright/test";
 // own radio, chooses the typed answer; the last explicit choice wins; Send uses the checked
 // options; Enter in a field that is not the checked answer sends nothing. Each test asserts the
 // final choices, the number of sends and the exact payload, on both card types and by mouse and by
-// touch. On the single card Astro is option 1, Hugo 2 and the typed answer 3; on the card of
-// several questions the first question is the one under test and the second is already complete,
-// so that an accidental send would go out.
+// touch. On a card with two questions, the second already has an answer so that an
+// accidental send would go out.
 
 const sizes = {
   mouse: { viewport: { width: 1440, height: 900 }, hasTouch: false },
@@ -18,7 +17,7 @@ const sizes = {
 
 type Input = keyof typeof sizes;
 type Kind = "single" | "several";
-type Choice = "astro" | "hugo" | "typed";
+type Choice = "firstOption" | "secondOption" | "typed";
 
 const sent = (page: Page) =>
   page.evaluate(() =>
@@ -33,8 +32,8 @@ async function setup(
   const page = await newPage(sizes[input]);
   await page.goto(
     kind === "single"
-      ? "/a/devbox/question?mock=1"
-      : "/a/devbox/question?mock=1&scenario=exact-question",
+      ? "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question"
+      : "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question-long",
   );
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const card = page.getByTestId("ask-card");
@@ -45,25 +44,23 @@ async function setup(
   const several = kind === "several";
   const block = several ? card.locator(".qblock").nth(0) : card;
   const other = several ? card.locator(".qblock").nth(1) : undefined;
-  const option = (name: string, scope: Locator = block) =>
-    several
-      ? scope.getByRole("radio", { name: new RegExp(name) })
-      : card.getByTestId("ask-option").filter({ hasText: name });
-  const astro = option("Astro");
-  const hugo = option("Hugo");
-  const typed = several
-    ? block.getByTestId("ask-option").last()
-    : card.getByTestId("ask-option").filter({ hasText: "Type an answer" });
+  const firstOption = block.getByRole("radio", {
+    name: several ? /mdbook/ : "One",
+  });
+  const secondOption = block.getByRole("radio", {
+    name: several ? /Docusaurus/ : "Two",
+  });
+  const typed = block.getByTestId("ask-option").last();
   const field = block.getByTestId("ask-text");
-  // A card of several questions hides its typed radio under the label that draws its hit area.
+  // A question hides its typed radio under the label that draws its hit area.
   const pick = (scope: Locator) => scope.locator("label.opt-pick");
-  const chooseTyped = () => press(several ? pick(block) : typed);
+  const chooseTyped = () => press(pick(block));
   const send = several
     ? card.getByRole("button", { name: "Send answers" })
     : card.getByTestId("ask-send");
   const why = block.locator(".why");
   if (several) {
-    await press(other!.getByRole("checkbox", { name: /Search/ }));
+    await press(other!.getByRole("checkbox", { name: /Light/ }));
     // The automation scrolls to the other question at once and may tap the same spot. A finger
     // would have to swipe there; a second tap this soon is a double tap (lit/press-guard.ts).
     await page.waitForTimeout(500);
@@ -71,27 +68,27 @@ async function setup(
 
   const choices = async (choice: Choice) => {
     await expect(typed).toBeChecked({ checked: choice === "typed" });
-    await expect(hugo).toBeChecked({ checked: choice === "hugo" });
-    await expect(astro).toBeChecked({ checked: choice === "astro" });
+    await expect(secondOption).toBeChecked({
+      checked: choice === "secondOption",
+    });
+    await expect(firstOption).toBeChecked({
+      checked: choice === "firstOption",
+    });
     if (other) {
       await expect(
-        other.getByRole("checkbox", { name: /Search/ }),
+        other.getByRole("checkbox", { name: /Light/ }),
       ).toBeChecked();
       await expect(other.getByTestId("ask-option").last()).not.toBeChecked();
     }
   };
   /** What the card must send for a choice, the second question included. */
   const payload = (choice: Choice, text = "") => {
-    if (kind === "single")
-      return choice === "typed"
-        ? { option: "3", text }
-        : { option: choice === "hugo" ? "2" : "1" };
     return {
       answers: [
         choice === "typed"
           ? { q: 0, picks: [], text }
-          : { q: 0, picks: [choice === "hugo" ? 1 : 0] },
-        { q: 1, picks: [0] },
+          : { q: 0, picks: [choice === "secondOption" ? 1 : 0] },
+        ...(several ? [{ q: 1, picks: [0] }] : []),
       ],
     };
   };
@@ -106,11 +103,11 @@ async function setup(
     await choices(choice);
     expect(await sent(page)).toEqual([]);
   };
-  /** The state the table starts from: the field holds "Keep this" and Hugo is checked. */
+  /** The state the table starts from: the field holds "Keep this" and the second choice is checked. */
   const start = async () => {
     await field.fill("Keep this");
-    await press(hugo);
-    await nothingSent("hugo");
+    await press(secondOption);
+    await nothingSent("secondOption");
     await expect(field).toHaveValue("Keep this");
     await expect(send).toBeEnabled();
   };
@@ -129,8 +126,8 @@ async function setup(
   return {
     page,
     card,
-    astro,
-    hugo,
+    firstOption,
+    secondOption,
     typed,
     field,
     send,
@@ -240,8 +237,8 @@ for (const kind of ["single", "several"] as const)
             await t.field.focus();
             await t.page.keyboard.press("End");
             await t.page.keyboard.type("!");
-            await t.press(t.hugo);
-            await t.choices("hugo");
+            await t.press(t.secondOption);
+            await t.choices("secondOption");
             await t.field.focus();
             await t.page.keyboard.press("ControlOrMeta+z");
             text = "Keep this";
@@ -354,14 +351,14 @@ for (const kind of ["single", "several"] as const)
         await expect(t.why).toHaveText("Enter an answer");
         await t.nothingSent("typed");
         // The next choice sends with no text.
-        await t.press(t.hugo);
+        await t.press(t.secondOption);
         await expect(t.why.filter({ hasText: "Enter an answer" })).toHaveCount(
           0,
         );
-        await t.sendOnce("hugo");
+        await t.sendOnce("secondOption");
       });
 
-      // Everything that only focuses or selects leaves Hugo checked, and Enter sends nothing.
+      // Everything that only focuses or selects leaves the second choice checked, and Enter sends nothing.
       for (const act of [
         "click",
         "drag inside",
@@ -371,7 +368,7 @@ for (const kind of ["single", "several"] as const)
         "long press",
         "swipe",
       ] as const)
-        test(`${act} on the field leaves Hugo checked; Enter prompts and Send sends Hugo`, async ({
+        test(`${act} on the field leaves the second choice checked; Enter prompts and Send sends the second choice`, async ({
           newPage,
         }) => {
           const t = await setup(newPage, kind, input);
@@ -421,12 +418,12 @@ for (const kind of ["single", "several"] as const)
               await t.page.mouse.wheel(0, 120);
             }
           }
-          await t.choices("hugo");
+          await t.choices("secondOption");
           await t.field.focus();
           await t.page.keyboard.press("Enter");
           await expect(t.why).toHaveText("Select this answer first");
-          await t.nothingSent("hugo");
-          await t.sendOnce("hugo");
+          await t.nothingSent("secondOption");
+          await t.sendOnce("secondOption");
         });
 
       test("Tab really enters and leaves the field, both ways, and chooses nothing", async ({
@@ -434,22 +431,22 @@ for (const kind of ["single", "several"] as const)
       }) => {
         const t = await setup(newPage, kind, input);
         await t.start();
-        await t.hugo.focus();
+        await t.secondOption.focus();
         await tabTo(t.page, t.field, "Tab");
         await expect(t.field).toBeFocused();
-        await t.choices("hugo");
+        await t.choices("secondOption");
         await t.page.keyboard.press("Enter");
         await expect(t.why).toHaveText("Select this answer first");
         await t.page.keyboard.press("Tab");
         await expect(t.field).not.toBeFocused();
-        await t.choices("hugo");
+        await t.choices("secondOption");
         await tabTo(t.page, t.field, "Shift+Tab");
         await expect(t.field).toBeFocused();
-        await t.choices("hugo");
+        await t.choices("secondOption");
         await t.page.keyboard.press("Shift+Tab");
         await expect(t.field).not.toBeFocused();
-        await t.nothingSent("hugo");
-        await t.sendOnce("hugo");
+        await t.nothingSent("secondOption");
+        await t.sendOnce("secondOption");
       });
 
       test("Enter while it is checked sends the typed answer once", async ({
@@ -463,7 +460,7 @@ for (const kind of ["single", "several"] as const)
           .poll(() => sent(t.page))
           .toEqual([
             kind === "single"
-              ? { option: "3", text: "Keep this" }
+              ? { answers: [{ q: 0, picks: [], text: "Keep this" }] }
               : {
                   answers: [
                     { q: 0, picks: [], text: "Keep this" },
@@ -473,7 +470,7 @@ for (const kind of ["single", "several"] as const)
           ]);
       });
 
-      for (const checked of ["hugo", "typed"] as const)
+      for (const checked of ["secondOption", "typed"] as const)
         test(`Shift+Enter with ${checked} checked changes nothing and sends nothing`, async ({
           newPage,
         }) => {
@@ -497,9 +494,9 @@ for (const kind of ["single", "several"] as const)
         await t.field.focus();
         await t.page.keyboard.press("Escape");
         await expect(t.typed).toBeFocused();
-        await t.nothingSent("hugo");
+        await t.nothingSent("secondOption");
         await expect(t.field).toHaveValue("Keep this");
-        await t.sendOnce("hugo");
+        await t.sendOnce("secondOption");
       });
 
       for (const act of ["press", "Space", "arrow keys"] as const)
@@ -509,15 +506,15 @@ for (const kind of ["single", "several"] as const)
           const t = await setup(newPage, kind, input);
           await t.field.fill("Keep this");
           await t.choices("typed");
-          if (act === "press") await t.press(t.astro);
+          if (act === "press") await t.press(t.firstOption);
           else if (act === "Space") {
-            await t.astro.focus();
+            await t.firstOption.focus();
             await t.page.keyboard.press("Space");
           } else {
             await t.typed.focus();
             await t.page.keyboard.press("ArrowUp");
           }
-          const choice = act === "arrow keys" ? "hugo" : "astro";
+          const choice = act === "arrow keys" ? "secondOption" : "firstOption";
           await t.choices(choice);
           await expect(t.field).toHaveValue("Keep this");
           await t.sendOnce(choice);
@@ -548,7 +545,7 @@ for (const kind of ["single", "several"] as const)
       });
 
       // Sequences S1 to S5 of the table (S2 is "drag", S6 and S7 the rows above).
-      test("S3 select Keep while the typed answer is checked, then choose Hugo once", async ({
+      test("S3 select Keep while the typed answer is checked, then choose the second choice once", async ({
         newPage,
       }) => {
         const t = await setup(newPage, kind, input);
@@ -562,19 +559,19 @@ for (const kind of ["single", "several"] as const)
         }
         expect((await t.selection()).trim()).toBe("Keep");
         await t.choices("typed");
-        await t.press(t.hugo);
-        await t.choices("hugo");
+        await t.press(t.secondOption);
+        await t.choices("secondOption");
         await t.page.waitForTimeout(400);
-        await t.sendOnce("hugo");
+        await t.sendOnce("secondOption");
       });
 
-      test("S1: type, choose Hugo, Send", async ({ newPage }) => {
+      test("S1: type, choose the second choice, Send", async ({ newPage }) => {
         const t = await setup(newPage, kind, input);
         await t.start();
-        await t.sendOnce("hugo");
+        await t.sendOnce("secondOption");
       });
 
-      test("S5: after choosing Hugo, typing again chooses the typed answer", async ({
+      test("S5: after choosing the second choice, typing again chooses the typed answer", async ({
         newPage,
       }) => {
         const t = await setup(newPage, kind, input);
@@ -598,7 +595,7 @@ for (const kind of ["single", "several"] as const)
           .poll(() => sent(t.page))
           .toEqual([
             kind === "single"
-              ? { option: "3", text: "Keep this" }
+              ? { answers: [{ q: 0, picks: [], text: "Keep this" }] }
               : {
                   answers: [
                     { q: 0, picks: [], text: "Keep this" },
@@ -664,9 +661,9 @@ for (const input of ["mouse", "touch"] as const)
         await t.page.keyboard.press("Enter");
         await expect(here).toHaveText("Select this answer first");
         await expect(there).toHaveCount(0);
-        await t.nothingSent("hugo");
+        await t.nothingSent("secondOption");
       }
-      await t.sendOnce("hugo");
+      await t.sendOnce("secondOption");
     });
 
     test("the second question's field follows the rule on its own", async ({
@@ -676,7 +673,7 @@ for (const input of ["mouse", "touch"] as const)
       await t.start();
       const second = t.other!.getByTestId("ask-text");
       const secondTyped = t.other!.getByTestId("ask-option").last();
-      const secondSearch = t.other!.getByRole("checkbox", { name: /Search/ });
+      const secondLight = t.other!.getByRole("checkbox", { name: /Light/ });
       await second.fill("Feeds");
       await expect(secondTyped).toBeChecked();
       await t.press(t.pick(t.other!));
@@ -692,13 +689,13 @@ for (const input of ["mouse", "touch"] as const)
         "Select this answer first",
       );
       await expect(secondTyped).not.toBeChecked();
-      await expect(secondSearch).toBeChecked();
-      await expect(t.hugo).toBeChecked();
+      await expect(secondLight).toBeChecked();
+      await expect(t.secondOption).toBeChecked();
       expect(await sent(t.page)).toEqual([]);
       // Its own checkbox chooses the retained text; the first question is untouched.
       await t.press(t.pick(t.other!));
       await expect(secondTyped).toBeChecked();
-      await expect(t.hugo).toBeChecked();
+      await expect(t.secondOption).toBeChecked();
       await t.press(t.send);
       await expect
         .poll(() => sent(t.page))
@@ -721,8 +718,8 @@ for (const input of ["mouse", "touch"] as const)
       await t.select(4, 4);
       await t.page.keyboard.press("Shift+Enter");
       await expect(t.field).toHaveValue("Keep this");
-      await t.nothingSent("hugo");
-      await t.sendOnce("hugo");
+      await t.nothingSent("secondOption");
+      await t.sendOnce("secondOption");
     });
 
     /** S1's choice on the card of several questions, with "Feeds" kept but unchosen in Q2. */
@@ -735,7 +732,7 @@ for (const input of ["mouse", "touch"] as const)
       await expect(typed).not.toBeChecked();
       return { field, typed, why: t.other!.locator(".why") };
     };
-    const hugo = {
+    const secondOption = {
       answers: [
         { q: 0, picks: [1] },
         { q: 1, picks: [0] },
@@ -750,11 +747,11 @@ for (const input of ["mouse", "touch"] as const)
       await t.press(q2.field);
       await t.page.keyboard.press("Enter");
       await expect(q2.why).toHaveText("Select this answer first");
-      const search = t.other!.getByRole("checkbox", { name: /Search/ });
-      await t.press(search);
-      await t.press(search);
+      const light = t.other!.getByRole("checkbox", { name: /Light/ });
+      await t.press(light);
+      await t.press(light);
       await expect(t.card.locator(".why")).toHaveCount(0);
-      await t.sendOnce("hugo");
+      await t.sendOnce("secondOption");
     });
 
     test("M4: Shift+Enter in the second field sends nothing", async ({
@@ -766,9 +763,9 @@ for (const input of ["mouse", "touch"] as const)
       await t.page.keyboard.press("Shift+Enter");
       await expect(q2.field).toHaveValue("Feeds");
       await expect(t.card.locator(".why")).toHaveCount(0);
-      await t.nothingSent("hugo");
+      await t.nothingSent("secondOption");
       await expect(q2.typed).not.toBeChecked();
-      await t.sendOnce("hugo");
+      await t.sendOnce("secondOption");
     });
 
     test("M5: Tab from the first field into the second and out", async ({
@@ -779,12 +776,12 @@ for (const input of ["mouse", "touch"] as const)
       await t.press(t.field);
       await tabTo(t.page, q2.field, "Tab");
       await expect(q2.field).toBeFocused();
-      await t.nothingSent("hugo");
+      await t.nothingSent("secondOption");
       await t.page.keyboard.press("Tab");
       await expect(q2.field).not.toBeFocused();
       await expect(q2.typed).not.toBeChecked();
-      await t.nothingSent("hugo");
-      await t.sendOnce("hugo");
+      await t.nothingSent("secondOption");
+      await t.sendOnce("secondOption");
     });
 
     test("M5 and Escape: focus goes to that question's typed radio", async ({
@@ -796,7 +793,7 @@ for (const input of ["mouse", "touch"] as const)
       await t.page.keyboard.press("Escape");
       await expect(q2.typed).toBeFocused();
       await expect(q2.typed).not.toBeChecked();
-      await t.sendOnce("hugo");
+      await t.sendOnce("secondOption");
     });
 
     test("M6 and M7: typing in the second field checks its box; unchecking keeps the text unsent", async ({
@@ -809,9 +806,9 @@ for (const input of ["mouse", "touch"] as const)
         await t.page.keyboard.press("End");
         await t.page.keyboard.type("!");
         await expect(q2.typed).toBeChecked();
-        await expect(t.hugo).toBeChecked();
+        await expect(t.secondOption).toBeChecked();
         await expect(
-          t.other!.getByRole("checkbox", { name: /Search/ }),
+          t.other!.getByRole("checkbox", { name: /Light/ }),
         ).toBeChecked();
         if (uncheck) {
           await t.press(t.pick(t.other!));
@@ -824,7 +821,7 @@ for (const input of ["mouse", "touch"] as const)
           .poll(() => sent(t.page))
           .toEqual([
             uncheck
-              ? hugo
+              ? secondOption
               : {
                   answers: [
                     { q: 0, picks: [1] },
@@ -840,9 +837,9 @@ for (const input of ["mouse", "touch"] as const)
       newPage,
     }) => {
       const t = await setup(newPage, "several", input);
-      const search = t.other!.getByRole("checkbox", { name: /Search/ });
-      await t.press(search);
-      await expect(search).not.toBeChecked();
+      const light = t.other!.getByRole("checkbox", { name: /Light/ });
+      await t.press(light);
+      await expect(light).not.toBeChecked();
       await t.field.fill("Keep this");
       await t.field.press("Enter");
       await expect(t.card).toContainText("1 of 2 answered");
@@ -856,10 +853,12 @@ test("a ticked choice of a question card shows its tick, and nothing moves", asy
   newPage,
 }) => {
   const page = await newPage(sizes.mouse);
-  await page.goto("/a/devbox/question?mock=1&scenario=exact-question");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question-long",
+  );
   await expect(page.getByTestId("app-ready")).toBeVisible();
   const block = page.getByTestId("ask-card").locator(".qblock").nth(1);
-  const box = block.getByRole("checkbox", { name: /Search/ });
+  const box = block.getByRole("checkbox", { name: /Light/ });
   await expect(box).not.toBeChecked();
   const before = await box.boundingBox();
   await box.click();
