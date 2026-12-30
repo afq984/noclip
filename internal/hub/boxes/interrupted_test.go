@@ -7,6 +7,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/transcript"
+	rows "github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -112,16 +113,16 @@ func TestInterrupted(t *testing.T) {
 
 			// Each message says what was cut off before it, where it's the first of its run.
 			var ids []string
-			rows, err := f.db.DB.QueryContext(t.Context(), `SELECT r.line_id FROM box_requests r JOIN box_starts s USING(box,job)
+			sent, err := f.db.DB.QueryContext(t.Context(), `SELECT r.line_id FROM box_requests r JOIN box_starts s USING(box,job)
 				WHERE r.box=? AND s.agent=? AND r.kind='message' ORDER BY r.hub_id`, box, a.Agent)
 			check(t, err)
-			defer rows.Close()
-			for rows.Next() {
+			defer sent.Close()
+			for sent.Next() {
 				var id string
-				check(t, rows.Scan(&id))
+				check(t, sent.Scan(&id))
 				ids = append(ids, id)
 			}
-			check(t, rows.Err())
+			check(t, sent.Err())
 			records, err := f.m.promptRecords(t.Context(), box, ids)
 			check(t, err)
 			var said []string
@@ -136,6 +137,15 @@ func TestInterrupted(t *testing.T) {
 			f.m.markAgents(viewKey{box, a.Agent}, page, map[string]promptRecord{})
 			if got := page[0].Events[0].User.Interrupted; got != "user" {
 				t.Fatalf("a reader's message: %q", got)
+			}
+			// As Claude Code files a command, under the ID that it was sent with.
+			row, err := transcript.Decode([]byte(`{"type":"user","uuid":"` + ids[2] + `","message":{"role":"user","content":` +
+				`"<command-name>/compact</command-name>\n <command-message>compact</command-message>\n <command-args></command-args>"}}`))
+			check(t, err)
+			command := []conv.Entry{{Events: rows.Parse(row, transcript.Context{})}}
+			f.m.markAgents(viewKey{box, a.Agent}, command, map[string]promptRecord{})
+			if u := command[0].Events[0].User; u == nil || u.Source != "command" || u.Interrupted != "user" {
+				t.Fatalf("a command: %+v", u)
 			}
 		})
 	}

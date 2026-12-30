@@ -274,6 +274,13 @@ func TestViewCommands(t *testing.T) {
 	p.read()
 	p.is("> /review the tests")
 	named(p, 0, id(1))
+	sent := func(p *page, i int, line string) {
+		t.Helper()
+		if u := p.entries[i].Events[0].User; u == nil || !slices.Equal(u.Sends, []string{line}) {
+			t.Errorf("entry %d isn't the message of line %s: %+v", i, line, u)
+		}
+	}
+	sent(p, 0, id(1))
 	// What the reviewer is told and writes meanwhile isn't the conversation's.
 	p.live("item/started", `{"item":{"type":"userMessage","id":"x","clientId":null}}`)
 	p.item("started", "draft", "")
@@ -303,6 +310,7 @@ func TestViewCommands(t *testing.T) {
 	named(p, 0, id(2))
 	named(p, 1, id(3))
 	named(p, 2, id(4))
+	sent(p, 1, id(3))
 	// The same as another reader finds it in the file later, and as it's read back.
 	var all []string
 	for _, e := range p.entries {
