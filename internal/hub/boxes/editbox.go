@@ -44,6 +44,11 @@ func (m *Manager) SetHarness(ctx context.Context, s Setup, id, name string, on b
 			return err
 		}
 		if on {
+			if s.CheckHarness != nil {
+				if err := s.CheckHarness(name); err != nil {
+					return err
+				}
+			}
 			settings.Harnesses = append(settings.Harnesses, name)
 			return r.configure(ctx, b, settings)
 		}

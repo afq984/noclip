@@ -153,6 +153,7 @@ type Setup struct {
 	Home, ConfigHome, DataHome, RuntimeDir string
 	Settings                               launch.Settings
 	Ready                                  func(harnesses []string) error // whether a new box could be made
+	CheckHarness                           func(name string) error        // before adding a harness to an existing box
 	Prepare                                func(ctx context.Context, id string, harnesses []string, save SaveFolder) ([]string, error)
 	MakeWork                               func(id string) error // makes ~/work in the box's home, unless something is there
 	Publish                                func(id string, s launch.Settings, first bool) error
