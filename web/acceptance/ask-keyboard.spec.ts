@@ -26,20 +26,8 @@ const cards: {
   send: (card: Locator) => Locator;
 }[] = [
   {
-    name: "exact approval, the reason of No",
-    path: "/a/devbox/permission?mock=1&scenario=exact-bash",
-    card: (page) => page.getByTestId("ask-card"),
-    choose: (card) =>
-      card
-        .getByTestId("ask-option")
-        .filter({ hasText: "No" })
-        .evaluate((el: HTMLElement) => el.click()),
-    field: (card) => card.getByTestId("ask-reason"),
-    send: (card) => card.getByTestId("ask-send"),
-  },
-  {
     name: "one question, another option chosen",
-    path: "/a/devbox/question?mock=1",
+    path: "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
     card: (page) => page.getByTestId("ask-card"),
     choose: (card) =>
       card

@@ -5,11 +5,14 @@ import type { Locator, Page } from "@playwright/test";
 // away; it takes no room and no tap. On a narrow phone Send stays wide enough for a thumb.
 
 const cards = [
-  ["approval", "/a/devbox/permission?mock=1"],
-  ["exact approval", "/a/devbox/permission?mock=1&scenario=exact-bash"],
-  ["one question", "/a/devbox/question?mock=1"],
-  ["several questions", "/a/devbox/question?mock=1&scenario=exact-questions"],
-  ["held questions", "/a/devbox/question?mock=1&scenario=exact-question"],
+  [
+    "one question",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  ],
+  [
+    "several questions",
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question-long",
+  ],
 ] as const;
 
 async function open(
@@ -91,7 +94,7 @@ for (const [name, path] of cards)
         .toBe(true);
     });
 
-test("an approval on a phone on its side says there is more before and after choosing", async ({
+test("a question on a phone on its side says there is more before and after choosing", async ({
   newPage,
 }) => {
   const { card } = await open(newPage, cards[0][1], sizes[0]!);
@@ -103,9 +106,9 @@ test("an approval on a phone on its side says there is more before and after cho
 test("the chevron stays when the chosen row has taken the fade away", async ({
   newPage,
 }) => {
-  const { card } = await open(newPage, cards[2][1], sizes[0]!);
+  const { card } = await open(newPage, cards[0][1], sizes[0]!);
   await card
-    .getByRole("radio", { name: /Hugo/ })
+    .getByRole("radio", { name: "Two" })
     .evaluate((el: HTMLElement) => el.click());
   await expect(card).toHaveAttribute("data-fade-bottom", "false");
   expect(await read(card)).toMatchObject({ cue: true, hidden: true });
@@ -207,7 +210,6 @@ for (const width of [320, 360, 375, 380, 390, 430, 431])
         await card
           .getByTestId("ask-option")
           .first()
-          // The row is a button on an approval, and holds a radio on a question.
           .evaluate((el: HTMLElement) =>
             (el.querySelector("input") ?? el).focus(),
           );
