@@ -12,8 +12,9 @@ const reload = (page: Page) =>
 const head = (page: Page) => view(page).locator(".viewer-details small");
 const row = (page: Page, line: number) =>
   view(page).locator(`#L${line} .file-line-text`);
-const said = (page: Page) => view(page).getByRole("status");
-/** "Couldn't reload" as it's seen; the status is for a screen reader. */
+/** What the head announces to a screen reader. */
+const said = (page: Page) => view(page).locator("header [aria-live]");
+/** "Couldn't reload" as it's seen. */
 const failed = (page: Page) =>
   view(page)
     .locator(".file-word, .file-word-in")

@@ -1562,7 +1562,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
                     : nothing
             }
           </span>
-          <span class="sr-only" role="status">${word}</span>
+          ${
+            // Announced without the role: the viewer's one status is the note about the file.
+            nothing
+          }
+          <span class="sr-only" aria-live="polite" aria-atomic="true"
+            >${word}</span
+          >
           ${word ? html`<span class="file-word" aria-hidden="true">${word}</span>` : nothing}
           ${
             // A picture as the agent saw it never changes.
