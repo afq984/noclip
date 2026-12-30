@@ -1619,6 +1619,7 @@ export class MockHub {
     if ((!fate || fate === "waiting") && "approve" in (r.request.payload as object))
       delete a.mode;
     this.boxes.answered(a, question);
+    if (!fate || fate === "waiting") this.afterDelivery?.(a, r.request);
   }
   private decide(r: RecordSend, releasing = false) {
     const q = r.request;

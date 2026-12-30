@@ -1,8 +1,9 @@
+import { boxMachine } from "./box-address.ts";
 import type { Agent, Box, Page, TranscriptEvent } from "./protocol.ts";
 import type { Fixtures, MockHub } from "./mockhub.ts";
 
 // The boxes preview (/?mock=1&scenario=boxes): simulated boxes on the hub's
-// host, in the states M2-2's design shows, beside one terminal on a machine.
+// host, in the states M2-2's design shows, with a question waiting.
 const now = 1794016800000,
   min = 60_000;
 // Permanent box IDs in the hub's shape (b- and 16 random bytes in lowercase
@@ -12,6 +13,10 @@ export const boxIDs = {
   data: "b-7ns7m45hxwo2mke7apkioeapbe", infra: "b-gdqt3gihy53fg4ex24ziio5djm",
   sandbox: "b-p4a2sflvu5dwr74n73xnofnvie",
 } as const;
+export function previewID(term: string) {
+  const box = term.split("-")[0] as keyof typeof boxIDs;
+  return `${boxMachine(boxIDs[box])}/${term}`;
+}
 const boxes: Box[] = [
   { box: boxIDs.api, label: "api", harnesses: ["claude", "codex"], phase: "running" },
   { box: boxIDs.web, label: "web", harnesses: ["claude", "codex"], phase: "running" },
@@ -25,10 +30,8 @@ const sites = [["Astro", "Islands, Markdown and MDX"], ["Hugo", "One binary, fas
 export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
   const find = (term: string) => f.agents.agents.find((a) => a.term === term)!;
   const claude = find("claude"),
-    codex = find("codex"),
-    ask = find("question").ask!;
+    codex = find("codex");
   const pages: Page[] = [];
-  let serial = 0;
   const agent = (box: keyof typeof boxIDs, name: string, harness: Agent, status: Agent["status"],
     line2: string, lines: Line[], extra: Partial<Agent> = {}): Agent => {
     const term = `${box}-${name}`,
@@ -39,9 +42,10 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
         : kind === "edit" ? { id, kind: "call", callId: `${term}-${i}`, tool: "edit", name: "Edit", title: text, path: text }
         : { id, kind, text };
     });
-    pages.push({ ...f.claude, m: "local", key, stream: { ...f.claude.stream, key }, events });
+    pages.push({ ...f.claude, m: boxMachine(boxIDs[box]), key, stream: { ...f.claude.stream, key }, events });
     return {
-      ...harness, m: "local", term, name, box: { box: boxIDs[box], agent: `a-${++serial}` }, status, since: now - 3 * min,
+      ...harness, m: boxMachine(boxIDs[box]), term, name, box: { box: boxIDs[box], agent: term }, status, since: now - 3 * min,
+      driver: { state: "live", run: `j-${term}` }, ...(status === "idle" ? {} : { turn: `t-${term}` }),
       cwd: `~/src/${box}`, conv: { key, liveness: "live" }, sessionId: term,
       line2: { src: status === "working" ? "step" : "reply", text: line2 }, ...extra,
     };
@@ -55,9 +59,8 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
   const agents = [
     agent("api", "claude", claude, "blocked", question,
       [["user", "Set up a docs site for the API reference."], ["text", "I'll put it under docs/. One choice first."]],
-      { ask: { ...ask, id: "dlg_api_docs", question, title: question, source: "hook", state: "pending",
-        inputSha: "c".repeat(64), tool: { name: "AskUserQuestion", kind: "question" }, input: {}, options: [],
-        questions: [{ question, multiSelect: false, options: sites.map(([label, description]) => ({ label, description })) }] } }),
+      { questions: [{ id: "q-api", kind: "ask", since: now - 3 * min,
+        parts: [{ question, options: sites.map(([label, description]) => ({ label, description })) }] }] }),
     agent("api", "review", codex, "working", "Reading handlers/auth.go",
       [["user", "Review the auth handlers for missing checks."], ["text", "Reading the handlers now."]]),
     agent("web", "claude", claude, "idle", "Done: the header collapses below 600 px.",
@@ -69,10 +72,8 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
       [["user", "Import last night's export."], ["text", "Running the import."]], stale(4)),
     agent("infra", "plan", claude, "idle", "Plan: 3 to add, 0 to change.",
       [["user", "Plan the staging network change."], ["text", "Plan: 3 to add, 0 to change."]], stale(20)),
-    { ...claude, name: "notes" },
   ];
-  const local = f.agents.machines.find((m) => m.m === "local")!;
-  return { agents: { ...f.agents, machines: [local], boxes, agents }, pages };
+  return { agents: { ...f.agents, machines: [], boxes, agents }, pages };
 }
 
 /** Box agents answer after a simulated delay that says nothing about real latency. */
@@ -101,10 +102,6 @@ export function simulateBoxes(hub: MockHub) {
       hub.patchAgent(m, term, { line2: { src: "reply", text } });
       hub.setStatus(m, term, "idle");
     };
-    if (q.kind === "ask") later(2400, reply);
-    else later(600, () => {
-      hub.setStatus(m, term, "working");
-      later(1800, reply);
-    });
+    later(2400, reply);
   };
 }

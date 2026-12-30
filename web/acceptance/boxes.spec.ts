@@ -1,6 +1,6 @@
 import { test, expect } from "../shared/browser-test.ts";
 import type { Page } from "@playwright/test";
-import { boxIDs } from "../shared/mock-boxes.ts";
+import { boxIDs, previewID } from "../shared/mock-boxes.ts";
 
 const sizes = [
   { name: "phone", width: 390, height: 844 },
@@ -11,9 +11,9 @@ const boot = async (page: Page, path = "/", extra = "") => {
   await expect(page.getByTestId("app-ready")).toBeVisible();
 };
 const row = (page: Page, term: string) =>
-  page.getByTestId("box-group").locator(`[data-agent="local/${term}"]`);
+  page.getByTestId("box-group").locator(`[data-agent="${previewID(term)}"]`);
 const needsRow = (page: Page, term: string) =>
-  page.getByTestId("needs-you").locator(`[data-agent="local/${term}"]`);
+  page.getByTestId("needs-you").locator(`[data-agent="${previewID(term)}"]`);
 /** Opens an agent from its box group, going Back first on a phone. */
 async function open(page: Page, term: string) {
   const back = page.getByTestId("back-agents");
@@ -21,7 +21,7 @@ async function open(page: Page, term: string) {
   await row(page, term).click();
   await expect(page.getByTestId("conversation")).toHaveAttribute(
     "data-agent",
-    `local/${term}`,
+    `${previewID(term)}`,
   );
 }
 const reply = { timeout: 10_000 };
@@ -36,7 +36,7 @@ async function answerAstro(page: Page) {
   );
   // The receipt names the answer, and "You" is this client's own send, not a device name.
   const receipt = page.getByTestId("ask-receipt");
-  await expect(receipt).toHaveText(/^✓You chose Astro · \d\d:\d\d$/);
+  await expect(receipt).toHaveText("You chose Astro");
   await expect(receipt).not.toContainText("your answers");
   await expect(receipt).not.toContainText("this phone");
 }
@@ -46,7 +46,7 @@ for (const size of sizes)
     test.use({ viewport: { width: size.width, height: size.height } });
     const phone = size.width < 900;
 
-    test("one Needs you above stable box groups, apart from machines", async ({
+    test("one Needs you above stable box groups, in the preview", async ({
       page,
     }) => {
       await boot(page);
@@ -54,7 +54,7 @@ for (const size of sizes)
       await expect(needs).toHaveCount(2);
       await expect(needs.nth(0)).toHaveAttribute(
         "data-agent",
-        "local/web-docs",
+        `${previewID("web-docs")}`,
       );
       await expect(needs.nth(0)).toContainText("Cut off");
       await expect(needs.nth(0)).toContainText("Box web · Last seen");
@@ -88,9 +88,6 @@ for (const size of sizes)
       await expect(groups.nth(4).locator(".box-notice, .box-act")).toHaveCount(
         0,
       );
-      const machine = page.getByTestId("machine-group");
-      await expect(machine).toHaveCount(1);
-      await expect(machine.getByTestId("agent-row")).toHaveText(/notes/);
       await needs.nth(1).click();
       const where = page.locator(".conv-header .where");
       await expect(where).toContainText("Box api");
@@ -112,7 +109,7 @@ for (const size of sizes)
       await boot(page);
       await open(page, "web-claude");
       await expect(page).toHaveURL(
-        /\/a\/local\/web-claude\?mock=1&scenario=boxes$/,
+        new RegExp(`/a/${previewID("web-claude")}[?]mock=1&scenario=boxes$`),
       );
       await page.goBack();
       await expect(page).toHaveURL(/\/\?mock=1&scenario=boxes$/);
@@ -142,23 +139,22 @@ for (const size of sizes)
           "Box api",
         );
         await expect(page).toHaveURL(
-          /\/a\/local\/api-claude\?mock=1&scenario=boxes$/,
+          new RegExp(`/a/${previewID("api-claude")}[?]mock=1&scenario=boxes$`),
         );
       }
     });
 
-    test("a cancelled choice never names the receipt", async ({ page }) => {
-      await boot(page, "/a/local/api-claude");
+    test("a choice made offline never names the receipt", async ({ page }) => {
+      await boot(page, `/a/${previewID("api-claude")}`);
       const card = page.getByTestId("ask-card");
       await page.evaluate(() => window.__mockHub!.online(false));
       await card.getByRole("radio", { name: /Astro/ }).check();
-      await card.getByTestId("ask-send").click();
-      await card.getByRole("button", { name: "Cancel" }).click();
+      await expect(card.getByTestId("ask-send")).toBeDisabled();
       await page.evaluate(() => window.__mockHub!.online(true));
       await card.getByRole("radio", { name: /Hugo/ }).check();
       await card.getByTestId("ask-send").click();
       await expect(page.getByTestId("ask-receipt")).toHaveText(
-        /^✓You chose Hugo · \d\d:\d\d$/,
+        "You chose Hugo",
         reply,
       );
     });
@@ -166,25 +162,20 @@ for (const size of sizes)
     test("a long choice wraps in the receipt without widening the transcript", async ({
       page,
     }) => {
-      await boot(page, "/a/local/api-claude");
+      await boot(page, `/a/${previewID("api-claude")}`);
       const long = "W".repeat(48);
       await page.evaluate((label) => {
         const hub = window.__mockHub!;
-        const ask = hub
-          .inspect()
-          .agents.find((a) => a.term === "api-claude")!.ask!;
-        hub.patchAsk(
-          {
-            questions: ask.questions!.map((q) => ({
-              ...q,
-              options: q.options.map((o) =>
-                o.label === "Astro" ? { ...o, label } : o,
-              ),
-            })),
-          },
-          "local",
-          "api-claude",
-        );
+        hub.boxScene("api-claude", {
+          questions: [
+            {
+              id: "long",
+              kind: "ask",
+              since: 0,
+              parts: [{ question: "Which generator?", options: [{ label }] }],
+            },
+          ],
+        });
       }, long);
       const card = page.getByTestId("ask-card");
       await card.getByRole("radio", { name: new RegExp(long) }).check();
@@ -225,7 +216,7 @@ for (const size of sizes)
     test("a reply arrives after a delay; Resume leaves what was cut off unknown", async ({
       page,
     }) => {
-      await boot(page, "/a/local/web-claude");
+      await boot(page, `/a/${previewID("web-claude")}`);
       const transcript = page.getByTestId("transcript");
       const meta = page.locator(".conv-header .meta");
       await page.getByTestId("composer-input").fill("Check the footer too");
@@ -256,7 +247,7 @@ for (const size of sizes)
       );
       await page.getByTestId("composer-input").fill("Carry on");
       await expect(page.getByTestId("composer-send")).toBeDisabled();
-      await card.getByRole("button", { name: "Resume" }).click();
+      await page.getByRole("button", { name: "Resume" }).click();
       await expect(card).toHaveCount(0);
       await expect(page.getByTestId("composer-send")).toBeEnabled();
       await expect(
@@ -293,7 +284,7 @@ for (const size of sizes)
       await expect(row(page, "web-docs")).not.toHaveAttribute("aria-current");
       await expect(current).toHaveCount(1);
       // No recorded origin: the Needs you row while it shows.
-      await boot(page, "/a/local/web-docs");
+      await boot(page, `/a/${previewID("web-docs")}`);
       await expect(needsRow(page, "web-docs")).toHaveAttribute(
         "aria-current",
         "page",
@@ -312,7 +303,7 @@ for (const size of sizes)
       await expect(current).toHaveCount(1);
       // Alt+N opens the longest wait from Needs you.
       await page.keyboard.press("Alt+n");
-      await expect(page).toHaveURL(/\/a\/local\/web-docs/);
+      await expect(page).toHaveURL(new RegExp(`/a/${previewID("web-docs")}`));
       await expect(needsRow(page, "web-docs")).toHaveAttribute(
         "aria-current",
         "page",
@@ -354,7 +345,7 @@ for (const size of sizes)
       await page.goBack();
       await expect(page.getByTestId("conversation")).toHaveAttribute(
         "data-agent",
-        "local/web-docs",
+        `${previewID("web-docs")}`,
       );
       await page.getByTestId("back-agents").click();
       await expect(needsRow(page, "web-docs")).toBeFocused();
@@ -375,7 +366,7 @@ for (const size of sizes)
       await page.goBack();
       await expect(page.getByTestId("conversation")).toHaveAttribute(
         "data-agent",
-        "local/web-docs",
+        `${previewID("web-docs")}`,
       );
       await page.getByTestId("back-agents").click();
       await expect(row(page, "web-docs")).toBeFocused();
@@ -384,7 +375,7 @@ for (const size of sizes)
     test("with no recorded origin, Back focuses the Needs you row", async ({
       page,
     }) => {
-      await boot(page, "/a/local/web-docs");
+      await boot(page, `/a/${previewID("web-docs")}`);
       await expect(needsRow(page, "web-docs")).toHaveAttribute(
         "aria-current",
         "page",
@@ -398,7 +389,7 @@ for (const size of sizes)
     test("More's close button sits on the first line's middle; box agents get no hold switch", async ({
       page,
     }) => {
-      await boot(page, "/a/local/api-claude");
+      await boot(page, `/a/${previewID("api-claude")}`);
       await page.getByRole("button", { name: "More", exact: true }).click();
       const close = page.getByRole("button", { name: "Close dialog" });
       // At a desk it's a menu, which has none.
@@ -438,12 +429,12 @@ for (const size of sizes)
     test("Reset in one tab reloads the others before they can save", async ({
       page,
     }) => {
-      await boot(page, "/a/local/web-claude");
+      await boot(page, `/a/${previewID("web-claude")}`);
       await page.getByTestId("composer-input").fill("Old draft");
       await page.waitForTimeout(500);
       const other = await page.context().newPage();
       await other.setViewportSize({ width: size.width, height: size.height });
-      await other.goto("/a/local/web-claude?mock=1&scenario=boxes");
+      await other.goto(`/a/${previewID("web-claude")}?mock=1&scenario=boxes`);
       await expect(other.getByTestId("composer-input")).toHaveValue(
         "Old draft",
       );
@@ -465,15 +456,18 @@ for (const size of sizes)
     test("an edit in progress in another tab can't undo Reset", async ({
       page,
     }) => {
-      await boot(page, "/a/local/web-claude");
+      await boot(page, `/a/${previewID("web-claude")}`);
       await page.getByTestId("composer-input").fill("Old draft");
       await page.waitForTimeout(500);
       // B is opened by A, so B can reach A's page through window.opener.
       const [other] = await Promise.all([
         page.waitForEvent("popup"),
-        page.evaluate(() => {
-          window.open("/a/local/api-claude?mock=1&scenario=boxes");
-        }),
+        page.evaluate(
+          (url) => {
+            window.open(url);
+          },
+          `/a/${previewID("api-claude")}?mock=1&scenario=boxes`,
+        ),
       ]);
       await expect(other.getByTestId("composer-input")).toBeVisible();
       // A's Reset starts inside B's input event, before B's own handler
@@ -504,7 +498,7 @@ for (const size of sizes)
     });
 
     test("health is simulated; stale box work is dated", async ({ page }) => {
-      await boot(page, "/a/local/data-etl");
+      await boot(page, `/a/${previewID("data-etl")}`);
       if (phone) await page.getByTestId("back-agents").click();
       const health = page.locator(".health").first();
       await expect(health).toHaveText("Simulated");
@@ -531,7 +525,7 @@ for (const size of sizes)
         requests.push(`${request.method()} ${request.url()}`),
       );
       page.on("websocket", (socket) => sockets.push(socket.url()));
-      await boot(page, "/a/local/web-claude");
+      await boot(page, `/a/${previewID("web-claude")}`);
       await expect(page.getByTestId("preview-banner")).toHaveText(
         /Preview · simulated boxes\s*Reset/,
       );
@@ -568,7 +562,7 @@ for (const size of sizes)
       await page.getByTestId("composer-input").fill("Keep me");
       await page.reload();
       await expect(page).toHaveURL(
-        /\/a\/local\/web-claude\?mock=1&scenario=boxes$/,
+        new RegExp(`/a/${previewID("web-claude")}[?]mock=1&scenario=boxes$`),
       );
       await expect(page.getByTestId("preview-banner")).toBeVisible();
       await expect(page.getByTestId("composer-input")).toHaveValue("Keep me");
@@ -587,7 +581,6 @@ for (const size of sizes)
       await expect(page.getByTestId("app-ready")).toBeVisible();
       await expect(page.getByTestId("preview-banner")).toHaveCount(0);
       await expect(page.getByTestId("box-group")).toHaveCount(0);
-      await expect(page.getByTestId("machine-group")).toHaveCount(3);
     });
   });
 
@@ -663,9 +656,9 @@ const normal = (touched: string[]) =>
 
 test("the preview never touches the app's own storage", async ({ page }) => {
   await page.goto("/icon.svg");
-  await seedNormal(page, "/a/local/web-claude?mock=1&scenario=boxes");
+  await seedNormal(page, `/a/${previewID("web-claude")}?mock=1&scenario=boxes`);
   const touched = await watchStorage(page);
-  await boot(page, "/a/local/web-claude");
+  await boot(page, `/a/${previewID("web-claude")}`);
   // A push hand-off message for this very page must not open the push store.
   await page.evaluate(() =>
     navigator.serviceWorker.dispatchEvent(
@@ -692,7 +685,7 @@ test("without the preview server's opt-in, the boxes URL starts nothing", async 
   page,
 }) => {
   // An ordinary mock session leaves a send held in the app's normal outbox.
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await page.evaluate(() => window.__mockHub!.online(false));
   await page.getByTestId("composer-input").fill("Held while offline");
@@ -706,17 +699,19 @@ test("without the preview server's opt-in, the boxes URL starts nothing", async 
             const get = request.result
               .transaction("data")
               .objectStore("data")
-              .get("pending");
+              .get("boxSends");
             get.onsuccess = () => {
               request.result.close();
               resolve(
-                ((get.result ?? []) as { state: string }[]).map((p) => p.state),
+                ((get.result?.messages ?? []) as { text: string }[]).map(
+                  (p) => p.text,
+                ),
               );
             };
           };
         }),
     );
-  await expect.poll(outbox).toEqual(["held"]);
+  await expect.poll(outbox).toEqual(["Held while offline"]);
   await page.goto("/icon.svg");
   await seedNormal(page, "/?mock=1&scenario=boxes");
   const touched = await watchStorage(page);
@@ -730,7 +725,7 @@ test("without the preview server's opt-in, the boxes URL starts nothing", async 
   });
   const sockets: string[] = [];
   page.on("websocket", (socket) => sockets.push(socket.url()));
-  for (const path of ["/", "/a/local/claude"]) {
+  for (const path of ["/", "/a/box:host/a-2-idle"]) {
     await page.goto(`${path}?mock=1&scenario=boxes`);
     await expect(
       page.getByRole("heading", {
@@ -749,21 +744,23 @@ test("without the preview server's opt-in, the boxes URL starts nothing", async 
   expect(touched).toEqual([]);
   expect(sockets).toEqual([]);
   await page.goto("/icon.svg");
-  expect(await outbox()).toEqual(["held"]);
+  expect(await outbox()).toEqual(["Held while offline"]);
 });
 
 test("plain mock Back and announcements stay as they were", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/question?mock=1");
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-question",
+  );
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await expect(page.locator("main > p.sr-only[role=status]")).toHaveText(
-    "question: Needs you",
+    "a-scenario: Has a question",
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await page.getByTestId("back-agents").click();
-  await expect(page.getByTestId("machine-group").first()).toBeVisible();
+  await expect(page.getByTestId("box-group").first()).toBeVisible();
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe(
     "BODY",
@@ -771,7 +768,7 @@ test("plain mock Back and announcements stay as they were", async ({
 });
 
 test("Reset survives unavailable and blocked storage", async ({ page }) => {
-  await boot(page, "/a/local/web-claude");
+  await boot(page, `/a/${previewID("web-claude")}`);
   await page.getByTestId("composer-input").fill("Keep me");
   const other = await page.context().newPage();
   await other.goto("/icon.svg");
@@ -807,7 +804,7 @@ test("Reset survives unavailable and blocked storage", async ({ page }) => {
       },
     }),
   );
-  await boot(page, "/a/local/web-claude");
+  await boot(page, `/a/${previewID("web-claude")}`);
   await page.getByTestId("composer-input").fill("No journal");
   await reset.click();
   await expect(page).toHaveURL(/\/\?mock=1&scenario=boxes$/);
@@ -831,20 +828,13 @@ const boxed = (id: string, box: object = {}, agent: object = {}) => ({
   },
 });
 
-test("values the app doesn't know leave the list and the terminals drawn", async ({
+test("values the app doesn't know leave the list and the agents drawn", async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/?mock=1");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  const terminals = page.getByTestId("machine-group").getByTestId("agent-row");
-  await expect(terminals.first()).toBeVisible();
-  const before = await terminals.count();
-  const machine = (await page
-    .getByTestId("machine-group")
-    .first()
-    .getAttribute("data-machine"))!;
   // Every field the hub fills from a list of names, each with a name a newer hub might add.
   const agent = {
     kind: "new-kind",
@@ -868,19 +858,8 @@ test("values the app doesn't know leave the list and the terminals drawn", async
     boxed("b-check", { phase: "new-phase", reason: "check_failed" }, agent),
   ];
   const empty = boxed("b-empty", { phase: "new-phase" }).box;
-  // An agent of a box the hub didn't list, and a terminal's agent.
-  const others = [
-    boxed("b-gone", {}, agent).agent,
-    {
-      ...agent,
-      m: machine,
-      term: "new-terminal",
-      name: "new terminal",
-      completionSeq: 0,
-      queued: 0,
-      stale: false,
-    },
-  ];
+  // An agent of a box the hub didn't list.
+  const others = [boxed("b-gone", {}, agent).agent];
   await page.evaluate(
     ([agents, boxes]) => window.__mockHub!.upsert(agents!, boxes!),
     [
@@ -903,10 +882,6 @@ test("values the app doesn't know leave the list and the terminals drawn", async
     "Couldn't check this box.",
   ]);
   await expect(groups.getByTestId("agent-row")).toHaveCount(6);
-  await expect(terminals).toHaveCount(before + 1);
-  await expect(
-    page.locator(`[data-agent="${machine}/new-terminal"] .row-state`),
-  ).toHaveText("Unknown");
   await groups.first().getByTestId("agent-row").click();
   await expect(page.locator(".conv-header .status")).toHaveText("Unknown");
   await expect(page.locator(".conv-header .where")).toContainText(
@@ -1085,13 +1060,13 @@ test("a long box label is cut, and the box's state never is", async ({
     const state = page.locator(".conv-header .where--box > span").nth(1);
     await expect(state).toHaveText("(Needs a restart)");
     expect(await state.evaluate(whole), `${width} header`).toBe(true);
-    // The preview's kind of box agent: the composer's line says why it can't be sent to.
+    // The composer's line says why it can't be sent to.
     await page.evaluate(
       ([agent]) => window.__mockHub!.upsert([agent!], []),
       [
         {
           ...boxes[1]!.agent,
-          m: "local",
+          m: "box:b-long-1",
           term: "a-typed",
           box: { box: "b-long-1", agent: "a-typed" },
           name: "typed",
@@ -1101,7 +1076,9 @@ test("a long box label is cut, and the box's state never is", async ({
     );
     const back = page.getByTestId("back-agents");
     if (await back.isVisible()) await back.click();
-    await page.locator('.box-group [data-agent="local/a-typed"]').click();
+    await page
+      .locator('.box-group [data-agent="box:b-long-1/a-typed"]')
+      .click();
     const hint = page.locator("#composer-hint");
     await expect(hint).toHaveText(
       `Can't send yet: box ${labels[1]} · Needs a restart`,
@@ -2548,7 +2525,7 @@ test.describe("Delete box at a desk", () => {
 test("an old agent link offers exits only after the list arrives", async ({
   page,
 }) => {
-  await boot(page, "/a/local/no-longer-here");
+  await boot(page, "/a/box:host/no-longer-here");
   const pane = page.getByTestId("conversation");
   const gone = pane.getByText("This agent isn't here any more.");
   await expect(gone).toBeVisible();
