@@ -1,4 +1,4 @@
 exports_files([
-    "ssh_test.bzl",
     "real_agent_test.bzl",
+    "sources.bzl",
 ])

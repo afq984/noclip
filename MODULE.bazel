@@ -64,17 +64,6 @@ filegroup(
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 go_sdk.download(version = "1.27.3")
 
-http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
-
-# Official updater manifest: https://herdr.dev/latest.json (0.9.5).
-http_file(
-    name = "herdr_linux_amd64",
-    downloaded_file_path = "herdr",
-    executable = True,
-    sha256 = "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
-    urls = ["https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64"],
-)
-
 # Official Anthropic npm platform artifact; no installed CLI is consulted.
 http_archive(
     name = "claude_code_linux_amd64",

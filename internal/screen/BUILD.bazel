@@ -9,10 +9,7 @@ go_library(
     ],
     importpath = "github.com/afq984/noclip/internal/screen",
     visibility = [
-        "//cmd/coord:__pkg__",
         "//cmd/noclip:__pkg__",
-        "//internal/agentswatch:__pkg__",
-        "//internal/input:__pkg__",
         "//internal/screen:__subpackages__",
         "//internal/transcript/conv:__pkg__",
     ],

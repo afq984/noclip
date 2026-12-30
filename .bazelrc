@@ -14,5 +14,5 @@ test --test_output=errors
 test --sandbox_writable_path=/dev/pts
 try-import %workspace%/user.bazelrc
 
-# The hub embeds generated coordinator assets only in Bazel builds.
+# The hub embeds the box and messaging programs only in Bazel builds.
 build --@rules_go//go/config:tags=bazel
