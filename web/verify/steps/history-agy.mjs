@@ -13,6 +13,9 @@ export default async ({ page, url, out, until }) => {
     const said = JSON.parse(line);
     if (said.id !== undefined && !said.method) answers.get(said.id)?.(said);
   });
+  const kept = async () => (await readdir(path.join(home, ".gemini/antigravity-cli/conversations")).catch(() => []))
+    .filter((name) => name.endsWith(".db")).length;
+  const before = await kept();
   let last = 0;
   const ask = (method, params) => new Promise((done, fail) => {
     const id = ++last;
@@ -27,8 +30,7 @@ export default async ({ page, url, out, until }) => {
     const say = (text) => ask("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
     await say("Say heron.");
     await say(`@do ${JSON.stringify([["invoke_subagent", { TypeName: "research", Role: "Watcher", Prompt: "Say egret." }]])}`);
-    const kept = path.join(home, ".gemini/antigravity-cli/conversations");
-    await until("the subagent has no conversation", async () => (await readdir(kept)).filter((name) => name.endsWith(".db")).length === 2);
+    await until("the subagent has no conversation", async () => (await kept()) === before + 2);
     await page.goto(`${url}/history`);
     const rows = page.locator(".history-row");
     const row = rows.filter({ hasText: "Say heron." });
