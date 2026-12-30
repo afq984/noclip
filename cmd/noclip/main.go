@@ -28,7 +28,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/hub/webpush"
-	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/transport"
 	"net"
 	"net/http"
@@ -435,7 +434,7 @@ func run() error {
 		args = append([]string{commandFirst}, args...)
 	}
 	if len(args) == 0 {
-		return errors.New("usage: noclip [flags] setup|serve|pair|approvals release|agents manage|agents unmanage|devices list|devices revoke ID|secrets rotate-vapid|doctor")
+		return errors.New("usage: noclip [flags] setup|serve|pair|devices list|devices revoke ID|secrets rotate-vapid|doctor")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -452,19 +451,6 @@ func run() error {
 		method := ""
 		params := map[string]string{}
 		switch {
-		case args[0] == "approvals":
-			var err error
-			params, err = approvals.ReleaseArgs(args)
-			if err != nil {
-				return err
-			}
-			method = "approvals.release"
-		case args[0] == "agents":
-			request, err := admin.AgentsRequest(args)
-			if err != nil {
-				return err
-			}
-			method, params = request.Method, request.Params
 		case len(args) == 1 && args[0] == "pair":
 			method = "pair"
 		case args[0] == "doctor" && (len(args) == 1 || len(args) == 2 && args[1] == "--text"):
@@ -485,15 +471,11 @@ func run() error {
 		}
 		if method == "doctor" && len(args) == 2 {
 			var v struct {
-				Chat  channel.Stats
 				Setup setupStatus
 			}
 			if err := json.Unmarshal(out, &v); err != nil {
 				return err
 			}
-			fmt.Printf("chat: %d owner threads, %d messages (%d deleted), %.1f MiB of text; %d attachments, %.1f MiB of %.0f MiB\n",
-				v.Chat.Threads, v.Chat.Messages, v.Chat.Deleted, float64(v.Chat.TextBytes)/(1<<20), v.Chat.Attachments,
-				float64(v.Chat.BlobBytes)/(1<<20), float64(v.Chat.StoreBytes)/(1<<20))
 			fmt.Printf("setup: linger %s; ~/.local/bin/noclip %s; noclip.service %s; noclip-box@.service %s; noclip-host.service %s; resolver: %s\n",
 				v.Setup.Linger, v.Setup.Binary, v.Setup.HubUnit, v.Setup.BoxUnit, v.Setup.HostUnit, v.Setup.Resolver)
 		} else {
@@ -677,29 +659,9 @@ func run() error {
 	}
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
-		case "approvals.release":
-			if approvalService == nil {
-				return map[string]int{"released": 0}, nil
-			}
-			var target *hub.AgentRef
-			if r.Params["all"] != "true" {
-				ref, err := registry.Resolve(r.Params["machine"], r.Params["target"])
-				if err != nil {
-					return nil, approvals.NotFound
-				}
-				target = &ref
-			}
-			return map[string]int{"released": approvalService.ReleaseAgent(target)}, nil
-		case "agents.manage", "agents.unmanage":
-			return admin.Agents(ctx, registry, r)
 		case "doctor":
-			stats, err := agentChannel.Stats(ctx)
-			if err != nil {
-				return nil, err
-			}
 			info := map[string]any{
-				"chat": stats, "headless": *headless, "listen": "", "tailscaleLogins": 0, "machines": registry.Machines(),
-				"coordinatorIntegration": fmt.Sprintf("requires coordinator protocol %d; amd64/arm64 selected on target", proto.Version),
+				"headless": *headless, "listen": "", "tailscaleLogins": 0,
 			}
 			home, _ := os.UserHomeDir()
 			exe, _ := os.ReadFile("/proc/self/exe")

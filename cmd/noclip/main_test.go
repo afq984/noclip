@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"github.com/afq984/noclip/internal/hub/admin"
-	"github.com/afq984/noclip/internal/proto"
 	"github.com/afq984/noclip/internal/testbin"
 	"net"
 	"net/http"
@@ -184,42 +182,18 @@ func TestServeAndAdminCLIIsolated(t *testing.T) {
 		}
 		return string(out)
 	}
-	for _, check := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"agents", "manage", "worker"}, "usage: noclip agents manage"},
-		{[]string{"agents", "manage", "worker", "--by", "owner"}, "unknown_manager"},
-	} {
-		c := exec.Command(binary, check.args...)
-		c.Env = cmd.Env
-		out, err := c.CombinedOutput()
-		if err == nil || !strings.Contains(string(out), check.want) {
-			t.Fatalf("%v: want %s, got %v %s", check.args, check.want, err, out)
-		}
-	}
-	var mark struct {
-		M, Term string
-		Managed bool
-	}
-	if err := json.Unmarshal([]byte(run("agents", "unmanage", "worker")), &mark); err != nil {
-		t.Fatal(err)
-	}
-	if mark.M != "local" || mark.Term != "worker" || mark.Managed {
-		t.Fatal(mark)
-	}
 	var paired map[string]string
 	if e = json.Unmarshal([]byte(run("pair")), &paired); e != nil || len(paired["code"]) != 8 {
 		t.Fatal(paired, e)
 	}
 	doctor := run("doctor")
-	if !strings.Contains(doctor, fmt.Sprintf("requires coordinator protocol %d", proto.Version)) || !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
+	if !strings.Contains(doctor, "unix:"+httpSocket) || !strings.Contains(doctor, `"tailscaleLogins":1`) || strings.Contains(doctor, "owner@example.com") {
 		t.Fatal("doctor missing integration status")
 	}
 	if !strings.Contains(doctor, `"setup":{"linger":"`) || !strings.Contains(doctor, `"binary":"missing","hubUnit":"missing","boxUnit":"missing","hostUnit":"missing","resolver":"ok"}`) {
 		t.Fatal("doctor missing setup status:", doctor)
 	}
-	if text := run("doctor", "--", "--text"); !strings.Contains(text, "\nsetup: linger ") || !strings.HasSuffix(text, "; ~/.local/bin/noclip missing; noclip.service missing; noclip-box@.service missing; noclip-host.service missing; resolver: ok\n") {
+	if text := run("doctor", "--", "--text"); !strings.HasPrefix(text, "setup: linger ") || !strings.HasSuffix(text, "; ~/.local/bin/noclip missing; noclip.service missing; noclip-box@.service missing; noclip-host.service missing; resolver: ok\n") {
 		t.Fatal("doctor --text missing setup line:", text)
 	}
 	if err := os.Remove(root + "/etc/resolv.conf"); err != nil {
@@ -370,9 +344,6 @@ func runHeadlessServe(t *testing.T, dir string) {
 			t.Fatal("headless serve did not start")
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	if got, err := admin.Call(ctx, adminSocket, admin.Request{Method: "approvals.release", Params: map[string]string{"all": "true"}}); err != nil || string(got) != `{"released":0}` {
-		t.Fatalf("headless release: %s %v", got, err)
 	}
 	if _, err := os.Lstat(httpSocket); !os.IsNotExist(err) {
 		t.Fatalf("HTTP socket status: %v", err)
