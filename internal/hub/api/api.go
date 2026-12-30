@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/coordapi"
+	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -485,7 +486,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 				x.openLinkedFile(id, req)
 			}()
 		default:
-			x.reply(id, map[string]any{"t": "file.content", "file": coordapi.FileContents{Error: "busy"}}, 0)
+			x.reply(id, map[string]any{"t": "file.content", "file": fileview.FileContents{Error: "busy"}}, 0)
 		}
 	case "file.ticket":
 		x.linkedFileTicket(id, req)

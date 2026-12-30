@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/afq984/noclip/internal/fileview"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
 
@@ -23,7 +23,7 @@ func (s *Server) boxFile(ctx context.Context, target fileTarget, q boxes.FileReq
 	id := strings.TrimPrefix(target.Machine, "box:")
 	b, ok := s.State.ListedBox(id)
 	if !ok || !launch.ValidID(id) || id == launch.HostID || s.Boxes == nil || s.Boxes.Off != "" || s.Boxes.FileOut == nil || boxState(b) != "running" {
-		return boxes.FileResult{File: coordapi.FileContents{Error: "box_offline"}}, b.Label
+		return boxes.FileResult{File: fileview.FileContents{Error: "box_offline"}}, b.Label
 	}
 	q.Path = target.Path
 	return s.Boxes.FileOut(ctx, id, q), b.Label
@@ -58,7 +58,7 @@ func (s *Server) serveBoxFile(w http.ResponseWriter, r *http.Request, target fil
 	if picture || view {
 		release, code := s.previews.Take(r.Context(), target.Machine)
 		if code != "" {
-			fileFailed(w, target, coordapi.FileContents{Error: code})
+			fileFailed(w, target, fileview.FileContents{Error: code})
 			return
 		}
 		defer release()
@@ -157,7 +157,7 @@ func (w boxFileWriter) Write(p []byte) (int, error) {
 	total := len(p)
 	for len(p) > 0 {
 		w.writeTurn()
-		piece := p[:min(len(p), coordapi.FileChunkSize)]
+		piece := p[:min(len(p), fileview.FileChunkSize)]
 		n, err := w.ResponseWriter.Write(piece)
 		if err != nil || n != len(piece) {
 			panic(http.ErrAbortHandler)

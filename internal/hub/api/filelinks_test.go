@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"github.com/afq984/noclip/internal/fileview"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/coder/websocket"
 )
 
@@ -28,29 +28,29 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	const shortVirtual = "/fixtures/short-virtual.txt"
 	const shortTail = "/fixtures/short-tail.txt"
 	files := map[string][]byte{
-		target:       bytes.Repeat([]byte{0, 255, 55, 192}, 3*coordapi.FileChunkSize/4+7),
+		target:       bytes.Repeat([]byte{0, 255, 55, 192}, 3*fileview.FileChunkSize/4+7),
 		image:        []byte("\x89PNG\r\n\x1a\n"),
-		virtual:      bytes.Repeat([]byte("sample"), coordapi.FileChunkSize),
+		virtual:      bytes.Repeat([]byte("sample"), fileview.FileChunkSize),
 		shortVirtual: []byte("sample"),
-		shortTail:    bytes.Repeat([]byte("x"), coordapi.FileChunkSize+6),
+		shortTail:    bytes.Repeat([]byte("x"), fileview.FileChunkSize+6),
 	}
 	var mu sync.Mutex
 	var offsets []int64
-	readFile := func(_ context.Context, path string, offset *int64) coordapi.FileContents {
+	readFile := func(_ context.Context, path string, offset *int64) fileview.FileContents {
 		if path == stalled {
-			return coordapi.FileContents{Error: "read_pending", Reason: stalledReason}
+			return fileview.FileContents{Error: "read_pending", Reason: stalledReason}
 		}
 		if path == oversizedVirtual {
 			if offset == nil {
-				return coordapi.FileContents{Kind: "unknown_large"}
+				return fileview.FileContents{Kind: "unknown_large"}
 			}
-			return coordapi.FileContents{Error: "too_large", Reason: "unknown size exceeds the download limit"}
+			return fileview.FileContents{Error: "too_large", Reason: "unknown size exceeds the download limit"}
 		}
 		data, exists := files[path]
 		if !exists {
-			return coordapi.FileContents{Error: "gone"}
+			return fileview.FileContents{Error: "gone"}
 		}
-		out := coordapi.FileContents{Size: int64(len(data)), Kind: "binary", Modified: 100}
+		out := fileview.FileContents{Size: int64(len(data)), Kind: "binary", Modified: 100}
 		if path == image {
 			out.Kind, out.Media = "image", "image/png"
 		}
@@ -61,22 +61,22 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 				offsets = append(offsets, offset)
 				mu.Unlock()
 			}
-			out.Revision = &coordapi.FileRevision{Device: 1, Inode: 2}
+			out.Revision = &fileview.FileRevision{Device: 1, Inode: 2}
 			if path == virtual {
 				if offset != 0 {
 					t.Error("unexpected second chunk")
-					return coordapi.FileContents{Error: "unreadable"}
+					return fileview.FileContents{Error: "unreadable"}
 				}
 				out.Whole, out.Data = true, data
 			} else {
-				out.Data = data[offset:min(int64(len(data)), offset+coordapi.FileChunkSize)]
+				out.Data = data[offset:min(int64(len(data)), offset+fileview.FileChunkSize)]
 			}
 			switch path {
 			case shortVirtual:
 				out.Size = 4096
 				out.EOF = true
 			case shortTail:
-				out.Size = 2 * coordapi.FileChunkSize
+				out.Size = 2 * fileview.FileChunkSize
 				out.EOF = int64(len(data)) == offset+int64(len(out.Data))
 			}
 		}
@@ -85,12 +85,12 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 	f.s.Boxes = &Boxes{Files: readFile}
 
 	c := connect(t, f, websocket.CompressionDisabled)
-	open := func(id, path string) (coordapi.FileContents, string) {
+	open := func(id, path string) (fileview.FileContents, string) {
 		send(t, c, map[string]any{"t": "file.open", "id": id, "m": "local", "path": path})
 		reply := until(t, c, "file.content")
 		download := get[string](reply, "download")
 		ttl := get[int64](reply, "downloadTTL")
-		file, life := get[coordapi.FileContents](reply, "file"), fileTicketLife
+		file, life := get[fileview.FileContents](reply, "file"), fileTicketLife
 		if file.Kind == "image" {
 			life = pictureFileLife
 		}
@@ -135,7 +135,7 @@ func TestPairedFileOpenAndDeviceBoundChunkedDownload(t *testing.T) {
 		t.Fatalf("download got %d, %d bytes, %v", resp.Code, resp.Body.Len(), resp.Header())
 	}
 	mu.Lock()
-	wantOffsets := []int64{0, coordapi.FileChunkSize, 2 * coordapi.FileChunkSize, 3 * coordapi.FileChunkSize}
+	wantOffsets := []int64{0, fileview.FileChunkSize, 2 * fileview.FileChunkSize, 3 * fileview.FileChunkSize}
 	if len(offsets) != len(wantOffsets) {
 		t.Fatalf("chunk offsets: %v", offsets)
 	}

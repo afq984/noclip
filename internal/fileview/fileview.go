@@ -1,6 +1,5 @@
 // Package fileview reads a file for the app's file view: a bounded preview, or
-// one chunk of a download. A coordinator reads its machine's files with it, and
-// the hub its host's.
+// one chunk of a download.
 package fileview
 
 import (
@@ -17,7 +16,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub/blob"
 )
@@ -48,7 +46,7 @@ type Pool struct {
 // Read runs open for a path, one read of a path at a time and maxFileReads in
 // all. Another, as of a second or a fifth download, waits its turn. A canceled
 // request keeps its path and slot until the underlying syscall returns.
-func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (coordapi.FileContents, error)) coordapi.FileContents {
+func (p *Pool) Read(ctx context.Context, path string, open func(context.Context) (FileContents, error)) FileContents {
 	turn, cancel := context.WithTimeout(ctx, turnWait)
 	defer cancel()
 	p.mu.Lock()
@@ -62,11 +60,11 @@ func (p *Pool) Read(ctx context.Context, path string, open func(context.Context)
 		case <-freed:
 		case <-turn.Done():
 			if same {
-				return coordapi.FileContents{
+				return FileContents{
 					Error: "read_pending", Reason: "Still waiting for an earlier read of this file. Try again later.",
 				}
 			}
-			return coordapi.FileContents{Error: "busy"}
+			return FileContents{Error: "busy"}
 		}
 		p.mu.Lock()
 	}
@@ -113,16 +111,16 @@ func (r fileContextReader) Read(buf []byte) (int, error) {
 
 // Open reads what a request asks of its file. A picture up to the size image, if
 // that is above the preview limit, is still shown as one.
-func Open(ctx context.Context, request coordapi.FileRead, image int64) (coordapi.FileContents, error) {
+func Open(ctx context.Context, request FileRead, image int64) (FileContents, error) {
 	if err := ctx.Err(); err != nil {
-		return coordapi.FileContents{}, err
+		return FileContents{}, err
 	}
 	file, info, err := filelink.OpenRegular(request.Path)
 	if err != nil {
-		return coordapi.FileContents{}, err
+		return FileContents{}, err
 	}
 	defer file.Close()
-	large := info.Size() > coordapi.FilePreviewLimit && info.Size() <= image
+	large := info.Size() > FilePreviewLimit && info.Size() <= image
 	if request.Offset != nil {
 		out, err := fileDownload(ctx, file, info, *request.Offset)
 		if err == nil && large && *request.Offset == 0 {
@@ -134,21 +132,21 @@ func Open(ctx context.Context, request coordapi.FileRead, image int64) (coordapi
 		head := make([]byte, 512)
 		n, err := io.ReadFull(fileContextReader{ctx, file}, head)
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-			return coordapi.FileContents{}, err
+			return FileContents{}, err
 		}
 		if media, _ := blob.SniffImage(head[:n]); media != "" {
 			revision := fileRevision(info)
-			return coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media, Revision: &revision}, nil
+			return FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "image", Media: media, Revision: &revision}, nil
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return coordapi.FileContents{}, err
+			return FileContents{}, err
 		}
 	}
 	return filePreview(ctx, file, info, request.Path)
 }
 
-func fileDownload(ctx context.Context, file fileReader, info os.FileInfo, offset int64) (coordapi.FileContents, error) {
-	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli()}
+func fileDownload(ctx context.Context, file fileReader, info os.FileInfo, offset int64) (FileContents, error) {
+	out := FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli()}
 	if offset < 0 || offset > out.Size {
 		return out, errors.New("download offset is outside the file")
 	}
@@ -157,16 +155,16 @@ func fileDownload(ctx context.Context, file fileReader, info os.FileInfo, offset
 		return out, err
 	}
 	if out.Size == 0 {
-		data, err := io.ReadAll(io.LimitReader(reader, coordapi.FileUnknownSizeDownloadLimit+1))
+		data, err := io.ReadAll(io.LimitReader(reader, FileUnknownSizeDownloadLimit+1))
 		if err != nil {
 			return out, err
 		}
-		if len(data) > coordapi.FileUnknownSizeDownloadLimit {
+		if len(data) > FileUnknownSizeDownloadLimit {
 			return out, errUnknownSizeLimit
 		}
 		out.Whole, out.Data, out.Size = true, data, int64(len(data))
 	} else {
-		data := make([]byte, min(int64(coordapi.FileChunkSize), out.Size-offset))
+		data := make([]byte, min(int64(FileChunkSize), out.Size-offset))
 		if offset != 0 {
 			if _, err := file.Seek(offset, io.SeekStart); err != nil {
 				return out, err
@@ -194,29 +192,29 @@ func fileDownload(ctx context.Context, file fileReader, info os.FileInfo, offset
 		return out, err
 	}
 	out.Revision = &before
-	if offset == 0 && out.Size <= coordapi.FilePreviewLimit {
+	if offset == 0 && out.Size <= FilePreviewLimit {
 		out.Media, _ = blob.SniffImage(out.Data)
 	}
 	return out, nil
 }
 
-func fileRevision(info os.FileInfo) coordapi.FileRevision {
+func fileRevision(info os.FileInfo) FileRevision {
 	stat := info.Sys().(*syscall.Stat_t)
-	return coordapi.FileRevision{
+	return FileRevision{
 		Device: uint64(stat.Dev), Inode: uint64(stat.Ino),
 		ModifiedNS: info.ModTime().UnixNano(), ChangedNS: stat.Ctim.Nano(),
 	}
 }
 
-func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path string) (coordapi.FileContents, error) {
-	out := coordapi.FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "large"}
+func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path string) (FileContents, error) {
+	out := FileContents{Size: info.Size(), Modified: info.ModTime().UnixMilli(), Kind: "large"}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	if out.Size > coordapi.FilePreviewLimit {
+	if out.Size > FilePreviewLimit {
 		return out, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(fileContextReader{ctx, file}, coordapi.FilePreviewLimit+1))
+	data, err := io.ReadAll(io.LimitReader(fileContextReader{ctx, file}, FilePreviewLimit+1))
 	if err != nil {
 		return out, err
 	}
@@ -228,17 +226,17 @@ func filePreview(ctx context.Context, file fileReader, info os.FileInfo, path st
 		return out, err
 	}
 	out.Size = current.Size()
-	if info.Size() == 0 && out.Size == 0 && len(data) > coordapi.FileUnknownSizeDownloadLimit {
+	if info.Size() == 0 && out.Size == 0 && len(data) > FileUnknownSizeDownloadLimit {
 		out.Kind = "unknown_large"
 		return out, nil
 	}
 	// A complete short read is common for virtual files with a nominal size.
 	if out.Size == 0 && info.Size() == 0 ||
-		len(data) <= coordapi.FilePreviewLimit && int64(len(data)) < out.Size {
+		len(data) <= FilePreviewLimit && int64(len(data)) < out.Size {
 		out.Size = int64(len(data))
 	}
 	out.Modified = current.ModTime().UnixMilli()
-	if out.Size > coordapi.FilePreviewLimit || len(data) > coordapi.FilePreviewLimit {
+	if out.Size > FilePreviewLimit || len(data) > FilePreviewLimit {
 		return out, nil
 	}
 	if media, _ := blob.SniffImage(data); media != "" {

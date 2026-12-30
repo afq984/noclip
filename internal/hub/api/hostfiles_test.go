@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"github.com/afq984/noclip/internal/fileview"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -90,10 +90,10 @@ func TestSlowFileDoesNotHoldTheConnection(t *testing.T) {
 	check(t, os.WriteFile(path, []byte("package a\n"), 0600))
 	// The connection's read waits its turn behind this one.
 	entered, release := make(chan struct{}), make(chan struct{})
-	go pool.Read(context.Background(), path, func(context.Context) (coordapi.FileContents, error) {
+	go pool.Read(context.Background(), path, func(context.Context) (fileview.FileContents, error) {
 		close(entered)
 		<-release
-		return coordapi.FileContents{}, nil
+		return fileview.FileContents{}, nil
 	})
 	<-entered
 	c, _ := connectWelcome(t, f)
@@ -165,11 +165,11 @@ func TestLongTextOverHTTP(t *testing.T) {
 	c, _ := connectWelcome(t, f)
 	c.SetReadLimit(2 << 20)
 	asked := 0
-	open := func(path string, fetch bool) (map[string]json.RawMessage, coordapi.FileContents) {
+	open := func(path string, fetch bool) (map[string]json.RawMessage, fileview.FileContents) {
 		asked++
 		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": fetch})
 		reply := read(t, c)
-		return reply, get[coordapi.FileContents](reply, "file")
+		return reply, get[fileview.FileContents](reply, "file")
 	}
 	if reply, file := open(long, false); !bytes.Equal(file.Data, text) || get[string](reply, "content") != "" {
 		t.Fatal("an app that doesn't say", len(file.Data))
@@ -237,7 +237,7 @@ func TestPictureFileAddress(t *testing.T) {
 		asked++
 		send(t, c, map[string]any{"t": "file.open", "id": strconv.Itoa(asked), "m": "box:host", "path": path, "fetch": true})
 		reply := read(t, c)
-		if file := get[coordapi.FileContents](reply, "file"); file.Data != nil || get[string](reply, "content") != "" {
+		if file := get[fileview.FileContents](reply, "file"); file.Data != nil || get[string](reply, "content") != "" {
 			t.Fatal("a picture's bytes in a message", len(file.Data))
 		}
 		return get[string](reply, "download")
@@ -307,7 +307,7 @@ func TestPictureAddressWithoutRevision(t *testing.T) {
 	device, _, _ := strings.Cut(first.Query().Get("t"), ".")
 	info, err := os.Stat(path)
 	check(t, err)
-	old := fileVersion(coordapi.FileContents{Modified: info.ModTime().UnixMilli(), Size: info.Size()})
+	old := fileVersion(fileview.FileContents{Modified: info.ModTime().UnixMilli(), Size: info.Size()})
 	address, _ := (&connection{s: f.s, device: device}).pictureFileTicket(fileTarget{"box:host", path}, old)
 	w := httptest.NewRecorder()
 	f.s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://hub.test"+address, nil))

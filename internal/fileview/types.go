@@ -1,9 +1,9 @@
-package coordapi
+package fileview
 
 const (
 	FilePreviewLimit = 1 << 20
 	FileChunkSize    = 96 << 10
-	// Unknown-size downloads fit in one coordinator frame, before HTTP headers commit.
+	// Unknown-size downloads are bounded, before HTTP headers commit.
 	FileUnknownSizeDownloadLimit = FilePreviewLimit
 )
 

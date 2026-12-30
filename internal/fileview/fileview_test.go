@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/afq984/noclip/internal/coordapi"
 )
 
 type fillingReader struct{ count int }
@@ -59,7 +57,7 @@ func TestFilePreviewBoundsAndFormats(t *testing.T) {
 	info := emptyFileInfo(t)
 	grows := &fillingReader{}
 	if result, err := filePreview(t.Context(), reportedFile{Reader: grows, info: info}, info, "/fixtures/growing.txt"); result.Kind != "unknown_large" || result.Size != 0 || result.Data != nil || err != nil ||
-		grows.count != coordapi.FilePreviewLimit+1 {
+		grows.count != FilePreviewLimit+1 {
 		t.Fatalf("unbounded preview: %s, %d bytes consumed, %v", result.Kind, grows.count, err)
 	}
 	for _, sample := range []struct {
@@ -88,23 +86,23 @@ func TestFilePreviewBoundsAndFormats(t *testing.T) {
 
 func TestCurrentFileAndBoundedDownloadChunk(t *testing.T) {
 	var pool Pool
-	readFile := func(request coordapi.FileRead) coordapi.FileContents {
-		return pool.Read(t.Context(), request.Path, func(ctx context.Context) (coordapi.FileContents, error) {
+	readFile := func(request FileRead) FileContents {
+		return pool.Read(t.Context(), request.Path, func(ctx context.Context) (FileContents, error) {
 			return Open(ctx, request, 0)
 		})
 	}
 	path := filepath.Join(t.TempDir(), "sample.txt")
-	input := bytes.Repeat([]byte("sample\n"), coordapi.FileChunkSize)
+	input := bytes.Repeat([]byte("sample\n"), FileChunkSize)
 	if err := os.WriteFile(path, input, 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := readFile(coordapi.FileRead{Path: path})
+	first := readFile(FileRead{Path: path})
 	if first.Kind != "text" || first.Size != int64(len(input)) || !bytes.Equal(first.Data, input) || first.Modified == 0 {
 		t.Fatalf("invalid preview: %s, %d, %d", first.Kind, first.Size, first.Modified)
 	}
 	offset := int64(1024)
-	chunk := readFile(coordapi.FileRead{Path: path, Offset: &offset})
-	if chunk.Error != "" || chunk.Revision == nil || !bytes.Equal(chunk.Data, input[offset:offset+coordapi.FileChunkSize]) {
+	chunk := readFile(FileRead{Path: path, Offset: &offset})
+	if chunk.Error != "" || chunk.Revision == nil || !bytes.Equal(chunk.Data, input[offset:offset+FileChunkSize]) {
 		t.Fatalf("invalid chunk: %s, %d bytes", chunk.Reason, len(chunk.Data))
 	}
 	newText := strings.NewReader("updated")
@@ -118,21 +116,21 @@ func TestCurrentFileAndBoundedDownloadChunk(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	second := readFile(coordapi.FileRead{Path: path})
+	second := readFile(FileRead{Path: path})
 	if string(second.Data) != "updated" {
 		t.Fatalf("preview kept old bytes: %q", second.Data)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(coordapi.FileRead{Path: path}); got.Error != "gone" {
+	if got := readFile(FileRead{Path: path}); got.Error != "gone" {
 		t.Fatalf("removed file: %+v", got)
 	}
 }
 
 func TestZeroReportedSizeDownloadsActualContentAndCapsTheRead(t *testing.T) {
 	info := emptyFileInfo(t)
-	data := bytes.Repeat([]byte{0x71}, 2*coordapi.FileChunkSize)
+	data := bytes.Repeat([]byte{0x71}, 2*FileChunkSize)
 	reader := bytes.NewReader(data)
 	file := reportedFile{Reader: reader, Seeker: reader, info: info}
 	preview, err := filePreview(t.Context(), file, info, "sample.txt")
@@ -147,7 +145,7 @@ func TestZeroReportedSizeDownloadsActualContentAndCapsTheRead(t *testing.T) {
 	grows := &fillingReader{}
 	file.Reader = grows
 	download, err = fileDownload(t.Context(), file, info, 0)
-	if !errors.Is(err, errUnknownSizeLimit) || download.Data != nil || grows.count != coordapi.FileUnknownSizeDownloadLimit+1 {
+	if !errors.Is(err, errUnknownSizeLimit) || download.Data != nil || grows.count != FileUnknownSizeDownloadLimit+1 {
 		t.Fatalf("uncapped size-zero download consumed %d, err %v", grows.count, err)
 	}
 }
@@ -188,11 +186,11 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	defer unblock()
 	var calls atomic.Int32
 	reader := stalledRead{calls: &calls, entered: entered, release: release}
-	open := func(ctx context.Context) (coordapi.FileContents, error) {
+	open := func(ctx context.Context) (FileContents, error) {
 		return filePreview(ctx, reportedFile{Reader: reader, info: info}, info, "sample.txt")
 	}
 	const path = "/fixtures/stalled.txt"
-	stalled := make(chan coordapi.FileContents, 1)
+	stalled := make(chan FileContents, 1)
 	go func() { stalled <- pool.Read(ctx, path, open) }()
 	select {
 	case <-entered:
@@ -201,18 +199,18 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	}
 	cancel()
 
-	receive := func(ch <-chan coordapi.FileContents) coordapi.FileContents {
+	receive := func(ch <-chan FileContents) FileContents {
 		t.Helper()
 		select {
 		case got := <-ch:
 			return got
 		case <-time.After(time.Second):
 			t.Fatal("file read waited for a slot")
-			return coordapi.FileContents{}
+			return FileContents{}
 		}
 	}
 	for range 3 {
-		retry := make(chan coordapi.FileContents, 1)
+		retry := make(chan FileContents, 1)
 		go func() { // one that gives up its turn soon
 			soon, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 			defer cancel()
@@ -228,15 +226,15 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 	var healthyOnce sync.Once
 	releaseHealthy := func() { healthyOnce.Do(func() { close(healthyRelease) }) }
 	defer releaseHealthy()
-	preview := func(ctx context.Context) (coordapi.FileContents, error) {
+	preview := func(ctx context.Context) (FileContents, error) {
 		return filePreview(ctx, reportedFile{Reader: strings.NewReader("sample"), info: info}, info, "sample.txt")
 	}
-	healthyOpen := func(ctx context.Context) (coordapi.FileContents, error) {
+	healthyOpen := func(ctx context.Context) (FileContents, error) {
 		healthyEntered <- struct{}{}
 		<-healthyRelease
 		return preview(ctx)
 	}
-	healthy := make(chan coordapi.FileContents, 3)
+	healthy := make(chan FileContents, 3)
 	for _, path := range []string{"/fixtures/one.txt", "/fixtures/two.txt", "/fixtures/three.txt"} {
 		go func() { healthy <- pool.Read(t.Context(), path, healthyOpen) }()
 	}
@@ -247,7 +245,7 @@ func TestStalledFileReadRejectsRetriesAndLeavesOtherSlotsFree(t *testing.T) {
 			t.Fatal("three other paths did not get slots while the first read was blocked")
 		}
 	}
-	excess := make(chan coordapi.FileContents, 1)
+	excess := make(chan FileContents, 1)
 	full, giveUp := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer giveUp()
 	go func() { excess <- pool.Read(full, "/fixtures/four.txt", healthyOpen) }()
@@ -300,12 +298,12 @@ func TestDownloadChunkMarksVerifiedShortEOF(t *testing.T) {
 // A picture above the preview limit is one up to the size that the caller gives.
 func TestLargePicture(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.png")
-	data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, coordapi.FilePreviewLimit)...)
+	data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, FilePreviewLimit)...)
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	for limit, want := range map[int64]string{0: "large", int64(len(data)): "image", int64(len(data)) - 1: "large"} {
-		got, err := Open(t.Context(), coordapi.FileRead{Path: path}, limit)
+		got, err := Open(t.Context(), FileRead{Path: path}, limit)
 		if err != nil || got.Kind != want || got.Data != nil {
 			t.Error(limit, got.Kind, err, "want", want)
 		}
@@ -317,18 +315,18 @@ func TestLargePicture(t *testing.T) {
 func TestSecondReadWaitsItsTurn(t *testing.T) {
 	var pool Pool
 	entered, release := make(chan struct{}), make(chan struct{})
-	got := make(chan coordapi.FileContents, 2)
+	got := make(chan FileContents, 2)
 	go func() {
-		got <- pool.Read(t.Context(), "/a", func(context.Context) (coordapi.FileContents, error) {
+		got <- pool.Read(t.Context(), "/a", func(context.Context) (FileContents, error) {
 			close(entered)
 			<-release
-			return coordapi.FileContents{Data: []byte("one")}, nil
+			return FileContents{Data: []byte("one")}, nil
 		})
 	}()
 	<-entered
 	go func() {
-		got <- pool.Read(t.Context(), "/a", func(context.Context) (coordapi.FileContents, error) {
-			return coordapi.FileContents{Data: []byte("two")}, nil
+		got <- pool.Read(t.Context(), "/a", func(context.Context) (FileContents, error) {
+			return FileContents{Data: []byte("two")}, nil
 		})
 	}()
 	select {
@@ -353,14 +351,14 @@ func TestSecondReadWaitsItsTurn(t *testing.T) {
 func TestFifthReadWaitsForASlot(t *testing.T) {
 	var pool Pool
 	entered, release := make(chan struct{}), make(chan struct{})
-	got := make(chan coordapi.FileContents)
+	got := make(chan FileContents)
 	read := func(path string, hold bool) {
-		got <- pool.Read(t.Context(), path, func(context.Context) (coordapi.FileContents, error) {
+		got <- pool.Read(t.Context(), path, func(context.Context) (FileContents, error) {
 			if hold {
 				entered <- struct{}{}
 				<-release
 			}
-			return coordapi.FileContents{Data: []byte(path)}, nil
+			return FileContents{Data: []byte(path)}, nil
 		})
 	}
 	for _, path := range []string{"/a", "/b", "/c", "/d"} {

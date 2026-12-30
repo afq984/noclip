@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afq984/noclip/internal/fileview"
 	"log"
 	"os"
 	"regexp"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
@@ -72,7 +72,7 @@ type Boxes struct {
 	// FileOut reads a file in an already running box.
 	FileOut func(context.Context, string, boxes.FileRequest) boxes.FileResult
 	// Files reads the host's files for the file view; nil while host agents are off.
-	Files func(context.Context, string, *int64) coordapi.FileContents
+	Files func(context.Context, string, *int64) fileview.FileContents
 	// Picture reads a picture of a tool's result from a session of a host
 	// agent's. It is set with Files.
 	Picture func(context.Context, transcript.ImageAt) (data []byte, media string, err error)

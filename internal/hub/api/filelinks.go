@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/fileview"
 	"github.com/afq984/noclip/internal/hub/boxes"
 )
@@ -40,20 +39,20 @@ const (
 // and a file that the user may not read are told apart.
 type HostFiles struct{ fileview.Pool }
 
-func (pool *HostFiles) Open(ctx context.Context, path string, offset *int64) coordapi.FileContents {
+func (pool *HostFiles) Open(ctx context.Context, path string, offset *int64) fileview.FileContents {
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	done := make(chan coordapi.FileContents, 1)
+	done := make(chan fileview.FileContents, 1)
 	// A read that hangs in the kernel keeps its place in the pool until it ends.
 	go func() {
-		done <- pool.Read(call, path, func(ctx context.Context) (coordapi.FileContents, error) {
-			data, err := fileview.Open(ctx, coordapi.FileRead{Path: path, Offset: offset}, hostImage)
+		done <- pool.Read(call, path, func(ctx context.Context) (fileview.FileContents, error) {
+			data, err := fileview.Open(ctx, fileview.FileRead{Path: path, Offset: offset}, hostImage)
 			if errors.Is(err, os.ErrPermission) {
-				return coordapi.FileContents{Error: "denied"}, nil
+				return fileview.FileContents{Error: "denied"}, nil
 			}
 			if err != nil {
 				if info, stat := os.Stat(path); stat == nil && info.IsDir() {
-					return coordapi.FileContents{Error: "folder"}, nil
+					return fileview.FileContents{Error: "folder"}, nil
 				}
 			}
 			return data, err
@@ -63,7 +62,7 @@ func (pool *HostFiles) Open(ctx context.Context, path string, offset *int64) coo
 	case data := <-done:
 		return data
 	case <-call.Done():
-		return coordapi.FileContents{Error: "unreadable", Reason: "the file could not be read in time"}
+		return fileview.FileContents{Error: "unreadable", Reason: "the file could not be read in time"}
 	}
 }
 
@@ -82,12 +81,12 @@ func (target fileTarget) binding() string {
 	return string(raw)
 }
 
-func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *int64) coordapi.FileContents {
+func (s *Server) readLinkedFile(ctx context.Context, target fileTarget, offset *int64) fileview.FileContents {
 	if target.inBox() {
-		return coordapi.FileContents{Error: "box_offline"}
+		return fileview.FileContents{Error: "box_offline"}
 	}
 	if (target.Machine != "local" && target.Machine != hostMachine) || s.Boxes == nil || s.Boxes.Files == nil {
-		return coordapi.FileContents{Error: "offline"}
+		return fileview.FileContents{Error: "offline"}
 	}
 	return s.Boxes.Files(ctx, target.Path, offset)
 }
@@ -131,7 +130,7 @@ func (x *connection) openLinkedFile(id string, req map[string]json.RawMessage) {
 		x.err(id, "bad_request")
 		return
 	}
-	var data coordapi.FileContents
+	var data fileview.FileContents
 	var version string
 	if target.inBox() {
 		out, _ := x.s.boxFile(x.ctx, target, boxes.FileRequest{})
@@ -209,7 +208,7 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// The long life of a picture's address is for that version alone.
 	held := first
-	if strings.Count(version, ".") == 1 { // an older coordinator told no revision
+	if strings.Count(version, ".") == 1 { // only size and time were known
 		held.Revision = nil
 	}
 	if version != "" && version != fileVersion(held) {
@@ -267,22 +266,22 @@ func (s *Server) serveLinkedFile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func validFileChunk(first, chunk coordapi.FileContents, offset int64) bool {
+func validFileChunk(first, chunk fileview.FileContents, offset int64) bool {
 	if chunk.Error != "" || chunk.Revision == nil || *chunk.Revision != *first.Revision ||
 		chunk.Size != first.Size || chunk.Size < offset {
 		return false
 	}
 	n := int64(len(chunk.Data))
 	if chunk.Whole {
-		return offset == 0 && !chunk.EOF && n == chunk.Size && n <= coordapi.FileUnknownSizeDownloadLimit
+		return offset == 0 && !chunk.EOF && n == chunk.Size && n <= fileview.FileUnknownSizeDownloadLimit
 	}
-	expected := min(chunk.Size-offset, coordapi.FileChunkSize)
+	expected := min(chunk.Size-offset, fileview.FileChunkSize)
 	return n == expected || chunk.EOF && n < expected
 }
 
 // fileVersion names what a file held, as far as its time and size tell, and its
 // inode and change time where they are known: a copy can keep the other two.
-func fileVersion(data coordapi.FileContents) string {
+func fileVersion(data fileview.FileContents) string {
 	version := strconv.FormatInt(data.Modified, 10) + "." + strconv.FormatInt(data.Size, 10)
 	if r := data.Revision; r != nil {
 		version += "." + strconv.FormatUint(r.Inode, 10) + "." + strconv.FormatInt(r.ChangedNS, 10)
@@ -300,7 +299,7 @@ func (x *connection) pictureFileTicket(target fileTarget, version string) (strin
 }
 
 // fileFailed answers a request for a file that couldn't be read.
-func fileFailed(w http.ResponseWriter, target fileTarget, data coordapi.FileContents) {
+func fileFailed(w http.ResponseWriter, target fileTarget, data fileview.FileContents) {
 	status := http.StatusUnprocessableEntity
 	switch data.Error {
 	case "too_large":
@@ -346,7 +345,7 @@ func (s *Server) serveFileView(w http.ResponseWriter, r *http.Request, target fi
 	}
 	writeFileText(w, r, data)
 }
-func writeFileText(w http.ResponseWriter, r *http.Request, data coordapi.FileContents) {
+func writeFileText(w http.ResponseWriter, r *http.Request, data fileview.FileContents) {
 	h := w.Header()
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
