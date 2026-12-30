@@ -267,7 +267,6 @@ func (s *Store) migrate() error {
 	})
 }
 
-// Retain excludes open sends: their expiry is performed under sendq's lane locks.
 func (s *Store) Retain(ctx context.Context, now time.Time) error {
 	err := s.Tx(ctx, func(c *sql.Conn) error {
 		for _, x := range []struct {

@@ -294,41 +294,6 @@ func TestBoxState(t *testing.T) {
 	}
 }
 
-// A send naming a box or an agent reaches neither a terminal nor the send log,
-// Without either member it is accepted.
-func TestSendNamingABoxIsNeverTyped(t *testing.T) {
-	f := newAPI(t)
-	f.s.Boxes = &Boxes{}
-	c, _ := connectWelcome(t, f)
-	message := func(id string) map[string]any {
-		return map[string]any{"t": "send", "id": id, "rid": "rid-0000" + id, "m": "local", "term": "t1", "kind": "text",
-			"aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "hi"}}
-	}
-	send(t, c, message("c"))
-	if r := until(t, c, "send.state"); get[string](r, "re") != "c" {
-		t.Fatal("the message without a box:", r)
-	}
-	for i, member := range []string{"box", "agent"} {
-		for j, value := range []any{"b-1", "", nil, map[string]string{"box": "b-1"}} {
-			id := fmt.Sprint(i, j)
-			q := message(id)
-			q[member] = value
-			send(t, c, q)
-			r := read(t, c)
-			for get[string](r, "re") != id { // the accepted send's own progress
-				r = read(t, c)
-			}
-			if get[string](r, "code") != "bad_request" {
-				t.Fatal(member, value, r)
-			}
-		}
-	}
-	var saved int
-	if err := f.s.Store.DB.QueryRow("SELECT count(*) FROM sends").Scan(&saved); err != nil || saved != 1 {
-		t.Fatal("only the one without a box is saved:", saved, err)
-	}
-}
-
 func TestWelcomeSendVersion(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}

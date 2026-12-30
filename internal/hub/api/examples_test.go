@@ -25,7 +25,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/coder/websocket"
@@ -394,10 +393,8 @@ func restarted(t *testing.T, f *apiFixture) *apiFixture {
 	f.s.Close()
 	f.http.Close()
 	st := state.New(f.s.Store)
-	q := sendq.New(f.s.Store, st, f.fake)
-	t.Cleanup(q.Close)
 	n := notify.New(f.s.Store, st, &webpush.Sender{Key: f.s.Auth.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Queue: q, Limits: hub.DefaultSendLimits(), Notify: n, Coords: f.fake, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
+	s := &Server{Auth: f.s.Auth, Store: f.s.Store, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Coords: f.fake, PublicURL: f.s.PublicURL, Boxes: f.s.Boxes}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)

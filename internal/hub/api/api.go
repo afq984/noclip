@@ -13,7 +13,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/channel"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
@@ -48,7 +47,6 @@ type Server struct {
 	State     *state.Registry
 	Limits    hub.SendLimits
 	Uploads   *uploads.Store
-	Queue     *sendq.Queue
 	Notify    *notify.Manager
 	Chat      *channel.Service
 	Coords    hub.Coordinators
@@ -248,7 +246,6 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 
 type connection struct {
 	listed       chan struct{} // closed when the last history page asked for is sent
-	sendPaused   bool
 	chatPaused   bool
 	chatVersion  int64
 	s            *Server
@@ -261,7 +258,7 @@ type connection struct {
 	mu           sync.Mutex
 	resumed      bool
 	epoch        string
-	av, sv       int64
+	av           int64
 	boxSends     *int64           // the last box message pushed; nil until the app asks
 	unsent       []state.Snapshot // pages of the list not yet queued; no delta goes before them
 	watches      map[string]context.CancelFunc
@@ -444,7 +441,7 @@ func publicError(e error) string {
 	if e == nil {
 		return ""
 	}
-	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable", "verification_pending", "verification_required"} {
+	for _, s := range []string{"bad_request", "bad_code", "expired", "exhausted", "wrong_code", "rate_limited", "rid_conflict", "too_late", "not_found", "too_large", "machine_unreachable"} {
 		if e.Error() == s {
 			return s
 		}
@@ -523,13 +520,7 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			Epoch string `json:"epoch"`
 			V     int64  `json:"v"`
 		}](req, "agents")
-		sr := get[struct {
-			Since int64 `json:"since"`
-		}](req, "sends")
-		// What was sent arrives unless the socket closes, and a later resume can
-		// overtake what is still queued: it moves no cursor back. Its sends
-		// cursor isn't taken at all, as a reply can put the app's ahead of pages
-		// still to come. Leaving agents or sends out asks for all of it again.
+		// A later resume can overtake what is queued. Never move a cursor back.
 		// A list only part queued is dropped, and where the app says it is counts again.
 		if len(x.unsent) > 0 {
 			x.unsent, x.epoch = nil, ""
@@ -537,13 +528,9 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		if ar.Epoch != x.epoch || ar.V > x.av {
 			x.epoch, x.av = ar.Epoch, ar.V
 		}
-		if _, named := req["sends"]; !named || !x.resumed {
-			x.sv = sr.Since
-		}
 		if x.boxSends == nil { // a later resume moves this one no more than the others
 			x.boxSends = boxSends
 		}
-		x.sendPaused = false
 		x.resumeChat(req)
 		x.resumed = true
 		x.catchup(x.s.State.Resume)
@@ -565,52 +552,13 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 		x.changeRequest(id, t, req)
 	case "box.send":
 		x.boxSend(id, req)
-	case "send":
-		// A box is prompted with box.send. A send naming one is never typed into a terminal.
-		_, box := req["box"]
-		if _, agent := req["agent"]; box || agent {
-			x.err(id, "bad_request")
-			return
-		}
-		if !x.limit(false) {
-			x.err(id, "rate_limited")
-			return
-		}
-		var r sendq.Request
-		b, _ := json.Marshal(req)
-		if json.Unmarshal(b, &r) != nil {
-			x.err(id, "bad_request")
-			return
-		}
-		s, e := x.s.Queue.Submit(x.ctx, x.device, r)
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
-	case "send.verify":
-		if !x.limit(false) {
-			x.err(id, "rate_limited")
-			return
-		}
-		s, e := x.s.Queue.Verify(x.ctx, x.device, get[string](req, "rid"))
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
 	case "send.cancel":
 		rid := get[string](req, "rid")
 		if boxes.IsSendRID(rid) && x.s.Boxes != nil && x.s.Boxes.Cancel != nil {
 			x.cancelBoxSend(id, rid)
 			return
 		}
-		s, e := x.s.Queue.Cancel(x.ctx, x.device, rid)
-		if e != nil {
-			x.err(id, publicError(e))
-			return
-		}
-		x.reply(id, s, 0)
+		x.err(id, "not_found")
 	case "send.query":
 		rids := get[[]string](req, "rids")
 		if len(rids) > 50 {
@@ -618,19 +566,14 @@ func (x *connection) handle(req map[string]json.RawMessage) {
 			return
 		}
 		for _, rid := range rids {
-			if boxes.IsSendRID(rid) {
-				if e := x.queryBoxSend(id, rid); e != nil {
-					x.err(id, "internal")
-					return
-				}
-				continue
+			if !boxes.IsSendRID(rid) {
+				x.err(id, "bad_request")
+				return
 			}
-			s, e := x.s.Queue.Query(x.ctx, x.device, rid)
-			if e != nil {
+			if err := x.queryBoxSend(id, rid); err != nil {
 				x.err(id, "internal")
 				return
 			}
-			x.reply(id, s, 0)
 		}
 	case "devices.list":
 		devices, e := x.s.Auth.Devices(x.ctx, x.device)
@@ -778,21 +721,6 @@ func (x *connection) catchup(agents func(epoch string, v int64) []any) {
 	}
 	x.sendPages()
 	x.catchupBoxSends()
-	if x.sendPaused {
-		return
-	}
-	rows, more, e := x.s.Queue.Since(x.ctx, x.device, x.sv)
-	if e != nil {
-		return
-	}
-	for _, s := range rows {
-		x.out.push(s, 0)
-		x.sv = s.Version
-	}
-	if more {
-		x.sendPaused = true
-		x.out.push(map[string]any{"t": "sends.more", "since": x.sv}, 0)
-	}
 }
 
 func (x *connection) summaries(req map[string]json.RawMessage, id string) {

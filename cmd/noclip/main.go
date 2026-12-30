@@ -23,7 +23,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/machines"
 	"github.com/afq984/noclip/internal/hub/notify"
 	"github.com/afq984/noclip/internal/hub/secrets"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/hub/uploads"
@@ -46,22 +45,21 @@ import (
 )
 
 type settings struct {
-	HoldDuration                                                time.Duration
-	TailscaleLogins                                             []string
-	CoordinatorArgs                                             []string
-	Machines                                                    []machines.Profile
-	PublicURL, PushSubject, Listen, Coordinator, Assets         string
-	Dev, HostAgents                                             bool
-	Expiry, NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
-	Limits                                                      hub.SendLimits
-	Queue                                                       sendq.Limits
-	Attach                                                      blob.Limits
-	Channel                                                     channel.Limits
-	Retention                                                   store.Retention
+	HoldDuration                                        time.Duration
+	TailscaleLogins                                     []string
+	CoordinatorArgs                                     []string
+	Machines                                            []machines.Profile
+	PublicURL, PushSubject, Listen, Coordinator, Assets string
+	Dev, HostAgents                                     bool
+	NeedsDelay, FinishedDelay, ReminderDelay, DownDelay time.Duration
+	Limits                                              hub.SendLimits
+	Attach                                              blob.Limits
+	Channel                                             channel.Limits
+	Retention                                           store.Retention
 }
 
 func defaults() settings {
-	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", Expiry: 24 * time.Hour, NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Queue: sendq.DefaultLimits(), Attach: blob.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
+	return settings{HoldDuration: 10 * time.Minute, PublicURL: "http://127.0.0.1:8787", Listen: "127.0.0.1:8787", NeedsDelay: 20 * time.Second, FinishedDelay: 20 * time.Second, ReminderDelay: 15 * time.Minute, DownDelay: 5 * time.Minute, Limits: hub.DefaultSendLimits(), Attach: blob.DefaultLimits(), Channel: channel.DefaultLimits(), Retention: store.DefaultRetention()}
 }
 
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
@@ -205,11 +203,6 @@ func readSettings(path string, c *settings) error {
 				c.Attach.PerMessage = n
 			case "channel.stop_rings_per_turn":
 				c.Channel.StopRingsPerTurn = n
-			case "limits.queue_expiry_hours":
-				if n > 8760 {
-					return errors.New("queue expiry exceeds one year")
-				}
-				c.Expiry = time.Duration(n) * time.Hour
 			case "limits.text_bytes":
 				if n > 16384 {
 					return errors.New("text_bytes exceeds protocol limit")
@@ -217,10 +210,6 @@ func readSettings(path string, c *settings) error {
 				c.Limits.TextBytes = n
 			case "limits.queue_per_agent":
 				c.Limits.PerAgent = n
-			case "limits.queue_per_device":
-				c.Queue.PerDevice = n
-			case "limits.hub_bytes":
-				c.Queue.HubBytes = n
 			case "delays.needs_you_s":
 				c.NeedsDelay = time.Duration(n) * time.Second
 			case "delays.finished_s":
@@ -539,7 +528,7 @@ func run() error {
 	registry.ExactGone = approvalService.Gone
 	registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
 	manager.LinkLost = approvalService.LinkLost
-	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService, approvalService)
+	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService)
 	if e != nil {
 		return e
 	}
@@ -659,14 +648,13 @@ type webHub struct {
 	server   *http.Server
 	listener net.Listener
 	handler  *api.Server
-	queue    *sendq.Queue
 	notify   *notify.Manager
 	auth     *auth.Auth
 	address  string
 	stateDir string
 }
 
-func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store, chat *channel.Service, approvalService *approvals.Service) (*webHub, error) {
+func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, registry *state.Registry, manager *machines.Manager, files *uploads.Store, chat *channel.Service) (*webHub, error) {
 	listener, err := listenHTTP(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -681,28 +669,17 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 		return nil, err
 	}
 	authn := auth.New(db, keys)
-	queue := sendq.New(db, registry, manager)
-	queue.Approvals = approvalService
-	queue.Expiry, queue.Limits = cfg.Expiry, cfg.Queue
-	queue.Limits.SendLimits = cfg.Limits
-	if err = queue.Recover(ctx); err != nil {
-		queue.Close()
-		listener.Close()
-		return nil, err
-	}
-	manager.OnReady = queue.StartReconcile
 	notifications := notify.New(db, registry, &webpush.Sender{Key: keys.VAPID, Subject: cfg.PushSubject})
 	notifications.NeedsDelay, notifications.FinishedDelay = cfg.NeedsDelay, cfg.FinishedDelay
 	notifications.ReminderDelay, notifications.DownDelay = cfg.ReminderDelay, cfg.DownDelay
 	if err = notifications.PruneKeys(ctx); err != nil {
-		queue.Close()
 		listener.Close()
 		return nil, err
 	}
 	if cfg.PushSubject == "" {
 		fmt.Fprintln(os.Stderr, "push_subject is unset; push delivery is unavailable")
 	}
-	handler := &api.Server{Auth: authn, Store: db, State: registry, Queue: queue, Limits: cfg.Limits, Notify: notifications, Uploads: files, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
+	handler := &api.Server{Auth: authn, Store: db, State: registry, Limits: cfg.Limits, Notify: notifications, Uploads: files, Chat: chat, Coords: manager, PublicURL: cfg.PublicURL, Dev: cfg.Dev, TailscaleLogins: cfg.TailscaleLogins}
 	if home, err := os.UserHomeDir(); err == nil {
 		computer := history.New(home)
 		handler.Local, handler.Files = computer, computer
@@ -711,12 +688,11 @@ func prepareWeb(ctx context.Context, cfg settings, dir string, db *store.Store, 
 		handler.Assets = os.DirFS(cfg.Assets)
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 65 * time.Second, MaxHeaderBytes: 16 << 10}
-	return &webHub{server: server, listener: listener, handler: handler, queue: queue, notify: notifications, auth: authn, address: address, stateDir: dir}, nil
+	return &webHub{server: server, listener: listener, handler: handler, notify: notifications, auth: authn, address: address, stateDir: dir}, nil
 }
 
 func (w *webHub) closeClients() {
 	w.handler.Close()
-	w.queue.Close()
 }
 
 func (w *webHub) close() {

@@ -23,10 +23,8 @@ func TestSettingsSafetyLimits(t *testing.T) {
 	data := `public_url = "https://hub.example"
 push_subject = "mailto:operator@example.com" # comment
 [limits]
-queue_expiry_hours = 24
 text_bytes = 1000
 queue_per_agent = 4
-hub_bytes = 100000
 [delays]
 needs_you_s = 30
 [retention]
@@ -39,10 +37,10 @@ notifications_days = 7
 	if e := readSettings(path, &c); e != nil {
 		t.Fatal(e)
 	}
-	if c.Expiry != 24*time.Hour || c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Notifications != 7*24*time.Hour {
+	if c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Notifications != 7*24*time.Hour {
 		t.Fatal(c)
 	}
-	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_expiry_hours = -1", "unrecognised = 1", "dev = true\ndev = false"} {
+	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_per_agent = -1", "unrecognised = 1", "dev = true\ndev = false"} {
 		os.WriteFile(path, []byte(bad), 0600)
 		c = defaults()
 		if readSettings(path, &c) == nil {

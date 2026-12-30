@@ -136,7 +136,6 @@ func TestBoxSendCancel(t *testing.T) {
 	if want := f.device.ID + " " + boxRID(1); len(asked) != 4 || asked[0] != want {
 		t.Errorf("%q, want %q", asked, want)
 	}
-	// A terminal's is the queue's.
 	if got := answer(t, c, map[string]any{"t": "send.cancel", "id": "t", "rid": "r-000001"}); got != `{"code":"not_found","t":"err"}` || len(asked) != 4 {
 		t.Error(got)
 	}
@@ -358,26 +357,24 @@ func TestBoxSendStartedWaits(t *testing.T) {
 	}
 }
 
-// send.query takes the rids of both kinds. The other two know no box message.
+// send.query returns a state for every requested message.
 func TestBoxSendQuery(t *testing.T) {
 	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	newBoxMessages(t, f).written(1, 5, time.UnixMilli(9))
 	c, _ := connectWelcome(t, f)
-	send(t, c, map[string]any{"t": "send.query", "id": "q", "rids": []string{boxRID(1), "r-000001", boxRID(2)}})
+	send(t, c, map[string]any{"t": "send.query", "id": "q", "rids": []string{boxRID(1), boxRID(2)}})
 	var got []string
-	for len(got) < 3 {
+	for len(got) < 2 {
 		if r := read(t, c); get[string](r, "re") == "q" {
 			got = append(got, fmt.Sprint(get[string](r, "t"), " ", get[string](r, "state"), " ", get[int](r, "version")))
 		}
 	}
-	if want := []string{"box.send.state sending 5", "send.state none 0", "box.send.state none 0"}; !slices.Equal(got, want) {
+	if want := []string{"box.send.state sending 5", "box.send.state none 0"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	for _, kind := range []string{"send.verify", "send.cancel"} {
-		if got := answer(t, c, map[string]any{"t": kind, "id": kind, "rid": boxRID(1)}); got != `{"code":"not_found","t":"err"}` {
-			t.Fatal(kind, got)
-		}
+	if got := answer(t, c, map[string]any{"t": "send.cancel", "id": "c", "rid": boxRID(1)}); got != `{"code":"not_found","t":"err"}` {
+		t.Fatal(got)
 	}
 }
 

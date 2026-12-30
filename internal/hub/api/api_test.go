@@ -14,7 +14,6 @@ import (
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/hubtest"
 	"github.com/afq984/noclip/internal/hub/notify"
-	"github.com/afq984/noclip/internal/hub/sendq"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/hub/webpush"
 	"github.com/coder/websocket"
@@ -42,10 +41,8 @@ func emptyAPI(t *testing.T) *apiFixture {
 	device, key := hubtest.Pair(t, a, "Phone")
 	st := state.New(db)
 	fake := &hubtest.Fake{Up: true}
-	q := sendq.New(db, st, fake)
-	t.Cleanup(q.Close)
 	n := notify.New(db, st, &webpush.Sender{Key: a.Secrets.VAPID, Subject: "mailto:op@example.com"})
-	s := &Server{Auth: a, Store: db, State: st, Queue: q, Limits: hub.DefaultSendLimits(), Notify: n, Coords: fake, PublicURL: "https://hub.test"}
+	s := &Server{Auth: a, Store: db, State: st, Limits: hub.DefaultSendLimits(), Notify: n, Coords: fake, PublicURL: "https://hub.test"}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
@@ -405,12 +402,12 @@ func TestFreshAppDeepLinksAndMissingAssets(t *testing.T) {
 	}
 }
 
-func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
+func TestWebsocketResumeSettingsAndRevocation(t *testing.T) {
 	for _, compression := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionContextTakeover} {
 		t.Run(fmt.Sprint(compression), func(t *testing.T) {
 			f := newAPI(t)
 			c := connect(t, f, compression)
-			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}, "sends": map[string]any{"since": 0}})
+			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}})
 			snapshot := until(t, c, "agents.snapshot")
 			epoch := get[string](snapshot, "epoch")
 			v := get[int64](snapshot, "v")
@@ -420,18 +417,6 @@ func TestWebsocketResumeSendSettingsAndRevocation(t *testing.T) {
 			delta := until(t, c, "agents.delta")
 			if get[int64](delta, "v") != v+1 || get[string](delta, "epoch") != epoch {
 				t.Fatal("nonsequential agent delta")
-			}
-			send(t, c, map[string]any{"t": "send", "id": "2", "rid": "api-send1", "m": "local", "term": "t1", "kind": "text", "aim": map[string]any{"conv": "claude/session", "lastPrompt": nil, "dialog": nil}, "payload": map[string]any{"text": "private text"}})
-			accepted := until(t, c, "send.state")
-			if get[string](accepted, "rid") != "api-send1" {
-				t.Fatal(accepted)
-			}
-			send(t, c, map[string]any{"t": "send.cancel", "id": "3", "rid": "api-send1"})
-			for {
-				state := until(t, c, "send.state")
-				if get[string](state, "outcome") == "cancelled" {
-					break
-				}
 			}
 			send(t, c, map[string]any{"t": "rules.set", "id": "4", "rules": map[string]any{"showText": false}})
 			rules := until(t, c, "rules")

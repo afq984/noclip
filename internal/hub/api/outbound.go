@@ -48,34 +48,19 @@ func (o *outbound) pushTracked(v any, priority int, done chan error) bool {
 		limit = 64 << 10
 	case "conv.text":
 		limit = 20 << 10
-	case "send.state":
-		limit = 300
 	case "box.send.state":
 		limit = 400
 	}
 	if len(b) > limit {
-		if typ == "send.state" {
-			delete(envelope, "detail")
-			b, _ = json.Marshal(envelope)
-			// The rid identifies a retained request; optional routing metadata
-			// must not crowd out its durable verification gate.
-			if len(b) > limit {
-				delete(envelope, "m")
-				delete(envelope, "term")
-				b, _ = json.Marshal(envelope)
+		o.mu.Lock()
+		if !o.closed {
+			o.closed = true
+			if o.conn != nil {
+				go o.conn.Close(websocket.StatusCode(4408), "message budget exceeded")
 			}
 		}
-		if len(b) > limit {
-			o.mu.Lock()
-			if !o.closed {
-				o.closed = true
-				if o.conn != nil {
-					go o.conn.Close(websocket.StatusCode(4408), "message budget exceeded")
-				}
-			}
-			o.mu.Unlock()
-			return false
-		}
+		o.mu.Unlock()
+		return false
 	}
 	return o.add(item{priority: priority, data: b, done: done})
 }
