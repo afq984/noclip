@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -738,6 +739,14 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 	if b.RuntimeDir != m.runtime || b.Launch == 0 || b.Phase != "starting" && b.Phase != "running" {
 		return nil, errStale
 	}
+	// A first attempt without a recorded success may have been interrupted.
+	// Restore the warning before accepting new copies. Never retry automatically.
+	var uncertain string
+	if id != launch.HostID {
+		if err := m.store.DB.QueryRowContext(ctx, "SELECT coalesce(group_concat(harness,' '),'') FROM login_copies WHERE box=? AND copied_at=0", id).Scan(&uncertain); err != nil {
+			return nil, err
+		}
+	}
 	fd, err := m.socket(id)
 	if err != nil {
 		return nil, err
@@ -752,6 +761,9 @@ func (m *Manager) router(ctx context.Context, id string) (*router, error) {
 		active:  make(map[chan struct{}]struct{}),
 		writers: make(map[int]*inputSlot), holds: make(map[int]*inputSlot),
 		readers: make(map[int]chan struct{}), gates: make(map[int]*gate), pool: m.output, waiting: make(chan struct{}, 1), failing: &m.failing, invocations: &m.invocations,
+	}
+	for _, name := range strings.Fields(uncertain) {
+		r.missed(name, LoginUnknown)
 	}
 	m.routers[id] = r
 	return r, nil
