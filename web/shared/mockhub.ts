@@ -31,9 +31,6 @@ import type {
   Page,
   Presence,
   Reason,
-  Send,
-  SendDetail,
-  SendState,
   Status,
   SubagentInfo,
   TranscriptEvent,
@@ -54,6 +51,7 @@ export interface Fixtures {
   >;
 }
 type Listener = (message: HubMessage) => void;
+type Request = BoxSend & { m: string; term: string };
 type RecordSend = {
   /** The request a box send's first state answers. */
   reply?: string;
@@ -62,17 +60,15 @@ type RecordSend = {
   promptUid?: string;
   device: string;
   connection: MockTransport;
-  request: Send;
+  request: Request;
   canonical: string;
-  state: SendState;
+  state: BoxSendState;
   acceptedAt: number;
   queuedCompletion?: number;
   /** An answer's refusal only: the device that was first. */
   by?: string;
 };
 const clone = <T>(v: T): T => structuredClone(v);
-/** A send.state names its terminal. A box send's has none. */
-const address = (q: { m: string; term: string }) => isBoxTarget(q.m) ? {} : { m: q.m, term: q.term };
 /** The messages with an `m` that a box address takes. */
 const boxMessages = new Set<ClientMessage["t"]>(["presence", "conv.open", "conv.more",
   "conv.before", "conv.fetch", "conv.close"]);
@@ -80,10 +76,6 @@ const agentID = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
 /** The agent may be doing what the hub can't see. An ended one never is. */
 const unseen = (a: Agent, box?: Box) => a.driver?.state !== "stopped" && a.driver?.state !== "failed"
   && !!box && (!!box.router || box.phase !== "running" || box.reason === "closed");
-const antigravity = {
-  kind: "agy", harnessName: "Antigravity",
-  capabilities: { typedAnswers: false },
-} satisfies Pick<Agent, "kind" | "harnessName" | "capabilities">;
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_k, x: unknown) =>
     x && typeof x === "object" && !Array.isArray(x)
@@ -92,25 +84,6 @@ const canonical = (v: unknown): string =>
         )
       : x,
   );
-const normalize = (s: string) =>
-  s.normalize("NFC").replaceAll("\r\n", "\n").trimEnd();
-
-// Mirror input.answerVisible's conservative byte budget and grammar refusals.
-function answerVisible(text: string, columns: number): boolean {
-  const room = columns - 10;
-  if (room < 1 || !text || text !== text.trim() || /[\n\t\r]/.test(text) || text.includes("  ") || ["Type something.", "Type something"].includes(text) || text.endsWith("✔") || text.includes("[ ]") || text.includes("[✔]") || /(^| )(?:[1-9]\. |enter to|esc to|press enter|tab to add notes|ctrl\+g|shift\+tab)/i.test(text)) return false;
-  let rows = 1, used = 0;
-  for (const word of text.split(" ")) {
-    const bytes = new TextEncoder().encode(word).length;
-    if (bytes > room || (bytes >= 8 && /^[─━╌\-_]+$/.test(word))) return false;
-    if (used && used + 1 + bytes > room) { rows++; used = 0; }
-    if (used) used++;
-    used += bytes;
-  }
-  return rows <= 20;
-}
-
-/** A single server may have many transports/devices. All mutations serialize on the JS turn. */
 /** Whether the hub would refuse what a comment says of selected text. */
 function badSelection(c: LineComment) {
   const s = c.selection!;
@@ -170,49 +143,12 @@ export class MockHub {
   private long: MockLong | undefined;
   private conversationReads = 0;
   private cursors = new Map<string, Map<string, number>>();
-  private prompts = new Map<
-    string,
-    { id: TranscriptEvent["id"]; device: string; text: string }[]
-  >();
-  private spent = new Map<string, { by: string; at: number }>();
-  private answerFailure: Reason | undefined;
-  typedAnswerFailure(reason?: Reason) { this.answerFailure = reason; }
-  private answerLost = false;
-  /** The next answer ends `unknown`: the hub can't tell whether it went. The prompt stays. */
-  loseNextAnswer() { this.answerLost = true; }
-  private holdAskOutcomes = false;
-  holdAskResults(hold: boolean) {
-    this.holdAskOutcomes = hold;
-    if (!hold) for (const r of this.sends.values()) if (r.request.kind === "ask" && r.state.state === "done") this.publish(r);
-  }
   private pausedSends = false;
-  private waitingSends: { c: MockTransport; q: Send | BoxSend }[] = [];
+  private waitingSends: { c: MockTransport; q: BoxSend }[] = [];
   holdSendRequests(hold: boolean) {
     this.pausedSends = hold;
     if (!hold) for (const {c,q} of this.waitingSends.splice(0)) this.request(c,q);
   }
-  /** The hub refuses the held send carrying this text, as for text it cannot accept. */
-  rejectHeldSend(text: string): boolean {
-    const i = this.waitingSends.findIndex(({ q }) => "text" in q.payload && q.payload.text === text);
-    const [w] = i < 0 ? [] : this.waitingSends.splice(i, 1);
-    if (w) this.emit(w.c, { t: "err", re: w.q.id, code: "bad_request", msg: "Invalid send" });
-    return !!w;
-  }
-  /** An error naming a request, as a stale or repeated reply would. */
-  errorFor(re: string) {
-    for (const c of this.clients) this.emit(c, { t: "err", re, code: "bad_request", msg: "Invalid send" });
-  }
-  patchAsk(update: Partial<Ask> | null, m = "devbox", term = "permission") {
-    const a = this.agents.find(a => a.m === m && a.term === term)!;
-    if (update === null) delete a.ask;
-    else a.ask = {...a.ask!, ...clone(update)};
-    this.delta(a);
-  }
-  private inputFailureReason: Reason | undefined;
-  inputFailure(reason?: Reason) { this.inputFailureReason = reason; }
-  private phase = 0;
-  private nextDialog = 0;
-  private awaitsWorking = new Map<string, number>();
   private settled = new Map<string, number>();
   private rules = {
     needsYou: true,
@@ -279,10 +215,10 @@ export class MockHub {
   /** Called after a send is delivered or an agent is resumed (no send). The
    * mock's delivered outcome is simulated: only a harness acknowledgement
    * establishes delivery. */
-  afterDelivery: ((a: Agent, q?: Send) => void) | undefined;
+  afterDelivery: ((a: Agent, q?: BoxSend) => void) | undefined;
   constructor(fixtures: Fixtures) {
     this.fixtures = fixtures;
-    this.agents = clone(fixtures.agents.agents);
+    this.agents = clone(fixtures.agents.agents.filter((a) => a.box));
     this.boxes = new MockBoxes({
       agents: () => this.agents,
       now: () => this.clock,
@@ -300,42 +236,16 @@ export class MockHub {
       const files = this.attach.take(blocks);
       return typeof files === "string" ? files : undefined;
     };
-    // Conversations are identified by (machine, stream), even when fixtures reuse a key.
-    this.pages = new Map(
-      fixtures.agents.machines.flatMap((machine) =>
-        [
-          fixtures.claude,
-          fixtures.codex,
-          ...(fixtures.long ? [fixtures.long] : []),
-        ].map(
-          (p) =>
-            [
-              `${machine.m}/${p.key}`,
-              { ...p, m: machine.m, events: [...p.events] },
-            ] as const,
-        ),
-      ),
-    );
+    this.pages = new Map();
+    for (const p of [fixtures.claude, fixtures.codex, ...(fixtures.long ? [fixtures.long] : [])])
+      this.pages.set(`local/${p.key}`, { ...p, m: "local", events: [...p.events] });
     for (const p of fixtures.pages ?? []) this.pages.set(`${p.m}/${p.key}`, clone(p));
     for (const a of this.agents)
       if (a.status === "idle" || a.status === "done")
         this.settled.set(agentID(a), this.clock);
     for (const [identity, p] of this.pages) {
       this.cursors.set(identity, new Map([[p.cursor, p.events.length]]));
-      this.prompts.set(
-        identity,
-        p.events
-          .filter((e) => e.kind === "user" && e.source === "prompt")
-          .map((e) => ({
-            id: e.id,
-            device: "terminal",
-            text: "text" in e ? normalize(e.text) : "",
-          })),
-      );
     }
-  }
-  private addFixtureAgent(agent: Agent) {
-    this.agents.push(agent);
   }
   private addBoxAgent(a: Agent) {
     this.emptyPage(a);
@@ -347,7 +257,6 @@ export class MockHub {
     const page: Page = { ...this.fixtures.claude, m: a.m, key, stream: { ...this.fixtures.claude.stream, key }, events: [] };
     this.pages.set(identity, page);
     this.cursors.set(identity, new Map([[page.cursor, 0]]));
-    this.prompts.set(identity, []);
     return page;
   }
   /** A box agent goes on with an empty conversation, as after a /clear. The one before can
@@ -398,35 +307,8 @@ export class MockHub {
   /** The answers still on their way end refused, only now. */
   refuseAnswers(reason: Reason) {
     for (const r of this.sends.values())
-      if (r.request.kind === "ask" && isBoxTarget(r.request.m) && r.state.state !== "done")
+      if (r.request.kind === "ask" && r.state.state !== "done")
         this.finish(r, "refused", reason);
-  }
-  private fixtureAgent(term: string) {
-    const agent = this.agents.find((entry) => entry.term === term);
-    if (!agent?.harnessName || !agent.capabilities)
-      throw new Error(`Missing harness fixture for ${term}`);
-    return { ...agent, harnessName: agent.harnessName, capabilities: agent.capabilities };
-  }
-  prepareFreshAgents(agyTranscript: boolean) {
-    const template = this.fixtureAgent("claude");
-    const data = [
-      { harness: antigravity, transcript: agyTranscript, pending: false },
-      { harness: template, transcript: true, pending: true },
-      { harness: this.fixtureAgent("codex"), transcript: true, pending: false },
-    ];
-    for (const { harness: { kind, harnessName, capabilities }, transcript, pending } of data) {
-      const agent: Agent = {
-        ...template, term: `fresh-${kind}`, name: `Fresh ${kind}`, label: `Fresh ${kind}`,
-        kind, harnessName, capabilities, transcript,
-      };
-      delete agent.conv;
-      if (pending) {
-        const page = this.freshPage(kind);
-        agent.conv = { key: page.key, liveness: "pending" };
-        this.pages.set(`local/${page.key}`, page);
-      }
-      this.addFixtureAgent(agent);
-    }
   }
   private freshPage(kind: Agent["kind"]): Page {
     const key = `${kind}/fresh`;
@@ -449,28 +331,6 @@ export class MockHub {
   }
   private subagentPage(key: string): Page {
     return { ...this.freshPage("claude"), key, stream: { ...this.fixtures.claude.stream, key, gen: "" }, liveness: { state: "none" } };
-  }
-  startFreshConversation(kind: "claude" | "codex", prompt: string) {
-    const agent = this.agents.find((a) => a.m === "local" && a.term === `fresh-${kind}`)!;
-    const page = this.freshPage(kind);
-    page.liveness = { state: "live" };
-    page.stream.gen = "first";
-    page.start = "fixture:first:0";
-    page.cursor = "c3:fixture:first:pv:10:anchor";
-    page.events = [{ id: "1:0", kind: "user", source: "prompt", text: prompt }];
-    this.pages.set(`local/${page.key}`, page);
-    agent.conv = { key: page.key, liveness: "live" };
-    this.delta(agent);
-    this.resetPage("local", page.key);
-  }
-  /** The hub's link to a machine comes or goes. Going, it ends the watches without a word. */
-  setMachine(m: string, state: "up" | "connecting" | "down") {
-    const machine = this.fixtures.agents.machines.find((entry) => entry.m === m)!;
-    machine.state = state;
-    if (state !== "up")
-      for (const c of this.clients)
-        for (const watch of c.watches) if (watch.startsWith(`${m}/`)) c.watches.delete(watch);
-    this.agentDelta({ upsert: [], machines: [machine] });
   }
   holdPageReplies(type: HeldReply, hold: boolean) {
     if (hold) {
@@ -597,16 +457,6 @@ export class MockHub {
     if (!a) throw Error("No agent");
     a.status = status;
     a.since = this.clock;
-    if (status === "working") {
-      this.awaitsWorking.delete(agentID(a));
-      this.settled.delete(agentID(a));
-    }
-    // A box agent has no dialog anyone can answer.
-    if (status === "blocked" && !a.ask && !isBoxTarget(m)) {
-      a.ask = clone(this.fixtures.asks.permission);
-      a.ask.id = `dlg_mock_${++this.nextDialog}_${m}_${term}`;
-    }
-    if (status !== "blocked") delete a.ask;
     // A turn's result closes it and its questions.
     if (status !== "working" && status !== "blocked") {
       delete a.turn;
@@ -622,20 +472,6 @@ export class MockHub {
     if (status === "idle" && a.box) this.settle(a, "started");
     this.release();
   }
-  advance() {
-    this.phase++;
-    this.clock += 1000;
-    if (this.phase === 1) this.setStatus("local", "live", "working");
-    else if (this.phase === 2) this.setStatus("local", "live", "blocked");
-    else this.setStatus("local", "live", "done");
-  }
-  startLive(intervalMs = 1500): () => void {
-    const timer = setInterval(() => {
-      this.advance();
-      if (this.phase >= 3) clearInterval(timer);
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }
   tick(ms: number) {
     this.clock += ms;
     for (const c of this.clients)
@@ -648,19 +484,6 @@ export class MockHub {
       )
         this.finish(r, "expired", "queued_too_long");
     this.release();
-  }
-  replaceAsk(m = "devbox", term = "permission") {
-    const a = this.agents.find((a) => a.m === m && a.term === term)!;
-    const ask = clone(a.ask ?? this.fixtures.asks.permission);
-    ask.id = `${ask.id}_next`;
-    ask.hash = ask.hash.split("").reverse().join("");
-    a.ask = ask;
-    a.status = "blocked";
-    this.delta(a);
-  }
-  stalePrompt(m = "local", term = "claude") {
-    const a = this.agents.find((a) => a.m === m && a.term === term)!;
-    this.append(m, a.conv!.key, "Prompt from Work laptop", "dev_laptop", false);
   }
   append(
     m: string,
@@ -687,9 +510,6 @@ export class MockHub {
       ...(files ? { files, ts: new Date(this.clock).toISOString() } : {}),
       ...(comments ? { comments } : {}),
     };
-    this.prompts
-      .get(identity)!
-      .push({ id: event.id, device, text: normalize(text) });
     if (files || comments) this.attach.record({ m, key, event: event as Extract<TranscriptEvent, { kind: "user" }> });
     this.pushEvents(m, key, [event], publish);
     return event.id;
@@ -740,10 +560,6 @@ export class MockHub {
     for (const client of this.clients)
       if (publish && client.watches.has(`${m}/${key}`))
         this.emit(client, { t: "conv.events", m, key, events, cursor: page.cursor, ...(page.subagent ? { subagent: page.subagent } : {}) });
-  }
-  /** The terminal moves on to another conversation, as after /clear. */
-  setConversation(m: string, term: string, key: string, liveness: "live" | "exited" | "missing" = "live") {
-    this.patchAgent(m, term, { conv: { key, liveness } });
   }
   private unlisted: Agent[] = [];
   /** The hub restarts, and the app is back before any agent is listed again. */
@@ -808,32 +624,6 @@ export class MockHub {
   online(value: boolean) {
     for (const c of this.clients) c.setOnline(value);
   }
-  raceAsk(m = "devbox", term = "permission") {
-    const a = this.agents.find((a) => a.m === m && a.term === term)!;
-    const ask = a.ask!;
-    const other = this.transport("dev_laptop");
-    other.connect();
-    other.send({
-      t: "auth",
-      proto: 3,
-      device: "dev_laptop",
-      sig: "mock",
-      shell: "test",
-    });
-    other.send({
-      t: "send",
-      id: "race",
-      rid: `race-${this.clock}`,
-      m,
-      term,
-      clientAt: this.clock,
-      heldMs: 0,
-      kind: "ask",
-      aim: { dialog: ask.id, hash: ask.hash },
-      payload: { option: "1" },
-    });
-    other.close();
-  }
   connected(c: MockTransport) {
     this.emit(c, {
       t: "hello",
@@ -844,7 +634,7 @@ export class MockHub {
     });
   }
   request(c: MockTransport, q: ClientMessage) {
-    if ((q.t === "send" || q.t === "box.send") && this.pausedSends) { this.waitingSends.push({c,q:clone(q)}); return; }
+    if (q.t === "box.send" && this.pausedSends) { this.waitingSends.push({c,q:clone(q)}); return; }
     const re = "id" in q ? q.id : "";
     const err = (code: Extract<HubMessage, { t: "err" }>["code"], msg = code) =>
       this.emit(c, { t: "err", re, code, msg });
@@ -872,7 +662,7 @@ export class MockHub {
         },
         ...(this.boxes.harnesses ? { boxes: { filesOut: true, ...(this.boxes.binds && !this.boxes.off ? { bindMounts: true } : {}),
           harnesses: this.boxes.harnesses, sendVersion: Math.max(0,
-          ...[...this.sends.values()].filter((r) => r.device === c.device && isBoxTarget(r.request.m))
+          ...[...this.sends.values()].filter((r) => r.device === c.device)
             .map((r) => r.state.version)), ...(this.boxes.off ? { off: this.boxes.off } : {}),
           ...(this.attach.limits ? { attach: this.attach.limits } : {}),
           ...(this.comments ? { comments: this.comments } : {}),
@@ -889,7 +679,6 @@ export class MockHub {
       return;
     }
     // Checked before any lookup: its m and term may be a real terminal's (api.md §2.9).
-    if (q.t === "send" && ("box" in q || "agent" in q)) { err("bad_request"); return; }
     if (q.t === "box.send") {
       if (!this.boxes.harnesses || "m" in q || "term" in q || !isBoxRid(q.rid)
         || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run
@@ -900,10 +689,9 @@ export class MockHub {
             || (c.change && (!this.changes.offered || /[\u0000-\u001f\u007f]/.test(c.path) || c.change.marks.length !== c.lines.length || !/^[ +-]*$/.test(c.change.marks))))) { err("bad_request"); return; }
       // Nothing is saved, and the same message can be posted again, as the hub answers.
       if (this.boxes.off) { this.emit(c, { t: "err", re, code: "box_unavailable", msg: "box_unavailable", retry: true }); return; }
-      // Queued and reported like any send, under the box address.
-      const { box, agent, ...input } = q, send = { ...input, t: "send", m: boxMachine(box), term: agent } as unknown as Send;
+      const { box, agent } = q, send = { ...q, m: boxMachine(box), term: agent };
       // A passing refusal saves nothing, so the same message can be posted again (api.md §2.9).
-      const open = [...this.sends.values()].filter((s) => isBoxTarget(s.request.m) && s.request.kind !== "interrupt" && s.state.state !== "done");
+      const open = [...this.sends.values()].filter((s) => s.request.kind !== "interrupt" && s.state.state !== "done");
       // An answer goes at once, and isn't counted (api.md §2.9).
       const full = send.kind === "text" && (open.filter((s) => agentID(s.request) === agentID(send)).length >= 8
         || open.filter((s) => s.device === c.device).length >= 32);
@@ -931,10 +719,10 @@ export class MockHub {
       this.emit(c, { ...boxReply, re });
       // A start's first message is saved with it, and then goes as any other.
       if (q.t === "agent.start" && q.message && boxReply.t === "ok")
-        this.accept(c, { t: "send", id: "", rid: q.message.rid, m: boxMachine(q.box), term: boxReply.agent!, kind: "text",
+        this.accept(c, { t: "box.send", box: q.box, agent: boxReply.agent!, id: "", rid: q.message.rid, m: boxMachine(q.box), term: boxReply.agent!, kind: "text",
           aim: { run: boxReply.run! },
           payload: { text: q.message.text, ...(q.message.blocks ? { blocks: q.message.blocks } : {}) },
-          clientAt: this.clock, heldMs: 0 } as unknown as Send);
+          clientAt: this.clock, heldMs: 0 });
       return;
     }
     // A box address never reaches a handler written for terminals.
@@ -988,7 +776,8 @@ export class MockHub {
         break;
       }
       case "ask.fetch": {
-        if ("box" in q) {
+        if (!("box" in q)) { err("bad_request"); break; }
+        {
           const asking = this.agents.find((a) => agentID(a) === agentID({ m: boxMachine(q.box), term: q.agent }));
           const questions = asking && this.boxes.whole(asking, q.dialog);
           if (!questions) err("not_found");
@@ -996,22 +785,6 @@ export class MockHub {
             ...(q.dialog === "q-plan-endless" ? { truncated: { bytes: 70000, lines: 900 } } : {}) });
           break;
         }
-        const a = this.agents.find((a) => a.ask?.id === q.dialog);
-        const ask = a?.ask;
-        if (!ask?.inputSha) { err("not_found"); break; }
-        const full = ask.kind === "question" ? exactQuestionFixture : exactBashFixture;
-        this.emit(c, { t: "ask.detail", re: q.id, dialog: ask.id, inputSha: ask.inputSha,
-          input: full.input ?? {}, ...(full.questions ? { questions: clone(full.questions) } : {}) });
-        break;
-      }
-      case "ask.release": {
-        const a = this.agents.find((a) => a.ask?.id === q.dialog);
-        if (!a?.ask?.hold) { err("not_found"); break; }
-        const fallback = clone(a.ask.kind === "question" ? this.fixtures.asks.question : this.fixtures.asks.permission);
-        a.ask = { ...fallback, id: `${q.dialog}_fallback`, prev: q.dialog, state: "fallback", source: "screen" };
-        this.delta(a);
-        this.emit(c, { t: "ok", re: q.id });
-        break;
       }
       case "resume": {
         c.resumed = true;
@@ -1024,7 +797,7 @@ export class MockHub {
           t: "agents.snapshot",
           epoch: this.epoch,
           v: this.version,
-          machines: clone(this.fixtures.agents.machines),
+          machines: [],
           ...(this.boxes.boxes.length ? { boxes: this.boxes.boxes } : {}),
           agents,
         };
@@ -1034,16 +807,12 @@ export class MockHub {
           ? this.journal.filter((d) => d.v > q.agents!.v) : undefined;
         if (owed && encodedBytes(owed) <= encodedBytes(snapshot)) for (const d of owed) this.emit(c, d);
         else for (const page of snapshotPages(snapshot, this.pageBytes)) this.emit(c, page);
-        const after = (box: boolean, since: number) => [...this.sends.values()]
-          .filter((r) => r.device === c.device && isBoxTarget(r.request.m) === box && r.state.version > since)
+        const after = (since: number) => [...this.sends.values()]
+          .filter((r) => r.device === c.device && r.state.version > since)
           .sort((a, b) => a.state.version - b.state.version);
-        const rows = after(false, q.sends?.since ?? 0);
-        for (const r of rows.slice(0, 500)) this.emit(c, r.state);
-        if (rows.length > 500)
-          this.emit(c, { t: "sends.more", since: rows[499]!.state.version });
         // Box messages aren't paged: past the limit, the latest changes win.
         if (q.boxSends)
-          for (const r of after(true, q.boxSends.since).slice(-boxLimits.sends)) this.emit(c, this.wire(r));
+          for (const r of after(q.boxSends.since).slice(-boxLimits.sends)) this.emit(c, this.wire(r));
         break;
       }
       case "file.open": {
@@ -1095,15 +864,6 @@ export class MockHub {
       case "conv.before": {
         this.conversationReads++;
         const key = q.t === "conv.open" ? (q.key ?? q.parent.key) : q.key;
-        const away = !isBoxTarget(q.m) && this.fixtures.agents.machines.find((m) => m.m === q.m)?.state !== "up";
-        // As the hub does: it reads nothing from a machine it has no link to, but for this
-        // computer's conversations that their files have (`open` in History).
-        const files = away && q.m === "local"
-          && this.fixtures.agents.history?.some((row) => row.m === q.m && row.key === key && row.open);
-        if (away && !files) {
-          err("machine_unreachable");
-          break;
-        }
         const identity = `${q.m}/${key}`;
         const p = this.pages.get(identity) ?? (key.split("/").length === 3 ? this.subagentPage(key) : undefined);
         if (!p) {
@@ -1147,7 +907,7 @@ export class MockHub {
           t: "conv.page",
           re,
           // Read from a file, the session may still run: the hub can't tell (api.md).
-          ...(files ? { liveness: { state: "none" as const, reason: "unwatched" } } : {}),
+          ...(q.m === "local" ? { liveness: { state: "none" as const, reason: "unwatched" } } : {}),
           events: clone(events),
           previousPrompt:
             q.t === "conv.open" &&
@@ -1208,9 +968,6 @@ export class MockHub {
         });
         break;
       }
-      case "send":
-        this.accept(c, q);
-        break;
       case "send.query":
         for (const rid of q.rids) {
           const r = this.sends.get(`${c.device}/${rid}`);
@@ -1219,7 +976,7 @@ export class MockHub {
             r
               ? this.wire(r, re)
               : {
-                  t: isBoxRid(rid) ? "box.send.state" : "send.state",
+                  t: "box.send.state",
                   re,
                   rid,
                   state: "none",
@@ -1235,16 +992,16 @@ export class MockHub {
           err("not_found");
           break;
         }
-        if (isBoxTarget(r.request.m) && r.state.state === "done" && r.state.outcome === "cancelled") {
+        if (r.state.state === "done" && r.state.outcome === "cancelled") {
           this.emit(c, this.wire(r, re));
           break;
         }
-        if (r.state.state !== "queued" && r.state.state !== "accepted") {
+        if (r.state.state !== "queued") {
           err("too_late");
           break;
         }
         r.connection = c;
-        this.finish(r, "cancelled", undefined, undefined, re);
+        this.finish(r, "cancelled", undefined, re);
         this.release();
         break;
       }
@@ -1270,12 +1027,6 @@ export class MockHub {
           ],
         });
         break;
-      case "send.verify": {
-        const sent = this.sends.get(`${c.device}/${q.rid}`);
-        if (sent && isBoxTarget(sent.request.m)) err("not_supported");
-        else this.emit(c, { t: "ok", re });
-        break;
-      }
       case "history.query": {
         const words = q.q?.toLowerCase() ?? "";
         const seen = this.fixtures.agents.history ?? [];
@@ -1313,21 +1064,17 @@ export class MockHub {
     }
   }
   private publish(r: RecordSend, re?: string) {
-    if (this.holdAskOutcomes && r.request.kind === "ask" && r.state.state === "done") return;
     for (const c of this.clients)
       if (c.device === r.device && (c.resumed || (re && c === r.connection)))
         this.emit(c, this.wire(r, c === r.connection ? re : undefined));
   }
-  /** What the client is told: a box message has a message and a stream of its own. */
-  private wire(r: RecordSend, re?: string): SendState | BoxSendState {
-    const state = isBoxTarget(r.request.m)
-      ? { ...r.state, t: "box.send.state", ...(r.receipt ? { receipt: r.receipt } : {}),
-        ...(r.promptUid ? { promptUid: r.promptUid } : {}) } as BoxSendState
-      : r.state;
+  private wire(r: RecordSend, re?: string): BoxSendState {
     // Who was first is only in the reply to the post.
-    return { ...state, ...(re ? { re, ...(r.by ? { by: r.by } : {}) } : {}) };
+    return { ...r.state, ...(r.receipt ? { receipt: r.receipt } : {}),
+      ...(r.promptUid ? { promptUid: r.promptUid } : {}),
+      ...(re ? { re, ...(r.by ? { by: r.by } : {}) } : {}) };
   }
-  private transition(r: RecordSend, state: SendState, re = r.reply) {
+  private transition(r: RecordSend, state: BoxSendState, re = r.reply) {
     delete r.reply;
     r.state = { ...state, version: ++this.sendVersion, at: this.clock };
     this.publish(r, re);
@@ -1337,23 +1084,19 @@ export class MockHub {
     r: RecordSend,
     outcome: "delivered" | "refused" | "expired" | "cancelled" | "unconfirmed" | "unknown" | "failed",
     reason?: Reason,
-    detail?: SendDetail,
     re?: string,
   ) {
     this.transition(
       r,
       {
-        t: "send.state",
+        t: "box.send.state",
         rid: r.request.rid,
-        ...address(r.request),
         kind: r.request.kind,
-        ...(r.state.promptId ? { promptId: r.state.promptId } : {}),
         version: 0,
         at: this.clock,
         state: "done",
         outcome,
         ...(reason ? { reason } : {}),
-        ...(detail ? { detail } : {}),
       },
       re,
     );
@@ -1363,7 +1106,7 @@ export class MockHub {
     if (!a) return;
     const n = [...this.sends.values()].filter(
       (r) => agentID(r.request) === agentID(q) && r.state.state !== "done" &&
-        !(isBoxTarget(r.request.m) && r.request.kind === "ask"),
+        !(r.request.kind === "ask"),
     ).length;
     if (n !== a.queued) {
       a.queued = n;
@@ -1379,7 +1122,7 @@ export class MockHub {
       }
     });
   }
-  private accept(c: MockTransport, q: Send) {
+  private accept(c: MockTransport, q: Request) {
     const key = `${c.device}/${q.rid}`;
     const sig = canonical({
       m: q.m,
@@ -1402,21 +1145,8 @@ export class MockHub {
     }
     const invalid =
       "text" in q.payload &&
-      (/[\x00-\x08\x0b-\x1f\x7f]/.test(q.payload.text) ||
-        (q.kind === "raw" && q.payload.text.includes("\n")) ||
-        (q.kind === "ask" && !isBoxTarget(q.m) && (q.payload.text !== q.payload.text.trim() || /[\r\n]/.test(q.payload.text))));
-    if (
-      invalid ||
-      // Only a box agent's Interrupt names a turn.
-      !isBoxTarget(q.m) && ("turn" in q.aim || "blocks" in q.payload) ||
-      !isBoxTarget(q.m) && (q.rid.length < 8 || q.rid.length > 64) ||
-      (q.kind === "keys" &&
-        (q.payload.count < 1 ||
-          q.payload.count > 20 ||
-          (q.payload.count > 1 &&
-            (q.payload.keys.length !== 1 ||
-              !["Up", "Down", "Left", "Right"].includes(q.payload.keys[0]!)))))
-    ) {
+      /[\x00-\x08\x0b-\x1f\x7f]/.test(q.payload.text);
+    if (invalid) {
       this.emit(c, {
         t: "err",
         re: q.id,
@@ -1432,36 +1162,24 @@ export class MockHub {
       canonical: sig,
       acceptedAt: this.clock,
       state: {
-        t: "send.state",
+        t: "box.send.state",
         rid: q.rid,
-        ...address(q),
         kind: q.kind,
-        state: "accepted",
+        state: "none",
         version: 0,
         at: this.clock,
       },
     };
     this.sends.set(key, r);
-    // A box send has no accepted state: its first one answers the request.
-    if (isBoxTarget(q.m)) {
-      r.reply = q.id;
-      if (q.kind === "text") r.promptUid = `u${q.rid.slice(1, 17)}`;
-    } else this.transition(r, r.state, q.id);
-    // Of a box's `ask` only an answer to a question is one: it names the run and the question.
-    const answer = q.kind === "ask" && "run" in q.aim && "question" in q.aim;
-    if (isBoxTarget(q.m) && q.kind !== "text" && q.kind !== "interrupt" && !answer) {
+    r.reply = q.id;
+    if (q.kind === "text") r.promptUid = `u${q.rid.slice(1, 17)}`;
+    if (q.kind !== "text" && q.kind !== "interrupt" &&
+        !(q.kind === "ask" && "run" in q.aim && "question" in q.aim)) {
       this.finish(r, "refused", "not_supported");
       return;
     }
-    if (
-      q.heldMs > (q.kind === "ask" ? 5 : 30) * 60000 &&
-      (q.kind === "text" || q.kind === "raw" || q.kind === "ask")
-    ) {
+    if (q.kind !== "interrupt" && q.heldMs > (q.kind === "ask" ? 5 : 30) * 60000) {
       this.finish(r, "expired", "held_too_long");
-      return;
-    }
-    if (q.kind === "keys" && q.heldMs > 0) {
-      this.finish(r, "refused", "screen_changed");
       return;
     }
     if (
@@ -1471,9 +1189,8 @@ export class MockHub {
       this.finish(r, "refused", "too_large");
       return;
     }
-    // Box sends are counted apart, before anything is saved.
     const open = [...this.sends.values()].filter(
-      (s) => s !== r && s.state.state !== "done" && isBoxTarget(s.request.m) === isBoxTarget(q.m),
+      (s) => s !== r && s.state.state !== "done",
     );
     if (
       open.filter((s) => agentID(s.request) === agentID(q)).length >= 8 ||
@@ -1494,9 +1211,9 @@ export class MockHub {
       this.finish(r, "refused", "queue_full");
       return;
     }
-    this.decide(r);
+    this.decideBox(r, false);
   }
-  /** A box agent's prompts and Interrupts. No screen, dialog or other writer to weigh. */
+  /** A box agent's prompts and Interrupts. */
   private decideBox(r: RecordSend, releasing: boolean) {
     const q = r.request;
     const a = this.agents.find((a) => agentID(a) === agentID(q));
@@ -1621,179 +1338,10 @@ export class MockHub {
     this.boxes.answered(a, question);
     if (!fate || fate === "waiting") this.afterDelivery?.(a, r.request);
   }
-  private decide(r: RecordSend, releasing = false) {
-    const q = r.request;
-    if (isBoxTarget(q.m)) {
-      this.decideBox(r, releasing);
-      return;
-    }
-    const a = this.agents.find((a) => agentID(a) === agentID(q));
-    const refuse = (reason: Reason, detail?: SendDetail) =>
-      this.finish(r, "refused", reason, detail);
-    if (this.inputFailureReason && (q.kind === "keys" || q.kind === "interrupt")) {
-      refuse(this.inputFailureReason); return;
-    }
-    if (!a) {
-      refuse("agent_gone");
-      return;
-    }
-    if (a.stale) {
-      refuse("machine_unreachable");
-      return;
-    }
-    if (q.kind === "text" || q.kind === "interrupt") {
-      if (!a.conv && (q.kind === "text" || q.aim.conv)) {
-        refuse("no_session");
-        return;
-      }
-      if (q.aim.conv && q.aim.conv !== a.conv?.key) {
-        refuse("session_changed", { key: a.conv?.key ?? "" });
-        return;
-      }
-    }
-    if (q.kind === "text") {
-      if (
-        a.status === "blocked" &&
-        (q.aim.confirmMoved || q.aim.dialog !== a.ask?.id)
-      ) {
-        refuse("dialog_open", { dialog: a.ask?.id ?? "" });
-        return;
-      }
-      const queue = [...this.sends.values()].some(
-        (s) =>
-          s !== r &&
-          s.state.state === "queued" &&
-          agentID(s.request) === agentID(q),
-      );
-      if (
-        a.status === "working" ||
-        a.status === "blocked" ||
-        (!releasing && (queue || this.awaitsWorking.has(agentID(q))))
-      ) {
-        r.queuedCompletion ??= a.completionSeq;
-        this.transition(r, { ...r.state, state: "queued", queuePos: 1 });
-        return;
-      }
-      if (a.status === "unknown") {
-        refuse("status_unknown");
-        return;
-      }
-      const prompts = this.prompts.get(`${q.m}/${q.aim.conv}`) ?? [];
-      const index =
-        q.aim.lastPrompt === null
-          ? -1
-          : prompts.findIndex((p) => p.id === q.aim.lastPrompt);
-      const foreign = prompts
-        .slice(index + 1)
-        .filter((p) => p.device !== r.device);
-      if (foreign.length && !q.aim.confirmMoved) {
-        refuse("conversation_moved", {
-          prompts: foreign.length,
-          from: [
-            ...new Set(
-              foreign.map((p) =>
-                p.device === "dev_laptop" ? "Work laptop" : "terminal",
-              ),
-            ),
-          ],
-          latest: prompts.at(-1)!.id,
-        });
-        return;
-      }
-    }
-    if ((q.kind === "ask" || q.kind === "keys") && "dialog" in q.aim) {
-      if (q.kind === "ask" && this.spent.has(q.aim.dialog)) {
-        refuse("dialog_gone", this.spent.get(q.aim.dialog));
-        return;
-      }
-      if (!a.ask || a.ask.state === "unknown") {
-        refuse("dialog_gone", this.spent.get(q.aim.dialog));
-        return;
-      }
-      if (a.ask.id !== q.aim.dialog) {
-        refuse("dialog_changed", { dialog: a.ask.id });
-        return;
-      }
-      if (q.kind === "ask") {
-        if (q.aim.inputSha !== a.ask.inputSha || !a.ask.hold && q.aim.hash !== a.ask.hash) {
-          refuse("dialog_changed", { dialog: a.ask.id });
-          return;
-        }
-        const option = q.payload.answers && a.ask.tool?.kind === "question"
-          ? { n: "", label: "your answers", needsText: false, clipped: false }
-          : a.ask.options.find((o) => o.n === q.payload.option);
-        if (!option || !!option.needsText !== (q.payload.text !== undefined) || option.needsText && (!a.capabilities?.typedAnswers || a.ask.kind !== "question" || !a.ask.parsed)
-          || q.payload.answers?.some((answer) => answer.text !== undefined) && !a.capabilities?.typedAnswers) {
-          refuse("not_supported");
-          return;
-        }
-        if (option.needsText && option.clipped) { refuse("answer_field_busy"); return; }
-        if (option.needsText) {
-          const text = q.payload.text!;
-          if (!text.trim() || /[\x00-\x08\x0b-\x1f\x7f]/.test(text)) { refuse("not_supported"); return; }
-          if (new TextEncoder().encode(text).length > 16384) { refuse("too_large"); return; }
-          // The mock typed-field TUI has a deterministic 60-column viewport.
-          if (!answerVisible(text, 60)) { refuse("answer_not_visible"); return; }
-          if (this.answerFailure) {
-            const reason = this.answerFailure;
-            if (reason === "answer_not_cleared" || reason === "answer_not_echoed" || reason === "answer_not_settled") {
-              this.spent.set(a.ask.id, { by: "This phone", at: this.clock });
-              this.finish(r, "unconfirmed", reason);
-            } else refuse(reason);
-            return;
-          }
-        }
-        if (this.answerLost) {
-          this.answerLost = false;
-          this.finish(r, "unknown");
-          return;
-        }
-        const ask = a.ask;
-        if (this.spent.has(ask.id)) {
-          refuse("dialog_gone", this.spent.get(ask.id));
-          return;
-        }
-        this.spent.set(ask.id, {
-          by: r.device === "dev_laptop" ? "Work laptop" : "This phone",
-          at: this.clock,
-        });
-        delete a.ask;
-        a.answered = {
-          dialog: ask.id,
-          by: r.device === "dev_laptop" ? "Work laptop" : "This phone",
-          label: option.needsText ? "" : option.label,
-          ...(option.needsText ? { typed: true } : {}),
-          at: this.clock,
-        };
-        a.status = "working";
-        if (ask.multi && ask.multi[0] < ask.multi[1]) {
-          a.ask = { ...clone(ask), id: `${ask.id}_next`, hash: ask.hash.split("").reverse().join(""), multi: [ask.multi[0] + 1, ask.multi[1]] };
-          a.status = "blocked";
-        }
-        this.delta(a);
-      } else if ("exact" in q.aim && q.aim.exact !== a.ask.exact) {
-        refuse("screen_changed");
-        return;
-      }
-    }
-    this.transition(r, { ...r.state, state: "sending" });
-    if (q.kind === "text") {
-      const promptId = this.append(q.m, q.aim.conv, q.payload.text, r.device);
-      this.awaitsWorking.set(agentID(q), this.clock);
-      r.state = { ...r.state, promptId };
-      this.finish(r, "delivered");
-    } else this.finish(r, "delivered");
-    this.afterDelivery?.(a, q);
-  }
   private release() {
     for (const a of this.agents) {
       const id = agentID(a);
       if (!["idle", "done"].includes(a.status)) continue;
-      const wait = this.awaitsWorking.get(id);
-      if (wait !== undefined) {
-        if (this.clock - wait < 10000) continue;
-        this.awaitsWorking.delete(id);
-      }
       const queue = [...this.sends.values()].filter(
         (r) => r.state.state === "queued" && agentID(r.request) === id,
       );
@@ -1803,8 +1351,7 @@ export class MockHub {
           this.clock - (this.settled.get(id) ?? this.clock) < 2000
         )
           break;
-        this.decide(r, true);
-        if (this.awaitsWorking.has(id)) break;
+        this.decideBox(r, true);
       }
     }
   }
@@ -1983,7 +1530,6 @@ export interface MockControl {
   pageSnapshots(bytes: number): void;
   restartHub(): void;
   boxesOff(why: string): void;
-  setMachine(m: string, state: "up" | "connecting" | "down"): void;
   restartEmpty(): void;
   listAgain(): void;
   /** Changes a listed agent's record, as from elsewhere. */
@@ -1992,7 +1538,6 @@ export interface MockControl {
   setFile(path: string, file: FileContents, download?: string, downloadTTL?: number, content?: string, machine?: string): void;
   answerFiles(when: "now" | "late" | "never"): void;
   setFetch(handle: string, key: string, text: string): void;
-  startFreshConversation(kind: "claude" | "codex", prompt: string): void;
   holdPageReplies(type: HeldReply, hold: boolean): void;
   growTurn(m: string, key: string): void;
   append(m: string, key: string, text: string, from?: Extract<TranscriptEvent, { kind: "user" }>["from"]): void;
@@ -2001,25 +1546,14 @@ export interface MockControl {
   resetPage(m: string, key: string, reset?: { reason: string; joins?: true }): void;
   /** Changes how the long conversation of the "long-host" scenario answers. */
   setLong(control: LongControl): void;
-  inputFailure(reason?: Reason): void;
   setStatus(m: string, term: string, status: Status): void;
-  setConversation(m: string, term: string, key: string, liveness?: "live" | "exited" | "missing"): void;
+
   removeAgent(m: string, term: string): void;
   holdSendRequests(hold: boolean): void;
-  rejectHeldSend(text: string): boolean;
-  errorFor(re: string): void;
-  patchAsk(update: Partial<Ask> | null, m?: string, term?: string): void;
   online(value: boolean): void;
-  advance(): void;
   refuseWaiting(): void;
   refuseAnswers(reason: Reason): void;
   tick(ms: number): void;
-  stalePrompt(): void;
-  replaceAsk(): void;
-  raceAsk(): void;
-  typedAnswerFailure(reason?: Reason): void;
-  loseNextAnswer(): void;
-  holdAskResults(hold: boolean): void;
   inspect(): ReturnType<MockHub["inspect"]>;
   /** Sends agents and boxes exactly as given: what a newer hub than the app might say. */
   upsert(agents: object[], boxes: object[]): void;
@@ -2075,61 +1609,11 @@ declare global {
     __mockHub?: MockControl;
   }
 }
-const exactBashFixture: Pick<Ask, "input" | "tool" | "options" | "questions"> = {
-  tool: { name: "Bash", kind: "bash" },
-  input: {
-    command: ["set -euo pipefail", "go test ./auth/...", "go test ./login/...", "go test ./session/...",
-      "go test ./refresh/...", "go test ./devices/...", "go test ./config/...", "go test ./storage/...",
-      "go test ./server/...", "go test ./client/...", "git diff --check", "git diff --stat"].join("\n"),
-    description: "Run the authentication tests?", cwd: "~/src/api", timeoutMs: 600000,
-  },
-  options: [{ n: "allow", label: "Yes", role: "approve" }, { n: "deny", label: "No", role: "deny", reason: true }],
-};
-
-const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"> = {
-  tool: { name: "AskUserQuestion", kind: "question" },
-  input: {},
-  options: [],
-  questions: [
-    { header: "Generator", question: "Which site generator should the docs use?", multiSelect: false, options: [
-        { label: "Astro", description: "Islands, Markdown and MDX", preview: "// astro.config.mjs\nexport default {};" },
-        { label: "Hugo", description: "One binary", preview: "# hugo.toml\nbaseURL = '/'" },
-    ] },
-    { header: "Extras", question: "Which extras should the first version have?", multiSelect: true, options: [
-        { label: "Search", description: "A static index" }, { label: "Dark mode" }, { label: "Versioned docs" },
-    ] },
-  ],
-};
-
 export async function createMockTransport(): Promise<Transport> {
   const params = new URLSearchParams(location.search);
   const scenario = params.get("scenario");
-  const fixtures = await loadFixtures(scenario === "long" || scenario === "host-long");
+  const fixtures = await loadFixtures(scenario === "host-long");
   if (boxPreview) Object.assign(fixtures, boxFixtures(fixtures));
-  const agents = fixtures.agents.agents;
-  if (scenario === "long" && fixtures.long) {
-    const agent = agents.find((a) => a.m === "local" && a.term === "claude");
-    if (agent) agent.conv = { key: fixtures.long.key, liveness: "live" };
-  }
-  if (scenario === "unknown-harness") {
-    const agent = agents.find((a) => a.m === "devbox" && a.term === "question");
-    if (agent) Object.assign(agent, { kind: "example", harnessName: "Example harness" });
-  }
-  const capabilities = params.get("capabilities");
-  const question = agents.find((a) => a.m === "devbox" && a.term === "question");
-  if (question) {
-    if (capabilities === "missing") delete question.capabilities;
-    if (capabilities === "no-typed-answers" && question.capabilities)
-      question.capabilities.typedAnswers = false;
-  }
-  if (scenario === "agy") {
-    const agent = agents.find((a) => a.m === "local" && a.term === "claude");
-    if (agent) {
-      Object.assign(agent, antigravity);
-      agent.agyMode = "plain";
-      delete agent.conv;
-    }
-  }
   const hub = new MockHub(fixtures);
   if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
   const scroll = scenario === "scroll" || scenario?.startsWith("scroll-");
@@ -2140,37 +1624,21 @@ export async function createMockTransport(): Promise<Transport> {
     if (scenario === "host-midturn") hub.pageRows = 2;
   }
   hub.restoreSent();
-  if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
-    hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
-  if (scenario === "exact-bash") {
-    const input = exactBashFixture.input!;
-    hub.patchAsk({ ...exactBashFixture, input: { ...input, command: input.command!.split("\n").slice(0, 8).join("\n") },
-      source: "hook", state: "pending", inputSha: "a".repeat(64), lines: 12, more: true, hold: { until: Date.now() + 600000 } });
-  }
-  if (scenario === "exact-question") {
-    hub.patchAsk({ ...exactQuestionFixture, questions: exactQuestionFixture.questions!.map((q) =>
-      ({ ...q, options: q.options.map(({ label, description }) => ({ label, ...(description ? { description } : {}) })) })),
-      source: "hook", state: "pending", inputSha: "b".repeat(64), more: true, hold: { until: Date.now() + 3600000 } }, "devbox", "question");
-  }
   if (boxPreview) simulateBoxes(hub);
   if (scenario === "scroll-growing") hub.setStatus("box:host", "a-2-idle", "working");
-  if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;
   if (scenario === "fold-paged") hub.pageRows = 40;
   // An agent with a conversation that takes many pages to read back: the host's working one,
-  // or a terminal's.
   if (scenario === "long-host") {
     hub.boxes.load("host-mixed");
     hub.longConversation("box:host", "a-6-working");
   }
-  if (scenario === "long-terminal") hub.longConversation("local", "claude");
   window.__mockHub = {
     failNextBox: (failure) => hub.boxes.failNext(failure),
     pageSnapshots: (bytes) => (hub.pageBytes = bytes),
     restartHub: () => hub.restart(),
     boxesOff: (why) => { hub.boxes.off = why; hub.restart(); },
-    setMachine: (m, state) => hub.setMachine(m, state),
     restartEmpty: () => hub.restartEmpty(),
     listAgain: () => hub.listAgain(),
     patchAgent: (m, term, patch) => hub.patchAgent(m, term, patch),
@@ -2178,7 +1646,6 @@ export async function createMockTransport(): Promise<Transport> {
     setFile: (path, file, download, downloadTTL, content, machine) => hub.setFile(path, file, download, downloadTTL, content, machine),
     answerFiles: (when) => hub.answerFiles(when),
     setFetch: (handle, key, text) => hub.setFetch(handle, key, text),
-    startFreshConversation: (kind, prompt) => hub.startFreshConversation(kind, prompt),
     holdPageReplies: (type, hold) => hub.holdPageReplies(type, hold),
     growTurn: (m, key) => hub.growTurn(m, key),
     append: (m, key, text, from) => {
@@ -2188,25 +1655,14 @@ export async function createMockTransport(): Promise<Transport> {
     appendEvents: (m, key, events) => hub.appendEvents(m, key, events),
     resetPage: (m, key, reset) => hub.resetPage(m, key, reset),
     setLong: (control) => hub.setLong(control),
-    inputFailure: reason => hub.inputFailure(reason),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),
-    setConversation: (m, term, key, liveness) => hub.setConversation(m, term, key, liveness),
+
     removeAgent: (m, term) => hub.removeAgent(m, term),
     holdSendRequests: hold => hub.holdSendRequests(hold),
-    rejectHeldSend: text => hub.rejectHeldSend(text),
-    errorFor: re => hub.errorFor(re),
-    patchAsk: (update, m, term) => hub.patchAsk(update, m, term),
     online: (v) => hub.online(v),
-    advance: () => hub.advance(),
     refuseWaiting: () => hub.refuseWaiting(),
     refuseAnswers: (reason) => hub.refuseAnswers(reason),
     tick: (ms) => hub.tick(ms),
-    stalePrompt: () => hub.stalePrompt(),
-    replaceAsk: () => hub.replaceAsk(),
-    raceAsk: () => hub.raceAsk(),
-    typedAnswerFailure: (reason) => hub.typedAnswerFailure(reason),
-    loseNextAnswer: () => hub.loseNextAnswer(),
-    holdAskResults: (hold) => hub.holdAskResults(hold),
     inspect: () => hub.inspect(),
     upsert: (agents, boxes) => hub.upsert(agents as Agent[], boxes as Box[]),
     offerHarnesses: (list) => {

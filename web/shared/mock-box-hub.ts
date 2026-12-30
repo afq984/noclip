@@ -3,7 +3,7 @@ import { boxStatus, startsItself } from "./box-status.ts";
 import { boxLimits, encodedBytes, shownQuestions } from "./box-budget.ts";
 import type {
   Agent, AgentCommand, AskQuestion, Box, BoxHarness, BoxQuestion, BoxReason, ClientMessage, ElsewhereWords, ErrorCode, HubMessage, ModelChoice, Reason,
-  Send,
+  BoxSend,
 } from "./protocol.ts";
 import { shownFolder } from "./mock-folders.ts";
 
@@ -568,7 +568,7 @@ export class MockBoxes {
     this.host.changed(a);
   }
   /** Why a box agent can't take this input, for good or for now. */
-  refusal(a: Agent, q: Send): Reason | undefined {
+  refusal(a: Agent, q: BoxSend): Reason | undefined {
     const box = this.boxes.find((b) => b.box === a.box?.box);
     const state = a.driver?.state ?? "live";
     if (state !== "live" && state !== "initializing" && state !== "starting") return "agent_gone";
@@ -581,7 +581,7 @@ export class MockBoxes {
     return;
   }
   /** The passing refusals: nothing is saved for these. */
-  notNow(a: Agent | undefined, q: Send, full: boolean): ErrorCode | undefined {
+  notNow(a: Agent | undefined, q: BoxSend, full: boolean): ErrorCode | undefined {
     const why = a && this.refusal(a, q);
     if (why === "box_unavailable" || why === "agent_starting") return why;
     if (why) return;
@@ -747,7 +747,7 @@ export class MockBoxes {
   refusedFiles: (blocks: { blob: string }[]) => "not_supported" | "file_gone" | "too_large" | undefined =
     () => "not_supported";
   /** Why a message a start brought is refused when the start failed: it never reached the agent. */
-  unwritten(a: Agent, q: Send) {
+  unwritten(a: Agent, q: BoxSend) {
     return a.driver?.state === "failed" && this.firsts.has(q.rid);
   }
   private refusedFolder(folder = ""): BoxReply | undefined {

@@ -28,11 +28,10 @@ type Line = [kind: "user" | "text" | "edit", text: string];
 const sites = [["Astro", "Islands, Markdown and MDX"], ["Hugo", "One binary, fast builds"]] as const;
 
 export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
-  const find = (term: string) => f.agents.agents.find((a) => a.term === term)!;
-  const claude = find("claude"),
-    codex = find("codex");
+  const claude = { kind: "claude", harnessName: "Claude" },
+    codex = { kind: "codex", harnessName: "Codex" };
   const pages: Page[] = [];
-  const agent = (box: keyof typeof boxIDs, name: string, harness: Agent, status: Agent["status"],
+  const agent = (box: keyof typeof boxIDs, name: string, harness: Pick<Agent, "kind" | "harnessName">, status: Agent["status"],
     line2: string, lines: Line[], extra: Partial<Agent> = {}): Agent => {
     const term = `${box}-${name}`,
       key = `${harness.kind}/${term}`;
@@ -44,7 +43,7 @@ export function boxFixtures(f: Fixtures): Pick<Fixtures, "agents" | "pages"> {
     });
     pages.push({ ...f.claude, m: boxMachine(boxIDs[box]), key, stream: { ...f.claude.stream, key }, events });
     return {
-      ...harness, m: boxMachine(boxIDs[box]), term, name, box: { box: boxIDs[box], agent: term }, status, since: now - 3 * min,
+      ...harness, queued: 0, completionSeq: 1, stale: false, asOf: now, m: boxMachine(boxIDs[box]), term, name, box: { box: boxIDs[box], agent: term }, status, since: now - 3 * min,
       driver: { state: "live", run: `j-${term}` }, ...(status === "idle" ? {} : { turn: `t-${term}` }),
       cwd: `~/src/${box}`, conv: { key, liveness: "live" }, sessionId: term,
       line2: { src: status === "working" ? "step" : "reply", text: line2 }, ...extra,
