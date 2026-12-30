@@ -81,8 +81,7 @@ function watch() {
 
 function start(event: PointerEvent) {
   const target = event.target as Element;
-  // The key pad is one control: its keys are pressed in quick turn, close to their edges.
-  const on = target.closest?.(".keypad") ?? target.closest?.(controls) ?? null;
+  const on = target.closest?.(controls) ?? null;
   const at = performance.now();
   const x = event.clientX - pan().x;
   const y = event.clientY - pan().y;

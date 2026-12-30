@@ -144,11 +144,8 @@ function pendingView(p: Pending, model: HubStore) {
             ${p.oldDevice === "queued" ? "May still be waiting at the hub: this device was paired again. Sending again could send it twice." : p.oldDevice ? "May not have arrived: this device was paired again. Check the screen before sending again." : reason === "conversation_moved" ? "Not sent: A new prompt arrived from another device." : recoveryText(result)}
             ${
               result.outcome === "unknown" || result.outcome === "unconfirmed"
-                ? html` <button @click=${() => model.setView("screen")}>
-                      Check screen
-                    </button>
-                    ${result.outcome === "unknown" && p.request.kind === "text" ? html`<button ?disabled=${!model.online} @click=${() => model.checkDelivery(p)}>Check delivery</button>` : nothing}
-                    ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
+                ? html` ${result.outcome === "unknown" && p.request.kind === "text" ? html`<button ?disabled=${!model.online} @click=${() => model.checkDelivery(p)}>Check delivery</button>` : nothing}
+                  ${p.request.kind === "text" ? html`<button data-testid="send-again" ?disabled=${!canSendAgain(result) || !model.online} @click=${() => model.resend(p, window.confirm("It may already be there. Send again?"))}>Send again</button>` : nothing}`
                 : nothing
             }
             ${reason === "conversation_moved" ? html`<button data-testid="send-anyway" data-once @click=${() => model.retry(p)}>Send anyway</button>` : nothing}

@@ -9,7 +9,6 @@ import { deskWidth, type FileSelection } from "./file-view.ts";
 import "./pane-divider.ts";
 import "./files-view.ts";
 import type { Agent, Box, HistoryRow, Machine } from "../shared/protocol.ts";
-import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
 import {
@@ -92,7 +91,7 @@ import {
 import { customElement, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { icon } from "./icons.ts";
-import type { Key, TranscriptEvent } from "../shared/protocol.ts";
+import type { TranscriptEvent } from "../shared/protocol.ts";
 import { consumePushOpen } from "../client/index.ts";
 import { Connection } from "./connection.ts";
 import "./pairing.ts";
@@ -103,7 +102,6 @@ import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
 import { awayLine } from "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
-import { inputNotice } from "./input-notice.ts";
 import { HubAsk } from "./ask.ts";
 import {
   backgroundCounts,
@@ -163,7 +161,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** The draft whose command menu Escape closed: it stays closed while it begins with "/". */
   @state() private accessor commandsOff = "";
   @state() accessor composerFocused = false;
-  @state() accessor dock: "keys" | "" = "";
   @state() accessor healthOpen = false;
   @state() accessor promptsOpen = false;
   /** What the menu has, as it opened: nothing comes, goes or moves in it under a finger. A row
@@ -189,7 +186,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor newBox = false;
   /** Why the last Reload did nothing, where it's said beside what was pressed. */
   @state() private accessor reloadFailed = "";
-  @state() accessor ctrlArmed = false;
   @state() accessor query = "";
   @state() private accessor dragFiles = false;
   @state() private accessor media: MediaSelection | undefined;
@@ -268,7 +264,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (field && field.clientWidth !== this.composerWidth)
       this.resizeComposer(field);
   });
-  private ctrlTimer: ReturnType<typeof setTimeout> | undefined;
   protected createRenderRoot() {
     return this;
   }
@@ -308,7 +303,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.connection.dispose();
     this.resets?.close();
     navigator.serviceWorker?.removeEventListener("message", this.pushOpen);
-    clearTimeout(this.ctrlTimer);
     window.removeEventListener("pagehide", this.saveDrafts);
     window.removeEventListener("keydown", this.keyboard);
     window.removeEventListener("resize", this.placeMenu);
@@ -369,12 +363,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         return;
       e.preventDefault();
       this.leavePage();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === ".") {
-      e.preventDefault();
-      this.dock = "";
-      this.hub.setView(this.hub.view === "screen" ? "transcript" : "screen");
       return;
     }
     if (
@@ -474,9 +462,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         "[data-testid=composer-input]",
       );
     if (a && `${a.m}/${a.term}` === this.cursorFor) {
-      // A card's options are picked by their keys, and at a terminal agent of unknown status
-      // the field opens Screen: neither is for the cursor to decide.
-      if (!a.ask && (a.box || a.status !== "unknown")) {
+      if (!a.ask) {
         if (!field) return;
         // Not from where the reader has gone meanwhile.
         const at = document.activeElement;
@@ -496,8 +482,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
   }
   private navigate(path: string) {
-    this.dock = "";
-    this.hub.terminalInput = false;
     this.composerFocused = false;
     this.feedbackPlaceholder = false;
     this.promptsOpen = false;
@@ -601,10 +585,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     ].find((el) => el?.checkVisibility());
     target?.focus();
   }
-  private toggleDock() {
-    this.dock = this.dock === "keys" ? "" : "keys";
-    this.hub.terminalInput = this.dock === "keys";
-  }
   private entryVersion = -1;
   private stopHadFocus = false;
   /** Whose field, and what's in it. */
@@ -655,8 +635,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
     if (this.entryVersion !== this.hub.entryVersion) {
       this.entryVersion = this.hub.entryVersion;
-      this.dock = "";
-      this.hub.terminalInput = false;
       this.composerFocused = false;
       this.feedbackPlaceholder = false;
       // What lies over a screen goes with it, by the browser's Back too.
@@ -670,10 +648,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.newBox = false;
       this.media = undefined;
     }
-    if (this.hub.view !== "screen") {
-      this.dock = "";
-      this.hub.terminalInput = false;
-    }
   }
   private resizeComposer(field: HTMLTextAreaElement) {
     field.style.overflowY = "hidden";
@@ -684,21 +658,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.composerField = field;
     this.composerValue = field.value;
     this.composerWidth = field.clientWidth;
-  }
-  private key(key: Key, label: string) {
-    if (key === "ctrl+c") {
-      if (this.ctrlArmed) {
-        this.ctrlArmed = false;
-        clearTimeout(this.ctrlTimer);
-      } else {
-        this.ctrlArmed = true;
-        this.ctrlTimer = setTimeout(() => {
-          this.ctrlArmed = false;
-        }, 2000);
-        return;
-      }
-    }
-    this.hub.keypress(key, "keys", key === "ctrl+c" ? "^C" : label);
   }
   private dragEnter(event: DragEvent) {
     if (
@@ -947,13 +906,13 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
     const m = this.hub,
-      away = m.view === "transcript" && m.page ? m.away() : undefined;
+      away = m.page ? m.away() : undefined;
     if (away)
       return html`<p class="skeleton away-note">
         ${awayLine(away, " · showing a saved copy")}
       </p>`;
     // A box is no machine: what says that its page is old is the hub's refusal.
-    return m.view === "transcript" && m.page && m.refusal
+    return m.page && m.refusal
       ? html`<p class="skeleton away-note" role="status">
           ${m.refusal.replace(/\.$/, "")} · showing a saved copy
         </p>`
@@ -1068,12 +1027,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           stoppableAgent(m, a) ? () => this.stopAndResume(a) : undefined,
         )}
         <hub-ask
-          ?hidden=${this.dock === "keys"}
-          @open-keys=${() => {
-            m.setView("screen");
-            this.dock = "keys";
-            m.terminalInput = true;
-          }}
           .model=${m}
           .composerFocused=${this.composerFocused}
           @answer-feedback=${() => {
@@ -1131,43 +1084,6 @@ export class HubApp extends SignalWatcher(LitElement) {
                     }
                   </div>`
                 : nothing
-        }
-        ${
-          this.dock === "keys"
-            ? html`${inputNotice(m, "keys")}
-                <div class="keypad" id="keypad" role="group" aria-label="Keys">
-                  ${(
-                    [
-                      ["Escape", "Esc"],
-                      ["Tab", "Tab"],
-                      ["shift+tab", "⇧Tab"],
-                      ["Backspace", "⌫"],
-                      ["ctrl+c", this.ctrlArmed ? "Tap ^C again" : "^C"],
-                      ["1", "1"],
-                      ["2", "2"],
-                      ["3", "3"],
-                      ["Up", "↑"],
-                      ["", ""],
-                      ["Enter", "Enter"],
-                      ["", ""],
-                      ["Left", "←"],
-                      ["Down", "↓"],
-                      ["Right", "→"],
-                    ] as [Key | "", string][]
-                  ).map(([key, label]) => {
-                    if (!key) return html`<span aria-hidden="true"></span>`;
-                    const interrupt = key === "Escape" || key === "ctrl+c";
-                    return html`<button
-                      data-once
-                      ?disabled=${!m.online || m.askLocked || (interrupt ? m.interruptPending : a.ask?.state === "unknown")}
-                      @click=${() => this.key(key, label)}
-                    >
-                      ${label}
-                    </button>`;
-                  })}
-                  ${!m.online ? html`<small>Keys need a live connection</small>` : nothing}
-                </div>`
-            : nothing
         }
         ${fileNotice ? html`<p class="start-why" role="status">${fileNotice}</p>` : nothing}
         ${line?.show === "resume" && line.above ? refusalNote(line.above) : nothing}
@@ -1237,7 +1153,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             aria-autocomplete=${a.box ? "list" : "none"}
@@ -1258,7 +1174,6 @@ export class HubApp extends SignalWatcher(LitElement) {
               this.composerFocused = true;
               if (matchMedia("(pointer: coarse)").matches)
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
-              if (a.status === "unknown") m.setView("screen");
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (rows.length && this.commandKey(e, rows, marked, pick)) return;
@@ -1363,15 +1278,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ${
               stopping
                 ? html`<span class="spinner"></span>`
-                : icon(
-                    turn
-                      ? "stop"
-                      : sendLabel === "Type"
-                        ? "term"
-                        : sendLabel === "Hold"
-                          ? "hold"
-                          : "send",
-                  )
+                : icon(turn ? "stop" : sendLabel === "Hold" ? "hold" : "send")
             }<span class="sr-only">${turn ? "Stop" : sendLabel}</span>
           </button>
           ${
@@ -1506,44 +1413,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             >${a ? this.headerStatus(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
           >
         </div>
-        <div
-          class="segmented"
-          role="group"
-          aria-label="View"
-          ?hidden=${!!box || !a}
-        >
-          <button
-            data-testid="view-transcript-desktop"
-            aria-pressed=${m.view === "transcript"}
-            @click=${() => {
-              this.dock = "";
-              m.setView("transcript");
-            }}
-          >
-            Transcript
-          </button>
-          <button
-            data-testid="view-screen-desktop"
-            aria-pressed=${m.view === "screen"}
-            @click=${() => m.setView("screen")}
-          >
-            Screen
-          </button>
-        </div>
-        <button
-          class="btn view-toggle"
-          ?hidden=${!!box || !a}
-          data-testid="view-screen"
-          aria-label="Screen"
-          title="Screen"
-          aria-pressed=${m.view === "screen"}
-          @click=${() => {
-            this.dock = "";
-            m.setView(m.view === "screen" ? "transcript" : "screen");
-          }}
-        >
-          ${icon("term")}
-        </button>
         <button
           class="icon-btn"
           aria-label="More"
@@ -1571,11 +1440,7 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${this.strip()}
       <div class="conversation-body">
         ${this.dragFiles ? this.dropArea() : nothing}
-        <hub-transcript
-          ?hidden=${m.view !== "transcript"}
-          .model=${m}
-        ></hub-transcript
-        >${m.view === "screen" ? html`<hub-screen .model=${m} .keysOpen=${this.dock === "keys"} .toggleKeys=${() => this.toggleDock()}></hub-screen>` : nothing}
+        <hub-transcript .model=${m}></hub-transcript>
       </div>
       ${this.copyNote()}
       ${
@@ -1587,12 +1452,6 @@ export class HubApp extends SignalWatcher(LitElement) {
               ? this.continueDock()
               : html`<div class="ended">
                   <hub-ask
-                    ?hidden=${this.dock === "keys"}
-                    @open-keys=${() => {
-                      m.setView("screen");
-                      this.dock = "keys";
-                      m.terminalInput = true;
-                    }}
                     .model=${m}
                     .composerFocused=${this.composerFocused}
                     @answer-feedback=${() => {
@@ -1852,17 +1711,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.querySelector<HubTranscript>("hub-transcript")?.scrollAt(
         was.at + log.getBoundingClientRect().top - was.top,
       );
-    // Its agent ended while the screen was up: nothing is there to show, and no toggle back.
-    const hub = this.hub;
-    if (
-      hub.view === "screen" &&
-      hub.ready &&
-      !hub.agent &&
-      /^\/[ac]\//.test(hub.route)
-    ) {
-      hub.setView("transcript");
-      this.requestUpdate();
-    }
     const turn =
       this.querySelector<HTMLElement>("[data-testid=composer-stop]")?.dataset
         .turn ?? "";
@@ -1975,8 +1823,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       ${away.map((x) => {
         const all = rows.every((row) => row.m !== x.m || !row.open);
         const which = all ? "these" : "the greyed ones";
-        // This computer isn't named, and someone who doesn't use herdr would know nothing to do
-        // with its name.
         return html`<p class="history-away" role="status">
           ${
             x.m === "local"

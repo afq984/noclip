@@ -1517,56 +1517,6 @@ hub-new-agent {
 .conv-title .meta .mark--ended {
   height: 2px;
 }
-.segmented {
-  display: none;
-  padding: var(--space-0);
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-}
-.segmented button {
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-medium);
-  color: var(--text-muted);
-}
-.segmented button[aria-pressed="true"] {
-  background: var(--bg-content);
-  color: var(--text);
-  box-shadow: var(--shadow-1);
-}
-.view-toggle {
-  width: var(--target);
-  padding: 0;
-  border: 0;
-  color: var(--text-muted);
-}
-.view-toggle[aria-pressed="true"] {
-  background: var(--bg-selected);
-  color: var(--accent-text);
-}
-@media (min-width: 900px) {
-  .segmented {
-    display: inline-flex;
-  }
-  .view-toggle {
-    display: none;
-  }
-}
-@media (pointer: fine) {
-  .segmented button {
-    min-height: var(--control-sm);
-  }
-}
-@media (pointer: coarse) {
-  .segmented button {
-    min-height: var(--target);
-  }
-}
 /* A standing condition sits under the header on a solid ground, over the top of the conversation
    body, which gives up that much room (`.strip + .conversation-body`). */
 .strip {
@@ -2615,9 +2565,6 @@ hub-ask:has(> .ask[data-collapsed="false"]:not([data-state="changed"])) {
     border-bottom: 1px solid var(--border);
   }
 }
-/* When the conversation runs short, only the Ask card gives way: the dock shrinks to what is
-   left after the Screen's footer and one terminal line and the composer at its actual height,
-   and the card scrolls inside that. */
 .conversation-dock,
 .dock-inner,
 .dock-inner > hub-ask {
@@ -2656,14 +2603,6 @@ hub-ask > .ask[data-collapsed="false"] {
 }
 .dock-inner > hub-ask:has(> .ask[data-collapsed="false"]) {
   min-height: calc(2 * var(--target) + var(--space-5) + var(--space-2));
-}
-.conversation:has(hub-screen) .conversation-body {
-  min-height: min-content;
-}
-/* The terminal claims one line at least, not its whole frame, so the Ask card can have the rest. */
-.screen-view .terminal-scroll {
-  contain: size;
-  min-height: calc(16px + 2 * var(--space-3) + 2px);
 }
 /* Too short for the pinned head, an option and the pinned actions: the head scrolls away. */
 .ask[data-tight="true"] .ask-head {
@@ -3183,19 +3122,6 @@ hub-ask > .ask[data-collapsed="false"] {
   }
 }
 
-.keypad {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: var(--space-1);
-  padding: var(--space-3) 0 var(--space-1);
-}
-.keypad button {
-  min-height: var(--target);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-content);
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
-}
 /* The composer is T3 Code's card: the field on top, attach and a round Send below. */
 /* What a tap on "Continue here" starts, said before it, or why one was refused. */
 .continue-note {
@@ -3807,56 +3733,6 @@ hub-ask > .ask[data-collapsed="false"] {
   color: var(--danger);
 }
 
-/* ---------- screen view: replaces the transcript in the conversation pane, at every width ---------- */
-.screen-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-app);
-}
-.strip + .screen-view {
-  padding-top: var(--target);
-} /* a strip may cover transcript text, never terminal rows */
-.term {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  margin: var(--space-3) var(--space-3) 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--bg-content);
-  border: 1px solid var(--border-subtle);
-  font: var(--text-sm) / var(--leading-sm) var(--font-mono);
-  white-space: pre;
-}
-.term .t1 {
-  font-weight: var(--weight-strong);
-  color: var(--accent-text);
-}
-.term .t2 {
-  color: var(--attention);
-}
-.screen-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.screen-foot .btn {
-  min-height: var(--target);
-  padding: 0 var(--space-3);
-  font-size: var(--text-sm);
-}
-.screen-foot .keys-btn[aria-pressed="true"] {
-  background: var(--bg-selected);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
-}
-
 /* ---------- empty and error states ---------- */
 .empty {
   margin: auto;
@@ -4445,74 +4321,6 @@ hub-transcript::after {
     }
   }
 }
-hub-screen {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-}
-.screen-pane {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  background: var(--bg-app);
-}
-.terminal-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  margin: var(--space-3) var(--space-3) 0;
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-content);
-}
-/* Screen has its own zoom scale, strictly increasing and independent of UI and input sizes. */
-.terminal {
-  font: 12px / 16px var(--font-mono);
-  width: max-content;
-  min-width: 100%;
-}
-.terminal--zoom-0 {
-  font-size: 11px;
-  line-height: 16px;
-}
-.terminal--zoom-2 {
-  font-size: 13px;
-  line-height: 18px;
-}
-.terminal--zoom-3 {
-  font-size: 14px;
-  line-height: 20px;
-}
-.terminal--zoom-4 {
-  font-size: 16px;
-  line-height: 22px;
-}
-.terminal--zoom-5 {
-  font-size: 18px;
-  line-height: 24px;
-}
-.terminal-line {
-  white-space: pre;
-  min-height: 1lh;
-}
-.screen-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
-}
-.screen-controls small {
-  flex: 1;
-  color: var(--text-muted);
-}
-.screen-controls button {
-  font-size: var(--text-sm);
-}
-/* The body's viewport starts below the strip, for the transcript and the Screen alike. */
 .strip + .conversation-body {
   padding-top: var(--target);
 }
@@ -5272,14 +5080,6 @@ hub-event:has([data-kind="agent-notice"])
   line-height: var(--leading-sm);
   padding: var(--space-2) 0;
   color: var(--text-muted);
-}
-.screen-foot > small {
-  flex: 1;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-}
-.screen-foot > .btn {
-  min-width: var(--target);
 }
 .composer .send:disabled {
   background: var(--bg-active);

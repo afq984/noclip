@@ -174,11 +174,7 @@ export class Connection {
         this.raw.onHealth((h) => {
           this.healthState.set(h);
           this.store.rtt = Math.round(h.rtt ?? 0);
-          const slow = (h.median ?? 0) > 800;
-          if (slow !== this.store.slow) {
-            this.store.slow = slow;
-            this.store.setScreenRate();
-          }
+          this.store.slow = (h.median ?? 0) > 800;
           clearTimeout(this.grace);
           if (h.state === "connecting" || h.state === "reconnecting")
             this.grace = setTimeout(() => this.graceState.set(true), 1000);

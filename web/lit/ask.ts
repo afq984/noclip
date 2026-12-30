@@ -1569,9 +1569,16 @@ export class HubAsk extends SignalWatcher(LitElement) {
                       ? nothing
                       : a?.box
                         ? nothing
-                        : html` ${m.view !== "screen" ? html`<button class="btn btn-quiet" aria-label="Show screen" @click=${() => m.setView("screen")}>Screen</button>` : nothing}
-                          ${!unknown && ask.footerKeys?.includes("Escape") ? html`<button class="btn btn-quiet" aria-label="Send Escape: cancel the prompt" ?disabled=${locked || !m.online || m.interruptPending} @click=${() => m.keypress("Escape", "ask")}>Esc</button>` : nothing}
-                          ${!unknown && !ask.parsed ? html`<button class="btn btn-quiet" aria-label="Keys: open the key pad on the screen" @click=${() => this.dispatchEvent(new CustomEvent("open-keys", { bubbles: true }))}>Keys</button>` : nothing}`
+                        : !unknown && ask.footerKeys?.includes("Escape")
+                          ? html`<button
+                              class="btn btn-quiet"
+                              aria-label="Send Escape: cancel the prompt"
+                              ?disabled=${locked || !m.online || m.interruptPending}
+                              @click=${() => m.keypress("Escape", "ask")}
+                            >
+                              Esc
+                            </button>`
+                          : nothing
                 }
                 <span class="spacer"></span>
                 ${ask.hold && !unknown && state !== "sending" && state !== "held" ? html`<button class="btn btn-quiet ask-release" data-testid="ask-release" ?disabled=${!m.online || locked} @click=${() => void this.release(ask)}>Answer at the terminal</button>` : nothing}

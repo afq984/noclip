@@ -4,7 +4,6 @@ import type {
   Box,
   Device,
   Diff,
-  Frame,
   HistoryRow,
   HubMessage,
   Machine,
@@ -122,13 +121,6 @@ export class HubState {
   }
   set pages(value: ReturnType<typeof this._pages.get>) {
     this._pages.set(value);
-  }
-  private _frames = new Signal.State(new Map<string, Frame>());
-  get frames() {
-    return this._frames.get();
-  }
-  set frames(value: ReturnType<typeof this._frames.get>) {
-    this._frames.set(value);
   }
   private _drafts = new Signal.State<Record<string, string>>({});
   get drafts() {
@@ -272,13 +264,6 @@ export class HubState {
   get over() {
     return !!(this.file || this.change || this.files);
   }
-  private _terminalInput = new Signal.State(false);
-  get terminalInput() {
-    return this._terminalInput.get();
-  }
-  set terminalInput(value: boolean) {
-    this._terminalInput.set(value);
-  }
   private _fetched = new Signal.State(
     new Map<
       string,
@@ -299,18 +284,6 @@ export class HubState {
   }
   set route(value: string) {
     this._route.set(value);
-  }
-  private _view = new Signal.State<"transcript" | "screen">(
-    typeof location !== "undefined" &&
-      new URLSearchParams(location.search).get("view") === "screen"
-      ? "screen"
-      : "transcript",
-  );
-  get view() {
-    return this._view.get();
-  }
-  set view(value: "transcript" | "screen") {
-    this._view.set(value);
   }
   private _online = new Signal.State<boolean>(false);
   get online() {

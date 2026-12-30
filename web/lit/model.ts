@@ -64,7 +64,6 @@ import type {
   Device,
   Diff,
   EventID,
-  Frame,
   HistoryRow,
   HubMessage,
   Key,
@@ -576,7 +575,6 @@ export class HubStore extends HubState {
   /** The conv.open requests still unanswered. The app sends them on its own, and the page says why
    * one can't load, so a machine out of reach raises no banner for them. */
   private opening = new Set<string>();
-  private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
   private pop = () => {
@@ -596,10 +594,6 @@ export class HubStore extends HubState {
     this.returnOrigin = this.listOrigin;
     this.listOrigin = originOf(history.state);
     this.route = location.pathname;
-    this.view =
-      new URLSearchParams(location.search).get("view") === "screen"
-        ? "screen"
-        : "transcript";
     this.openRoute();
   };
   private visibility = () => {
@@ -610,7 +604,7 @@ export class HubStore extends HubState {
       // What finished while the app was away is on screen now.
       this.seeResults();
     }
-    this.syncScreen();
+    this.sendPresence();
   };
   /** Pages with text the device's copy hasn't got yet. */
   private unsaved = new Map<string, Page>();
@@ -691,9 +685,6 @@ export class HubStore extends HubState {
       ? this.agentStart.words
       : (this.drafts[this.draftKey] ?? "");
   }
-  get frame() {
-    return this.agent ? this.frames.get(identity(this.agent)) : undefined;
-  }
   get sends() {
     return this.pending.filter(
       (p) =>
@@ -714,17 +705,13 @@ export class HubStore extends HubState {
       ? "Hold"
       : this.agent?.ask
         ? "Queue"
-        : // A box agent has no terminal to type into.
-          (this.agent?.status === "unknown" && !this.agent.box) ||
-            this.terminalInput
-          ? "Type"
-          : this.agent?.status === "working" ||
-              (this.agent?.status === "blocked" && !endedAsking(this.agent)) ||
-              // A starting box agent takes a message, which waits until it's ready.
-              this.agent?.driver?.state === "starting" ||
-              this.agent?.driver?.state === "initializing"
-            ? "Queue"
-            : "Send";
+        : this.agent?.status === "working" ||
+            (this.agent?.status === "blocked" && !endedAsking(this.agent)) ||
+            // A starting box agent takes a message, which waits until it's ready.
+            this.agent?.driver?.state === "starting" ||
+            this.agent?.driver?.state === "initializing"
+          ? "Queue"
+          : "Send";
   }
   listen() {
     if (typeof window !== "undefined") {
@@ -773,7 +760,6 @@ export class HubStore extends HubState {
     this.boxSends.stop();
     this.boxAnswers.stop();
     this.boxFiles.stop();
-    this.stopScreen();
     this.disconnectReads();
     this.push.dispose();
     for (const fn of this.cleanup) fn();
@@ -892,7 +878,6 @@ export class HubStore extends HubState {
         this.online = online;
         if (!online) {
           this.authenticated = false;
-          this.screenAgent = undefined;
           this.opened = undefined;
           this.opening.clear();
           this.readHistory(undefined);
@@ -1464,24 +1449,6 @@ export class HubStore extends HubState {
         this.boxStops.receive(m);
         this.boxAnswers.receive(this, m);
         break;
-      case "screen.frame":
-        this.frames = new Map(this.frames).set(identity(m), m);
-        break;
-      case "screen.diff": {
-        const frame = this.frames.get(identity(m));
-        if (frame?.rev === m.base) {
-          const lines = [...frame.lines];
-          for (const [row, runs] of m.set) lines[row] = runs;
-          this.frames = new Map(this.frames).set(identity(m), { ...m, lines });
-        } else
-          this.send({
-            t: "screen.refresh",
-            id: this.id(),
-            m: m.m,
-            term: m.term,
-          });
-        break;
-      }
       case "conv.text": {
         const request = this.fetching.get(m.re);
         if (request?.take) {
@@ -1839,7 +1806,6 @@ export class HubStore extends HubState {
       `${path}${query}`,
     );
     this.route = path;
-    this.view = "transcript";
     this.openRoute();
   }
   /** The list row the current history entry's agent was opened from. It is kept in the entry,
@@ -1940,10 +1906,6 @@ export class HubStore extends HubState {
   openRoute() {
     // The conversation that was open may be left here.
     this.savePages();
-    if (this.agent?.box && super.view === "screen") {
-      this.setView("transcript");
-      return;
-    }
     const m = this.deletedBox ? undefined : this.machine;
     const key = this.agent?.transcript === false ? undefined : this.key;
     if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
@@ -1972,59 +1934,17 @@ export class HubStore extends HubState {
       this.send({ t: "rules.get", id: this.id() });
       this.send({ t: "devices.list", id: this.id() });
     }
-    this.syncScreen();
+    this.sendPresence();
   }
-  // A box agent has no terminal screen: its view is always the transcript,
-  // whatever the URL, a shortcut or history asked for.
-  override get view() {
-    return this.agent?.box ? "transcript" : super.view;
-  }
-  override set view(value: "transcript" | "screen") {
-    super.view = value;
-  }
-  setView(view: "transcript" | "screen") {
-    if (view === "screen" && this.agent?.box) view = "transcript";
-    this.view = view;
-    const query = new URLSearchParams(location.search);
-    if (view === "screen") query.set("view", "screen");
-    else query.delete("view");
-    history.replaceState(history.state, "", `${location.pathname}?${query}`);
-    this.openRoute();
-  }
-  private stopScreen() {
-    if (this.screenAgent)
-      this.send({
-        t: "screen.view",
-        m: this.screenAgent.m,
-        term: this.screenAgent.term,
-        on: false,
-        rate: "normal",
-      });
-    this.screenAgent = undefined;
-  }
-  private syncScreen() {
-    this.stopScreen();
+  private sendPresence() {
     const a = this.agent;
     const hidden = typeof document !== "undefined" && document.hidden;
-    if (a && this.online && this.view === "screen" && !hidden) {
-      this.screenAgent = a;
-      this.send({
-        t: "screen.view",
-        m: a.m,
-        term: a.term,
-        on: true,
-        rate: this.slow ? "slow" : "normal",
-      });
-    }
     this.send({
       t: "presence",
-      ...(a ? { m: a.m, term: a.term, view: this.view } : {}),
+      ...(a ? { m: a.m, term: a.term, view: "transcript" } : {}),
       visible: !hidden,
       active: !hidden,
     });
-  }
-  setScreenRate() {
-    this.syncScreen();
   }
   clearLocal() {
     this.signedIn = undefined;
@@ -2059,7 +1979,6 @@ export class HubStore extends HubState {
     this.boxFiles.reset();
     this.commands.reset();
     this.pages = new Map();
-    this.frames = new Map();
     this.ready = false;
     this.read = {};
     this.folded = {};
@@ -2405,40 +2324,18 @@ export class HubStore extends HubState {
         if (!preserveDraft) return this.clearSent(draftKey, text, a);
         return;
       }
-      let input: SendInput;
-      if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
-        if (!this.frame) {
-          this.setView("screen");
-          this.error = "Check the screen, then tap Type.";
-          return;
-        }
-        // The terminal takes one line at a time; keep the draft so it can be edited.
-        if (/[\r\n]/.test(text)) {
-          // Closing Keys only helps when it turns Type back into Send.
-          this.error =
-            this.terminalInput && a.status !== "unknown"
-              ? "Type sends one line. Remove the line breaks, or close Keys to send it as a message."
-              : "Type sends one line. Remove the line breaks.";
-          return;
-        }
-        input = {
-          kind: "raw",
-          aim: { stable: this.frame.stable },
-          payload: { text, submit: false },
-        };
-      } else
-        input = {
-          kind: "text",
-          aim: {
-            conv: this.key,
-            lastPrompt: lastPrompt(
-              this.page?.events ?? [],
-              this.page?.previousPrompt,
-            ),
-            dialog: a.ask?.id ?? null,
-          },
-          payload: { text },
-        };
+      const input: SendInput = {
+        kind: "text",
+        aim: {
+          conv: this.key,
+          lastPrompt: lastPrompt(
+            this.page?.events ?? [],
+            this.page?.previousPrompt,
+          ),
+          dialog: a.ask?.id ?? null,
+        },
+        payload: { text },
+      };
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
       // Capture the aim before the asynchronous durable write.
@@ -2798,13 +2695,11 @@ export class HubStore extends HubState {
         undefined,
         origin,
       );
-    } else if (a.ask?.state !== "unknown" && (a.ask || this.frame)) {
+    } else if (a.ask && a.ask.state !== "unknown") {
       return this.enqueue(
         {
           kind: "keys",
-          aim: a.ask
-            ? { dialog: a.ask.id, exact: a.ask.exact }
-            : { stable: this.frame!.stable },
+          aim: { dialog: a.ask.id, exact: a.ask.exact },
           payload: { keys: [key], count: 1 },
         },
         label,

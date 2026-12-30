@@ -179,7 +179,6 @@ function howItGoes(
   const command = commandOf(model.draft, list);
   const follows = commandHint(model.draft, list);
   if (follows) return follows;
-  if (model.sendLabel === "Type") return "types straight into the terminal";
   if (model.sendLabel !== "Queue")
     return endedAsking(a) && model.draft ? "Answers the question" : "";
   if (!a.box)
