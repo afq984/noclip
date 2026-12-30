@@ -615,3 +615,26 @@ func TestAgyMarkerRollback(t *testing.T) {
 	defer s.Close()
 	execSQL(t, s.DB, "SELECT 1 FROM agy_prompts")
 }
+
+func TestRetainNotificationsAndPairing(t *testing.T) {
+	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
+	now := time.Now()
+	s.Retention.Notifications = time.Hour
+	if _, err := s.DB.Exec("INSERT INTO pairing VALUES(1,x'01',?,5)", now.Add(-time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	for i, age := range []time.Duration{2 * time.Hour, time.Minute} {
+		if _, err := s.DB.Exec(`INSERT INTO notifications(machine,terminal,episode,kind,decided_at,result)
+ VALUES ('box:host','a',?,'finished',?,'sent')`, i, now.Add(-age).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Retain(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	var episodes string
+	var codes int
+	if err := s.DB.QueryRow("SELECT group_concat(episode), (SELECT count(*) FROM pairing) FROM notifications").Scan(&episodes, &codes); err != nil || episodes != "1" || codes != 0 {
+		t.Fatalf("episodes %q, pairing codes %d: %v", episodes, codes, err)
+	}
+}

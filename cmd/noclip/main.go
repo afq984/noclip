@@ -229,10 +229,6 @@ func readSettings(path string, c *settings) error {
 				c.ReminderDelay = time.Duration(n) * time.Second
 			case "delays.unreachable_s":
 				c.DownDelay = time.Duration(n) * time.Second
-			case "retention.sends_days":
-				c.Retention.Sends = time.Duration(min(n, 36500)) * 24 * time.Hour
-			case "retention.asks_days":
-				c.Retention.Asks = time.Duration(min(n, 36500)) * 24 * time.Hour
 			case "retention.notifications_days":
 				c.Retention.Notifications = time.Duration(min(n, 36500)) * 24 * time.Hour
 			default:
@@ -774,7 +770,6 @@ func retention(ctx context.Context, s *store.Store, files *uploads.Store, agentC
 			_ = files.Sweep(ctx)
 			s.Checkpoint()
 		case now := <-hourly.C:
-			_ = agentChannel.Retain(ctx)
 			s.Retain(ctx, now)
 		case <-daily.C:
 			s.DB.ExecContext(ctx, "PRAGMA optimize")

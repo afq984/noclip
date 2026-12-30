@@ -30,7 +30,7 @@ hub_bytes = 100000
 [delays]
 needs_you_s = 30
 [retention]
-sends_days = 7
+notifications_days = 7
 `
 	if e := os.WriteFile(path, []byte(data), 0600); e != nil {
 		t.Fatal(e)
@@ -39,7 +39,7 @@ sends_days = 7
 	if e := readSettings(path, &c); e != nil {
 		t.Fatal(e)
 	}
-	if c.Expiry != 24*time.Hour || c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Sends != 7*24*time.Hour {
+	if c.Expiry != 24*time.Hour || c.NeedsDelay != 30*time.Second || c.Limits.TextBytes != 1000 || c.Retention.Notifications != 7*24*time.Hour {
 		t.Fatal(c)
 	}
 	for _, bad := range []string{"[limits]\ntext_bytes = 20000", "[limits]\nqueue_expiry_hours = -1", "unrecognised = 1", "dev = true\ndev = false"} {

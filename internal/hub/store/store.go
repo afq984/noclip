@@ -21,10 +21,10 @@ import (
 //go:embed migrations/*.sql schema.sql
 var schema embed.FS
 
-type Retention struct{ Sends, Asks, Notifications time.Duration }
+type Retention struct{ Notifications time.Duration }
 
 func DefaultRetention() Retention {
-	return Retention{90 * 24 * time.Hour, 30 * 24 * time.Hour, 30 * 24 * time.Hour}
+	return Retention{Notifications: 30 * 24 * time.Hour}
 }
 
 type Store struct {
@@ -274,8 +274,6 @@ func (s *Store) Retain(ctx context.Context, now time.Time) error {
 			q   string
 			age time.Duration
 		}{
-			{"DELETE FROM asks WHERE closed_at < ?", s.Retention.Asks},
-			{"DELETE FROM sends WHERE state='done' AND finished_at < ? AND id NOT IN (SELECT spent_by FROM asks WHERE spent_by IS NOT NULL)", s.Retention.Sends},
 			{"DELETE FROM notifications WHERE decided_at < ?", s.Retention.Notifications},
 			{"DELETE FROM pairing WHERE expires_at < ?", 0},
 		} {
