@@ -767,15 +767,42 @@ test("a message that goes out as the agent moves on after a /clear leaves no cop
     await settle();
     assert.notEqual(model.key, from);
     assert.equal(model.draft, "next task");
+    const before = app.posted().length;
+    const repeated = model.compose();
+    await settle();
     if (typed !== model.draft) model.setDraft(typed);
     model.storage.update = update;
     for (const save of held) save();
-    await going;
+    await Promise.all([going, repeated]);
     await settle();
+    assert.equal(app.posted().length, before + 1);
     // What was written since is no copy.
     assert.equal(model.draft, typed === "next task" ? "" : typed);
   }
   assert.equal(app.posted().length, 2);
+});
+
+test("after the field clears the same words can go again while the empty draft is saving", async (t) => {
+  const app = await run(t, boxHub("working"));
+  const { model } = app;
+  model.setDraft("again");
+  const { set } = model.storage;
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  model.storage.set = async (key, value) => {
+    if (key === "drafts") await held;
+    return set(key, value);
+  };
+  const first = model.compose();
+  await settle();
+  assert.equal(model.draft, "");
+  model.setDraft("again");
+  const second = model.compose();
+  release();
+  await Promise.all([first, second]);
+  await settle();
+  assert.equal(new Set(app.posted().map((m) => m.rid)).size, 2);
+  assert.equal(model.draft, "");
 });
 
 test("a message the device can't save keeps its comments", async (t) => {

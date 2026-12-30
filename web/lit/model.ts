@@ -2469,161 +2469,174 @@ export class HubStore extends HubState {
     void this.flush();
     return p;
   }
+  // The field keeps its words until they are saved. Two presses before then must
+  // send them once, without blocking a different draft or another agent.
+  private submitting = new Set<string>();
   async compose(text = this.draft, resendOf?: string, preserveDraft = false) {
     const a = this.agent;
-    this.sendNoteState.set(undefined);
-    this.agentStops.quiet();
-    if (this.error === notSent(true) || this.error === notSent(false))
-      this.error = "";
-    if (a && this.chat.route) {
+    if (!a) return;
+    // The agent keeps its identity when /clear moves the draft.
+    const key = JSON.stringify([identity(a), text]);
+    if (this.submitting.has(key)) return;
+    this.submitting.add(key);
+    try {
+      this.sendNoteState.set(undefined);
+      this.agentStops.quiet();
+      if (this.error === notSent(true) || this.error === notSent(false))
+        this.error = "";
+      if (this.chat.route) {
+        if (new TextEncoder().encode(text).length > 16384) {
+          this.error = "Too long to send from here, max 16 KB";
+          return;
+        }
+        return this.chat.send(a, text, this.chat.chips);
+      }
+      // `/model` or `/effort` alone opens the picker, also while a question is open.
+      if (
+        !preserveDraft &&
+        text === this.draft &&
+        asksPicker(text) &&
+        takesModel(this, a)
+      ) {
+        this.picking.set(`${a.m}/${a.term}`);
+        return this.clearSent(this.draftKey, text);
+      }
+      // A message takes the agent's comments and, on Host, the draft's files. It can be only
+      // those. A command of the harness's takes neither.
+      const commands = this.commands.taken(this, a);
+      const whole =
+        a.box &&
+        !preserveDraft &&
+        text === this.draft &&
+        !goesAlone(text, commands);
+      // The line under the field says why.
+      if (
+        !preserveDraft &&
+        this.boxAnswers.mode(a, text) !== "answer" &&
+        commandTrouble(this, a, text)?.off
+      )
+        return;
+      const files = whole ? this.boxFiles.of(this.draftKey) : [];
+      const written = whole ? commentsOf(this, a) : [];
+      if (files.length && (!takesFiles(this, a) || tooManyFiles(this, files)))
+        return;
+      if (
+        written.length &&
+        (!takesComments(this, a) || tooManyComments(this, text, written))
+      )
+        return;
+      if (!this.key || (!text.trim() && !files.length && !written.length))
+        return;
       if (new TextEncoder().encode(text).length > 16384) {
         this.error = "Too long to send from here, max 16 KB";
         return;
       }
-      return this.chat.send(a, text, this.chat.chips);
-    }
-    // `/model` or `/effort` alone opens the picker, also while a question is open.
-    if (
-      a &&
-      !preserveDraft &&
-      text === this.draft &&
-      asksPicker(text) &&
-      takesModel(this, a)
-    ) {
-      this.picking.set(`${a.m}/${a.term}`);
-      return void (await this.clearSent(this.draftKey, text));
-    }
-    // A message takes the agent's comments and, on Host, the draft's files. It can be only
-    // those. A command of the harness's takes neither.
-    const commands = this.commands.taken(this, a);
-    const whole =
-      a?.box &&
-      !preserveDraft &&
-      text === this.draft &&
-      !goesAlone(text, commands);
-    // The line under the field says why.
-    if (
-      a &&
-      !preserveDraft &&
-      this.boxAnswers.mode(a, text) !== "answer" &&
-      commandTrouble(this, a, text)?.off
-    )
-      return;
-    const files = whole ? this.boxFiles.of(this.draftKey) : [];
-    const written = whole ? commentsOf(this, a) : [];
-    if (files.length && (!takesFiles(this, a) || tooManyFiles(this, files)))
-      return;
-    if (
-      written.length &&
-      (!takesComments(this, a) || tooManyComments(this, text, written))
-    )
-      return;
-    if (!a || !this.key || (!text.trim() && !files.length && !written.length))
-      return;
-    if (new TextEncoder().encode(text).length > 16384) {
-      this.error = "Too long to send from here, max 16 KB";
-      return;
-    }
-    // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
-    if (isBoxTarget(a.m)) {
+      // A box agent's message is a `box.send`, with a list of its own (api.md §2.9).
+      if (isBoxTarget(a.m)) {
+        const draftKey = this.draftKey;
+        const inField = !preserveDraft && this.drafts[draftKey] === text;
+        // With a question open, what's written since it came answers it. A file or a comment
+        // can't be part of an answer: with one, it's a message, which waits. So is a command.
+        if (
+          inField &&
+          !isCommand(text, commands) &&
+          !files.length &&
+          !written.length &&
+          this.boxAnswers.mode(a, text) === "answer"
+        ) {
+          const said = boxText(text);
+          if (
+            said.trim() &&
+            this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
+              text: said,
+            })
+          )
+            return this.clearSent(draftKey, text, a);
+          return;
+        }
+        // Taken before anything is awaited: a second press finds them gone.
+        const sent = files.length
+          ? this.boxFiles.take(this, draftKey)
+          : undefined;
+        if (files.length && !sent) return;
+        const comments = written.length ? takeComments(this, a) : undefined;
+        if (
+          !(await this.boxSends.press(
+            this,
+            a,
+            text,
+            inField || !!sent || !!comments,
+            undefined,
+            sent,
+            comments,
+          ))
+        ) {
+          if (sent) this.boxFiles.putBack(this, draftKey, sent);
+          if (comments) putBackComments(this, a, comments);
+          return;
+        }
+        // The message is saved, comments and all: the draft gives them up.
+        if (comments) this.keepDrafts();
+        if (!preserveDraft) return this.clearSent(draftKey, text, a);
+        return;
+      }
+      let input: SendInput;
+      if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
+        if (!this.frame) {
+          this.setView("screen");
+          this.error = "Check the screen, then tap Type.";
+          return;
+        }
+        // The terminal takes one line at a time; keep the draft so it can be edited.
+        if (/[\r\n]/.test(text)) {
+          // Closing Keys only helps when it turns Type back into Send.
+          this.error =
+            this.terminalInput && a.status !== "unknown"
+              ? "Type sends one line. Remove the line breaks, or close Keys to send it as a message."
+              : "Type sends one line. Remove the line breaks.";
+          return;
+        }
+        input = {
+          kind: "raw",
+          aim: { stable: this.frame.stable },
+          payload: { text, submit: false },
+        };
+      } else
+        input = {
+          kind: "text",
+          aim: {
+            conv: this.key,
+            lastPrompt: lastPrompt(
+              this.page?.events ?? [],
+              this.page?.previousPrompt,
+            ),
+            dialog: a.ask?.id ?? null,
+          },
+          payload: { text },
+        };
       const draftKey = this.draftKey;
       const inField = !preserveDraft && this.drafts[draftKey] === text;
-      // With a question open, what's written since it came answers it. A file or a comment
-      // can't be part of an answer: with one, it's a message, which waits. So is a command.
-      if (
-        inField &&
-        !isCommand(text, commands) &&
-        !files.length &&
-        !written.length &&
-        this.boxAnswers.mode(a, text) === "answer"
-      ) {
-        const said = boxText(text);
-        if (
-          said.trim() &&
-          this.boxAnswers.press(this, a, this.boxAnswers.current(a)!, {
-            text: said,
-          })
-        )
-          await this.clearSent(draftKey, text, a);
-        return;
-      }
-      // Taken before anything is awaited: a second press finds them gone.
-      const sent = files.length
-        ? this.boxFiles.take(this, draftKey)
-        : undefined;
-      if (files.length && !sent) return;
-      const comments = written.length ? takeComments(this, a) : undefined;
-      if (
-        !(await this.boxSends.press(
-          this,
-          a,
-          text,
-          inField || !!sent || !!comments,
-          undefined,
-          sent,
-          comments,
-        ))
-      ) {
-        if (sent) this.boxFiles.putBack(this, draftKey, sent);
-        if (comments) putBackComments(this, a, comments);
-        return;
-      }
-      // The message is saved, comments and all: the draft gives them up.
-      if (comments) this.keepDrafts();
-      if (!preserveDraft) await this.clearSent(draftKey, text, a);
-      return;
+      // Capture the aim before the asynchronous durable write.
+      const pending = await this.enqueue(
+        input,
+        text,
+        a,
+        resendOf,
+        undefined,
+        undefined,
+        inField,
+      );
+      if (!pending) return;
+      // A send already rejected while it was being written keeps its draft.
+      const rejected = !!pending && this.rejected.has(pending.request.rid);
+      if (!preserveDraft && !rejected)
+        return this.clearSent(draftKey, text).then(() => pending);
+      return pending;
+    } finally {
+      // Return clearSent without awaiting it. The field is already empty while
+      // storage saves that change, so the next press is a new message.
+      this.submitting.delete(key);
     }
-    let input: SendInput;
-    if ((a.status === "unknown" || this.terminalInput) && !a.ask) {
-      if (!this.frame) {
-        this.setView("screen");
-        this.error = "Check the screen, then tap Type.";
-        return;
-      }
-      // The terminal takes one line at a time; keep the draft so it can be edited.
-      if (/[\r\n]/.test(text)) {
-        // Closing Keys only helps when it turns Type back into Send.
-        this.error =
-          this.terminalInput && a.status !== "unknown"
-            ? "Type sends one line. Remove the line breaks, or close Keys to send it as a message."
-            : "Type sends one line. Remove the line breaks.";
-        return;
-      }
-      input = {
-        kind: "raw",
-        aim: { stable: this.frame.stable },
-        payload: { text, submit: false },
-      };
-    } else
-      input = {
-        kind: "text",
-        aim: {
-          conv: this.key,
-          lastPrompt: lastPrompt(
-            this.page?.events ?? [],
-            this.page?.previousPrompt,
-          ),
-          dialog: a.ask?.id ?? null,
-        },
-        payload: { text },
-      };
-    const draftKey = this.draftKey;
-    const inField = !preserveDraft && this.drafts[draftKey] === text;
-    // Capture the aim before the asynchronous durable write.
-    const pending = await this.enqueue(
-      input,
-      text,
-      a,
-      resendOf,
-      undefined,
-      undefined,
-      inField,
-    );
-    if (!pending) return;
-    // A send already rejected while it was being written keeps its draft.
-    const rejected = !!pending && this.rejected.has(pending.request.rid);
-    if (!preserveDraft && !rejected) await this.clearSent(draftKey, text);
-    return pending;
   }
   /** Empties the field a message was sent from, also where the agent `a` has gone on in another
    * conversation meanwhile, and the field with it (followMoves). */
