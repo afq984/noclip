@@ -130,9 +130,9 @@ for (const [width, short] of [
     });
   });
 
-test.describe("counts on a 320 px phone", () => {
+test.describe("counts on narrow phones", () => {
   test.use({
-    viewport: { width: 320, height: 640 },
+    viewport: { width: 360, height: 640 },
     hasTouch: true,
     isMobile: true,
   });
@@ -155,16 +155,27 @@ test.describe("counts on a 320 px phone", () => {
     });
     await expect(counts).toContainText("2 subagents");
     expect(await seen()).toBe(true);
-    // The widest leaves only a stub.
+    expect(await counts.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+      true,
+    );
+
+    const noCountsOrGap = async () => {
+      expect(await seen()).toBe(false);
+      // And no hole where they were.
+      const [state, near] = await Promise.all(
+        [".status", ".context-near"].map(
+          async (part) => (await header(page).locator(part).boundingBox())!,
+        ),
+      );
+      expect(near!.x - state!.x - state!.width).toBeLessThanOrEqual(4.5);
+    };
+    // At 320 px even the short state leaves only a stub.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await noCountsOrGap();
+    await page.setViewportSize({ width: 360, height: 640 });
+    // At 360 px the widest state still takes that space.
     await tell(page, { ...full(200_000), ...widest });
     await expect(header(page)).toContainText("Working · 59m");
-    expect(await seen()).toBe(false);
-    // And no hole where they were.
-    const [state, near] = await Promise.all(
-      [".status", ".context-near"].map(
-        async (part) => (await header(page).locator(part).boundingBox())!,
-      ),
-    );
-    expect(near!.x - state!.x - state!.width).toBeLessThanOrEqual(4.5);
+    await noCountsOrGap();
   });
 });
