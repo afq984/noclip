@@ -160,12 +160,21 @@ test("New box ticks what the newest box has, and without a box the first harness
     box: `b-${label}`,
     label,
   });
+  const reopen = async () => {
+    await sheet.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("button", { name: "New box" }).click();
+  };
   await boxes(page, [named("one", "claude", "codex")]);
+  await ticks("Claude Code");
+  await reopen();
   await ticks("Claude Code", "Codex");
   await boxes(page, [named("two", "codex", "agy")]);
+  await ticks("Claude Code", "Codex");
+  await reopen();
   await ticks("Codex");
   // Nothing of the newest one's can be had.
   await boxes(page, [named("three", "agy")]);
+  await reopen();
   await ticks("Claude Code");
   await sheet.getByRole("checkbox", { name: "Claude Code" }).uncheck();
   await ticks();

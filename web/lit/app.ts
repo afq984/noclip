@@ -697,6 +697,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
   };
   private openNewBox = () => {
+    this.hub.boxCreate.open(this.hub);
     this.newBox = true;
   };
   private openBoxSheet = (event: Event) => {
