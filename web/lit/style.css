@@ -3897,7 +3897,8 @@ p {
   font-size: var(--text-sm);
 }
 /* It stands where the message field would, between the conversation's two lines. */
-.ended {
+.ended,
+.away-note {
   padding-inline: max(
     var(--conv-inset),
     (100% - var(--measure-conversation)) / 2
@@ -3908,7 +3909,7 @@ hub-transcript .skeleton {
   padding-inline: 0;
 }
 .away-note {
-  padding-inline: var(--space-3);
+  text-wrap: balance;
 }
 .pairing {
   max-width: var(--measure);
@@ -7726,4 +7727,18 @@ hub-mount-picker {
 }
 .file-folder:hover {
   color: var(--text);
+}
+/* Keep the title in place when a count appears or gains a digit. */
+@media (width < 900px) {
+  .conv-header .back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 48px;
+    padding: 0;
+  }
+  .conv-header .back-count {
+    padding-inline: 4px;
+    text-align: center;
+  }
 }

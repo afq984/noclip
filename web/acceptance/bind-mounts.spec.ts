@@ -150,11 +150,11 @@ for (const size of sizes) {
       });
       await expect(greeter).toBeVisible();
       await expect(screen).not.toContainText("mounted from ~/later");
-      // The box's own row comes first.
+      await expect(screen).toContainText("Choose where it should run.");
       await expect(screen.locator(".place-where")).toContainText([
-        "Box api · ~/work",
         "Box api · mounted from ~/projects/greeter",
         "Box api · mounted from ~/notes",
+        "Box api · ~/work",
       ]);
       await screen.getByRole("button", { name: "Another folder…" }).click();
       const sheet = dialog(page, "Another folder");

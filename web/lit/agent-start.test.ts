@@ -242,7 +242,7 @@ test("a box where the user has started nothing offers ~/work, and the host its h
   );
 });
 
-test("a box's mounted folders are offered after its own, three at most", () => {
+test("a box's mounted folders precede an unused work folder, three at most", () => {
   const mount = (name: string, more = {}) => ({
     path: `~/${name}`,
     at: `/host/home/me/${name}`,
@@ -265,10 +265,18 @@ test("a box's mounted folders are offered after its own, three at most", () => {
     );
   assert.deepEqual(offered(), [
     "host:",
+    "api:/host/home/me/a",
+    "api:/host/home/me/b",
+    "api:/host/home/me/c",
+    "api:work",
+    "web:work",
+  ]);
+  assert.deepEqual(offered([ran("1", "api", "~/work")]), [
     "api:work",
     "api:/host/home/me/a",
     "api:/host/home/me/b",
     "api:/host/home/me/c",
+    "host:",
     "web:work",
   ]);
   // One that's there already for having been used isn't listed twice.
@@ -409,6 +417,22 @@ test("only a first agent's only box is ticked by itself", () => {
     box: "api",
     folder: "work",
   });
+  const mounted = (...names: string[]) =>
+    placed([
+      hosted,
+      {
+        ...api,
+        bindMounts: names.map((name) => ({
+          path: "~/" + name,
+          at: "/host/home/me/" + name,
+        })),
+      },
+    ]);
+  assert.deepEqual(firstPlace(mounted("a")), {
+    box: "api",
+    folder: "/host/home/me/a",
+  });
+  assert.equal(firstPlace(mounted("a", "b", "c")), undefined);
   for (const [why, model] of Object.entries({
     "only the host": placed([hosted]),
     "two boxes": placed([api, { box: "web" }]),

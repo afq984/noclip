@@ -80,6 +80,7 @@ import {
   status,
   statusWord,
   time,
+  dayOrTime,
 } from "./presentation.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import {
@@ -101,7 +102,7 @@ import { trouble as boxTrouble } from "./box-send-view.ts";
 import { recallStep, spoken } from "./recall.ts";
 import type { Recalled } from "./recall.ts";
 import type { HubTranscript } from "./transcript.ts";
-import "./transcript.ts";
+import { newest } from "./transcript.ts";
 import { isNotice, sender } from "./event.ts";
 import { HubAsk } from "./ask.ts";
 import {
@@ -892,11 +893,18 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
     const m = this.hub;
-    return m.page && m.refusal
-      ? html`<p class="skeleton away-note" role="status">
-          ${m.refusal.replace(/\.$/, "")} · showing a saved copy
-        </p>`
-      : nothing;
+    if (!m.page || !m.refusal) return nothing;
+    const at = m.page.seenAt ?? newest(m.page.events);
+    const when = at ? dayOrTime(at) : "";
+    const copy = m.page.seenAt
+      ? `What this device saw ${when === time(at) ? "at" : "on"} ${when}.`
+      : when
+        ? `This device's copy goes up to ${when}.`
+        : "What this device saw last.";
+    return html`<p class="skeleton away-note" role="status">
+      ${m.boxUnavailable ? "" : m.refusal + " "}${copy} Later messages may be
+      missing.
+    </p>`;
   }
   private composer() {
     const m = this.hub,
@@ -1258,14 +1266,17 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       sub = subagentOf(m),
       beside = this.beside,
-      shown = m.agent && identity(m.agent),
-      needs = beside
-        ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a)).length
-        : 0;
+      label = sub && !beside ? "Close subagent" : "Back to Agents",
+      shown = !sub && m.agent && identity(m.agent),
+      needs =
+        !this.width.matches || beside
+          ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a))
+              .length
+          : 0;
     return html`<button
       data-testid="back-agents"
       class="icon-btn back"
-      aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs, shown ? "other " : "")}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
+      aria-label=${needs ? `${label}, ${needWords(needs, shown ? "other " : "")}` : label}
       @click=${() => (beside ? m.closeOver() : sub ? this.leavePage() : this.navigate("/"))}
     >
       ${icon("back")}${needs ? html`<span class="back-count">${needs}</span>` : nothing}

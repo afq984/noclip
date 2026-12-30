@@ -93,6 +93,10 @@ Alt+↑/↓ moves between rows, Alt+N jumps to the next agent needing you.
 
 ### 4.2 Conversation
 
+On a phone, the back arrow counts the other agents in Needs you. The title stays in place when the count changes. On a subagent’s page the count includes its parent.
+
+When a box stops, show how much of the conversation this device has. Date the copy from the last page of the newest messages or live update. Reading earlier messages does not change that date. If only the messages are dated, say how far the copy goes. Warn that later messages may be missing. With no copy, say so and point to Start box below.
+
 Read what the agent did and reply in the same place. The current question appears above the field.
 
 **How full the context is**, where the harness reports it: ⋯ says
@@ -268,7 +272,7 @@ and the button don't say: a check that failed, a setup that failed, an unconfirm
 "No agents." is said of a running box the hub is in touch with. A phase the app doesn't know reads
 "Unknown", and a reason it doesn't know adds nothing.
 
-**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and one action; with
+**Start and Stop.** A heading's ⋯ opens the box's sheet: its name, its state and its actions. With
 no action, or boxes off, there is no ⋯. Stop is only there, so the sheet is the confirmation; above
 the button it says what would end, counting only agents that still run, one that waits for an answer
 as unfinished: "3 agents running, 2 with unfinished work. It may be lost; files stay.", or "2 agents
@@ -278,6 +282,9 @@ with "Can't tell what's running. Unfinished work may be lost; files stay." A
 box that waits for the user also has a quiet button under its heading: **Start** (stopped, failed, not installed),
 **Stop…**, which opens the sheet with the reason (needs a restart, still running, closed, an
 unconfirmed Stop), or **Check again**, which sends a start (an unconfirmed Start, a failed check).
+A running box with no warning offers **Restart box…** after the login row even if no folders
+need a restart. It opens the same confirmation as Restart under Bind-mounted folders. Offline,
+the confirmation says "Needs a live connection" and the action is disabled.
 Start never asks. After a press, Start turns into "Starting…" and Stop closes the sheet with the
 heading at "Stopping…", until the hub's state takes over; its reply can come before its list does. A
 refusal adds nothing, since the box's state says it, except `setup`: "Couldn't start: ‹the hub's
@@ -460,8 +467,10 @@ agent will start. At a desk its × leads back to the screen it was opened over. 
 where most of the last 30 agents that the user started ran, at most five, most first, the last one's
 always among them, so that one-off folders don't push out the everyday ones. Then comes one for each place with none
 among them: Host's home, and in a box the folder its last agent ran in, or `~/work` where the user has
-started none. The hub makes that folder as the agent starts. The first time none is ticked, unless the
-user has started no agent yet and has just one box, which takes agents: then its folder is. Beside **Start** are the choice of harness, once there are two, the
+started none. The hub makes that folder as the agent starts. Up to three mounted folders come before
+an unused `~/work` or after places already used in that box. Only for the first agent in the user's
+only box, when it takes agents, is a place ticked in advance. It's the sole mounted folder, or
+`~/work` if there are none. With several mounted folders the user chooses. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
 "Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
 then there is the button, which says those words until another model is picked, and they are the list's

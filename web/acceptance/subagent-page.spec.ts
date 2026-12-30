@@ -351,3 +351,57 @@ test.describe("at a desk", () => {
     await expect(page).toHaveURL(agentURL);
   });
 });
+
+test("the phone back arrow counts the other agents that need you without moving the title", async ({
+  page,
+}) => {
+  await page.goto(`/a/box:host/${term}${scenario}`);
+  const back = page.getByTestId("back-agents");
+  await expect(page.locator(".working-row")).toBeVisible();
+  await expect(back).toBeVisible();
+  const change = async (count: number) =>
+    page.evaluate(
+      ({ count, term }) => {
+        const m = document.querySelector("hub-transcript")!.model;
+        const own = m.agents.find((a) => a.term === term)!;
+        m.agents = [
+          {
+            ...own,
+            name: "Review the changes to the checkout page and the tests",
+            status: "blocked",
+          },
+          ...Array.from({ length: count }, (_, i): Agent => ({
+            ...own,
+            term: "other-" + i,
+            box: { box: "host", agent: "other-" + i },
+            status: "blocked",
+            conv: { key: "claude/other-" + i, liveness: "live" },
+          })),
+        ];
+      },
+      { count, term },
+    );
+  const title = page.locator(".conv-title .name");
+  await change(0);
+  await expect(back).toHaveAccessibleName("Back to Agents");
+  const left = async () => (await title.boundingBox())!.x;
+  const x = await left();
+  await change(1);
+  await expect(back).toHaveAccessibleName(
+    "Back to Agents, 1 other agent needs you",
+  );
+  await expect(back).toHaveText("1");
+  expect(await left()).toBe(x);
+  await change(12);
+  await expect(back).toHaveText("12");
+  expect(await left()).toBe(x);
+  await change(0);
+  await expect(back).toHaveText("");
+  expect(await left()).toBe(x);
+  await page.goto(page1 + scenario);
+  await expect(meta(page)).toContainText(`Subagent of ${name}`);
+  await expect(back).toBeVisible();
+  await change(0);
+  await expect(back).toHaveAccessibleName("Close subagent, 1 agent needs you");
+  await expect(back).toHaveText("1");
+});
