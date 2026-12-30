@@ -48,7 +48,6 @@ func TestAddHarness(t *testing.T) {
 		{"b-2", "claude", "not_found"},
 		{"b-1", "", "bad_request"},
 		{"b-1", "other", "bad_request"},
-		{"b-1", "agy", "bad_request"}, // only for the host
 	} {
 		if code, _ := ask(string(rune('a'+i)), tc.box, tc.harness); code != tc.code {
 			t.Error(tc, code)

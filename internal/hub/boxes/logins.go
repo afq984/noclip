@@ -23,7 +23,7 @@ const (
 	LoginRestart = "restart" // the box's program is too old: it needs one restart
 )
 
-// copyTimeout bounds the copy of one login file.
+// copyTimeout bounds the copy of one login.
 var copyTimeout = 30 * time.Second
 
 // ErrNoLogin refuses a harness that the box wasn't made with.
@@ -35,6 +35,12 @@ type LoggedOut struct{ Box, Harness string }
 
 func (e LoggedOut) Error() string {
 	return fmt.Sprintf("box %s has no %s login. Copy it in the box's ⋯.", e.Box, report(e.Harness).Name)
+}
+
+// loggedOut is LoggedOut of r's box, or why its name can't be read.
+func (r *router) loggedOut(ctx context.Context, harness string) error {
+	b, err := records{r.local.db}.load(ctx, r.local.id)
+	return cmp.Or(err, error(LoggedOut{b.Label, harness}))
 }
 
 // CopyLogins copies the host's login files of the named harnesses into a
@@ -131,24 +137,22 @@ func (r *router) missed(harness, result string) {
 }
 
 func (r *router) copyLogin(ctx context.Context, home, harness string) string {
-	logins, err := creds.Logins(home, creds.Harness(harness))
+	login, err := creds.Read(home, creds.Harness(harness))
 	switch {
 	case err != nil:
 		log.Printf("box %s: the host's %s login can't be read: %v", r.local.id, harness, err)
 		return LoginFailed
-	case len(logins) == 0:
+	case len(login.Files) == 0:
 		return LoginNone
 	}
-	for _, login := range logins {
-		if got := r.putLogin(ctx, login); got != LoginCopied {
-			log.Printf("box %s: copy of the %s login: %s", r.local.id, harness, got)
-			return got
-		}
+	got := r.putLogin(ctx, login)
+	if got != LoginCopied {
+		log.Printf("box %s: copy of the %s login: %s", r.local.id, harness, got)
 	}
-	return LoginCopied
+	return got
 }
 
-// putLogin runs the box's copy command for one login file. What the box says
+// putLogin runs the box's copy command for a login. What the box says
 // could hold anything, the login too: only its two words are looked for.
 func (r *router) putLogin(ctx context.Context, login creds.Login) string {
 	ctx, cancel := context.WithTimeout(ctx, copyTimeout)
@@ -158,7 +162,7 @@ func (r *router) putLogin(ctx context.Context, login creds.Login) string {
 		return LoginFailed
 	}
 	defer done()
-	said, err := r.client.Attach(ctx, client.Command{Args: login.Command()}, login.Data, 64)
+	said, err := r.client.Attach(ctx, client.Command{Args: login.Command()}, login.Data(), 64)
 	_, refused := errors.AsType[*client.ReplyError](err)
 	switch {
 	case errors.Is(err, client.ErrNoAttach):

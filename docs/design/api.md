@@ -342,7 +342,7 @@ or `agent.resume` on the host that the hub's host refused to start it for.
   `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved. A new hub reads it again from
   the end of each session's file, in the background: a host agent's at once, a box's once the box is open. It comes
   with the whole agent, once, and with `since`.
-- **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
+- **Logins.** `noLogin` lists the harnesses whose login wasn't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
 **After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,
@@ -426,9 +426,10 @@ that running box, replacing its own, and never the other way. The answer is `ok`
 and no end of it heard; `restart`, the box's program is from before this and needs one restart. A box that isn't running
 is refused `box_unavailable`. Nothing is tried again by itself. A box lists `loginCopied`, the hub time of each
 harness's last copy, and a harness report has `rereadsLogin` where a running agent reads the new file from its next
-message on: one of the same account, that is, as one of another can need the agent stopped and resumed. Where the box has
-several harnesses, none is ticked at first. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no login bytes
-are in the hub's records, logs or replies. What a box answers is its own word about itself.
+message on: one of the same account, that is, as one of another can need the agent stopped and resumed. With
+`rereadsLogin` false it keeps the old one until it's stopped, and the app says so. Where the box has several harnesses,
+none is ticked at first. The hub runs the copy attached ([boxes.md](boxes.md)): the login is the command's input, and no
+login bytes are in the hub's records, logs or replies. What a box answers is its own word about itself.
 
 **Adding a harness.** Where `welcome.boxes.addHarness` is true, the app may send `box.harnesses.add{box, harness}`, for a
 harness that has `box` in its `places`. The answer is `ok`, also if the box has it. The box has it from its next start on

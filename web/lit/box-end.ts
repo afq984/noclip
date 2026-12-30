@@ -204,11 +204,12 @@ export function loginNotice(model: HubStore) {
   if (!box || box.kind === "host") return nothing;
   const name = reportOf(model, a.kind)?.name ?? a.harnessName;
   const copied = box.loginCopied?.[a.kind ?? ""];
-  // A login copied since: the next message is the way to see whether it is taken.
-  // That is so for a harness that rereads (rereadsLogin), as every one in boxes does.
+  // A login copied since: the next message shows whether it is taken. An agent that keeps the one it
+  // began with has to be stopped first.
   if (copied && copied > a.loginRejectedAt)
     return html`<p class="system-note" data-testid="login-copied" role="status">
-      ${name} login copied at ${time(copied)}. Send your message again.
+      ${name} login copied at ${time(copied)}.
+      ${reportOf(model, a.kind)?.rereadsLogin ? "Send your message again." : "Stop the agent and send a message."}
     </p>`;
   return html`<section
     class="start-failed turn-failed"

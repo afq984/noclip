@@ -57,6 +57,7 @@ import {
   PictureRetries,
   type Opened,
 } from "./host-file.ts";
+import { boxWait } from "./box-wait.ts";
 import { icon } from "./icons.ts";
 import { markdownBlocks, type Pickable } from "./markdown-view.ts";
 import {
@@ -694,14 +695,19 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.dispatchEvent(new Event("close"));
   }
 
-  /** Whether the file's folder can be browsed: one of the host, where the hub lists files. */
+  /** Whether the file's folder can be browsed: one of the host or of a box, where the hub lists
+   * them. */
   private browsable(machine: string) {
-    return !!this.model.boxSupport?.browse && machine === boxMachine("host");
+    const offers = this.model.boxSupport;
+    return inBox(machine)
+      ? !!offers?.boxFolders
+      : !!offers?.browse && machine === boxMachine("host");
   }
 
   private openFolder(folder: string, replace: boolean) {
+    const machine = this.selection!.link.machine;
     this.dispatchEvent(
-      new CustomEvent("open-folder", { detail: { folder, replace } }),
+      new CustomEvent("open-folder", { detail: { folder, replace, machine } }),
     );
   }
 
@@ -992,26 +998,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const delay = fileDelay(this.model, link.machine, this.result?.file);
     if (delay && !this.answered) {
       if (delay.retry) return this.retry(delay.words);
-      const box = delay.start;
-      const m = this.model;
-      return this.center(
-        html`<p role="status">
-            ${delay.heading ? html`<b>${delay.heading}</b> ` : nothing}${delay.words}
-          </p>
-          ${delay.failure ? html`<p role="alert">${delay.failure}</p>` : nothing}
-          ${
-            box
-              ? html`<button
-                  type="button"
-                  class="btn"
-                  ?disabled=${!online || !!m.boxAsks.pending(box)}
-                  @click=${() => void m.boxAsks.send(m, box, "start")}
-                >
-                  Start box
-                </button>`
-              : nothing
-          }`,
-      );
+      return this.center(boxWait(this.model, delay));
     }
     if (!this.result)
       return this.slow
@@ -1473,7 +1460,8 @@ export class HubFileView extends SignalWatcher(LitElement) {
     // A long one loses its start, so that the folder's own name stays. It isn't a <button>:
     // that stays whole, and where the line is too short all of it gives way to "…".
     const cut = html`<bdi dir="ltr">${shown}</bdi>`;
-    const directory = html`${prefix ? `${prefix} · ` : ""}${
+    const where = prefix ? `${prefix} · ` : "";
+    const directory = html`${
       this.browsable(link.machine)
         ? html`<span
             class="file-path file-folder"
@@ -1550,12 +1538,12 @@ export class HubFileView extends SignalWatcher(LitElement) {
             <b>${name}</b>${
               seen
                 ? html`<small
-                    >${fileSize(seen.bytes)} · as the agent saw it ·
+                    >${where}${fileSize(seen.bytes)} · as the agent saw it ·
                     ${directory}</small
                   >`
                 : file && !file.error
                   ? html`<small
-                      >${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
+                      >${where}${file.kind === "unknown_large" ? "Over 1 MiB" : fileSize(file.size)}
                       ·
                       <span
                         class=${word ? "file-modified file-modified--over" : "file-modified"}
@@ -1564,7 +1552,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
                       · ${directory}</small
                     >`
                   : prefix || this.browsable(link.machine)
-                    ? html`<small>${directory}</small>`
+                    ? html`<small>${where}${directory}</small>`
                     : nothing
             }
           </span>

@@ -350,10 +350,10 @@ export interface BoxHarness {
   /** A start can name a model and an effort, of the box's `modelsOf`. */
   models?: true;
   /**
-   * A running agent reads a login copied again, from its next message on. Absent: it isn't
-   * known to.
+   * Whether a running agent reads a login copied again, from its next message on. If not, it keeps
+   * the one that it began with until it's stopped. Absent: the hub doesn't say.
    */
-  rereadsLogin?: true;
+  rereadsLogin?: boolean;
   /**
    * A live agent takes `agent.models` and `agent.configure`, also where its record has no `model`, as
    * the hub can't say yet which it uses. A change holds from the agent's next turn on. Absent: only
@@ -953,11 +953,12 @@ export type ClientMessage =
   | { t: "change.open"; id: string; box: string; change: string; revision: number }
   | { t: "change.delete"; id: string; box: string; change: string }
   /**
-   * The folders in a folder, only where `welcome.boxes.folders` is true, and of the host alone:
-   * `box` is the host's. `folder` is as a start takes it: "" is home, else relative to home or
+   * The folders in a folder of the host, only where `welcome.boxes.folders` is true: `box` is
+   * then the host's. `folder` is as a start takes it: "" is home, else relative to home or
    * absolute. `hidden` also lists those whose names start with ".". `after` is the `next` of the
    * rows the app has. With `files`, only where `welcome.boxes.browse` is true, files are listed too,
-   * after the folders.
+   * after the folders. Where `welcome.boxes.boxFolders` is true, `box` can be another box's ID:
+   * then `~` is that box's home, and a box that doesn't run is `box_unavailable` with why.
    */
   | { t: "folder.list"; id: string; box: string; folder: string; hidden?: boolean; after?: string; files?: boolean }
   /** One new folder named `name` in `folder`. It replaces nothing. */
@@ -1232,6 +1233,8 @@ export type HubMessage =
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */
         browse?: boolean;
+        /** The hub lists a running box's folders and files too: `folder.list` with its ID. */
+        boxFolders?: boolean;
         /** Boxes can have folders of the host bind-mounted. */
         bindMounts?: boolean;
       };
@@ -1255,6 +1258,8 @@ export type HubMessage =
           | "missing" | "not_folder" | "no_access" | "box_home"
           /* Of the folder picker and of bind mounts. */
           | "noclip_home" | "busy" | "slow"
+          /* Of a box's folders alone: it gave no usable answer. */
+          | "failed"
           /* Of `folder.create` alone. */
           | "exists" | "bad_name" | "full"
           /* Of a bind mount alone. */

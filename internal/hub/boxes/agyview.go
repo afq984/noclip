@@ -12,6 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -19,7 +20,7 @@ import (
 // keepSteps is about how many bytes of steps a view keeps. Older ones are read again.
 const keepSteps = 4 << 20
 
-// agyView is an Antigravity agent's conversation on the host, for one of its runs. An
+// agyView is an Antigravity agent's conversation, for one of its runs. An
 // agy.Reader is for one goroutine, and tells each change once. So frames wait here for the
 // next read, which holds up nobody, and what the reader told is kept for all who look.
 type agyView struct {
@@ -49,10 +50,10 @@ type agyItem struct {
 	changed int64
 }
 
-func newAgyView(home, session, run string) *agyView {
+func newAgyView(at ops.Place, session, run string) *agyView {
 	b := make([]byte, 8)
 	rand.Read(b)
-	return &agyView{run: run, reader: agy.NewReader(agy.Source{Home: home, Session: session, Running: true}),
+	return &agyView{run: run, reader: agy.NewReader(agy.Source{Place: at, Session: session, Running: true}),
 		gen: fmt.Sprintf("%x", b), fromStart: true, count: 1}
 }
 

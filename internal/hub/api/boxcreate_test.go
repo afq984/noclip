@@ -29,8 +29,8 @@ func TestBoxCreateReplies(t *testing.T) {
 		want string
 	}{
 		{boxes.Creation{ID: "b-1"}, nil, `{"box":"b-1","re":"0","t":"ok"}`},
-		{boxes.Creation{ID: "b-1", Missing: []string{".claude/.credentials.json"}}, nil,
-			`{"box":"b-1","noLogin":[".claude/.credentials.json"],"re":"1","t":"ok"}`},
+		{boxes.Creation{ID: "b-1", Missing: []string{"claude"}}, nil,
+			`{"box":"b-1","noLogin":["claude"],"re":"1","t":"ok"}`},
 		{boxes.Creation{}, boxes.ErrKeyReused, `{"code":"rid_conflict","msg":"rid_conflict","re":"2","t":"err"}`},
 		{boxes.Creation{}, stored, `{"code":"box_failed","detail":{"reason":"setup"},"msg":"box_failed","re":"3","t":"err"}`},
 		{boxes.Creation{}, NotSetUp("lock /run/me: busy"), `{"code":"box_failed","detail":{"reason":"setup"},"msg":"lock /run/me: busy","re":"4","t":"err"}`},

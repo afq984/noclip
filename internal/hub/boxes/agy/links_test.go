@@ -45,7 +45,7 @@ func TestResolve(t *testing.T) {
 	want := sha256.Sum256([]byte(line))
 	resolve := func(message, call string, idx int64) Link {
 		t.Helper()
-		l, err := s.Resolve(t.Context(), line, message, call)
+		l, err := s.Source().Resolve(t.Context(), line, message, call)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestAmbiguousAcrossBatches(t *testing.T) {
 	execSQL(t, db, "UPDATE steps SET idx=5000 WHERE idx=1")
 	check := func(linked bool) {
 		t.Helper()
-		l, err := s.Resolve(t.Context(), id(3), "step-5000", "")
+		l, err := s.Source().Resolve(t.Context(), id(3), "step-5000", "")
 		if err != nil || linked != (l.Line == id(3)) {
 			t.Fatal(l, err)
 		}
@@ -110,15 +110,15 @@ func TestLocalEvidence(t *testing.T) {
 	call := readStep(t, s, 4).decode(true).Events[0].Call.CallID
 	execSQL(t, db, `INSERT INTO steps(idx,step_type,status,metadata,step_payload)
 		SELECT 26,step_type,status,metadata,step_payload FROM steps WHERE idx=4`)
-	if l, err := s.Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
+	if l, err := s.Source().Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
 		t.Fatal("ambiguous tool", l, err)
 	}
 	execSQL(t, db, "DELETE FROM steps WHERE idx=26")
 	appendRows(t, db, 26, 2200)
-	if l, err := s.Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
+	if l, err := s.Source().Resolve(t.Context(), id(1), "", call); err != nil || l != (Link{}) {
 		t.Fatal("searched past the batch limit", l, err)
 	}
-	if l, err := s.Resolve(t.Context(), id(1), "step-1", ""); err != nil || l.Line != id(1) {
+	if l, err := s.Source().Resolve(t.Context(), id(1), "step-1", ""); err != nil || l.Line != id(1) {
 		t.Fatal("missed numbered output", l, err)
 	}
 }

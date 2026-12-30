@@ -249,13 +249,13 @@ func TestCreateBox(t *testing.T) {
 	e.q.Harnesses = []string{"agy"}
 	createCheck(t, os.Remove(e.root+"/home"+loginC))
 	d := e.done(t, "")
-	if !slices.Equal(d.Missing, []string{loginC[1:]}) || len(names(t, e.home(d.ID))) != 0 {
+	if !slices.Equal(d.Missing, []string{"agy"}) || len(names(t, e.home(d.ID))) != 0 {
 		t.Fatal(d)
 	}
 	e.done(t, d.ID)
 }
 
-// A box created when both harnesses were offered still answers its original key.
+// A box that was created when a harness was offered still answers its original key when it isn't any more.
 func TestCreateBoxOldKey(t *testing.T) {
 	e := createEnv(t)
 	e.q.Harnesses = []string{"agy", "claude"}
@@ -263,6 +263,7 @@ func TestCreateBoxOldKey(t *testing.T) {
 	e.restart(t)
 	s, err := e.h.boxSetup()
 	createCheck(t, err)
+	s.Ready = func([]string) error { return errors.New("not offered") }
 	again, err := e.m.Create(t.Context(), e.q, s)
 	if err != nil || again.ID != old.ID {
 		t.Fatal(again, err)

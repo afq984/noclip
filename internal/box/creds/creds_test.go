@@ -36,15 +36,15 @@ func TestHarnessTable(t *testing.T) {
 	})
 	host, box := homes(t)
 	enabled := []Harness{"trial", harness.Codex}
-	want := []string{secondPath, ".trial/a", ".trial/b"}
+	want := []string{harness.Codex, "trial"}
 	missing, err := First(host, box, enabled)
 	must(t, err)
 	if !slices.Equal(missing, want) {
 		t.Errorf("First missing %v, want %v", missing, want)
 	}
 	for _, name := range enabled {
-		if found, err := Logins(host, name); err != nil || len(found) != 0 {
-			t.Errorf("Logins of %s: %d found, %v", name, len(found), err)
+		if l, err := Read(host, name); err != nil || len(l.Files) != 0 {
+			t.Errorf("the login of %s: %d files, %v", name, len(l.Files), err)
 		}
 	}
 }
@@ -172,7 +172,7 @@ func TestMissing(t *testing.T) {
 	put(t, filepath.Join(host, secondPath), secret)
 	missing, err := First(host, box, allHarnesses)
 	must(t, err)
-	if !slices.Equal(missing, []string{firstPath, deepPath}) {
+	if !slices.Equal(missing, []string{harness.ClaudeCode, harness.Antigravity}) {
 		t.Fatal("wrong missing logins")
 	}
 	checkFile(t, filepath.Join(box, secondPath), secret)
@@ -222,7 +222,7 @@ func TestSymlinks(t *testing.T) {
 				if part == "parent" || part == "home" {
 					missing, err := First(host, box, allHarnesses)
 					must(t, err)
-					if !slices.Equal(missing, []string{firstPath, secondPath}) {
+					if !slices.Equal(missing, []string{harness.ClaudeCode, harness.Codex}) {
 						t.Fatal("wrong missing logins through linked home")
 					}
 					if side == "host" {
@@ -505,7 +505,7 @@ func TestFirstChangingSource(t *testing.T) {
 	root, err := openRoot(box)
 	must(t, err)
 	defer unix.Close(root)
-	_, err = copyLogins(host, []string{firstPath}, func(name string, src *os.File) error {
+	_, err = copyLogins(host, []harness.Entry{harness.Table[0]}, func(name string, src *os.File) error {
 		must(t, os.Rename(path, path+".old"))
 		put(t, path, "new")
 		unread := guard(t, path)

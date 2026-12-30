@@ -14,8 +14,8 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-func reader(s Source) (*Reader, *time.Time) {
-	r := NewReader(s)
+func reader(s Stored) (*Reader, *time.Time) {
+	r := NewReader(s.Source())
 	now := time.Unix(100, 0)
 	r.now = func() time.Time { return now }
 	return r, &now
@@ -40,7 +40,7 @@ func appendRows(t testing.TB, db *sql.DB, first, last int) {
 func TestReader(t *testing.T) {
 	s, db := database(t, "schema", "steps")
 	r, now := reader(s)
-	l, err := s.Resolve(t.Context(), id(1), "step-1", "")
+	l, err := s.Source().Resolve(t.Context(), id(1), "step-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +202,12 @@ func BenchmarkLarge(b *testing.B) {
 	b.Logf("%d bytes", info.Size())
 	b.Run("Newest", func(b *testing.B) {
 		for b.Loop() {
-			if u := refresh(b, NewReader(s)); len(u.Entries) != 64 {
+			if u := refresh(b, NewReader(s.Source())); len(u.Entries) != 64 {
 				b.Fatal(len(u.Entries))
 			}
 		}
 	})
-	r := NewReader(s)
+	r := NewReader(s.Source())
 	u := refresh(b, r)
 	b.Run("Earlier", func(b *testing.B) {
 		for b.Loop() {
@@ -218,7 +218,7 @@ func BenchmarkLarge(b *testing.B) {
 	})
 	b.Run("Resolve", func(b *testing.B) {
 		for b.Loop() {
-			if l, err := s.Resolve(b.Context(), id(1), "step-1", ""); err != nil || l.Line == "" {
+			if l, err := s.Source().Resolve(b.Context(), id(1), "step-1", ""); err != nil || l.Line == "" {
 				b.Fatal(l, err)
 			}
 		}
@@ -230,7 +230,7 @@ func TestHiddenLastStep(t *testing.T) {
 	execSQL(t, db, "DELETE FROM steps WHERE idx=2")
 	plan := readStep(t, s, 1)
 	// Keep the planner call and its metadata, changing only status.
-	body := plan.body
+	body := plan.Body
 	body[3] = 8
 	execSQL(t, db, "UPDATE steps SET status=8, step_payload=? WHERE idx=1", body)
 	r, now := reader(s)
@@ -318,7 +318,7 @@ func TestSentRow(t *testing.T) {
 	r, now = reader(s)
 	r.Sent = []Sent{{id(1), 160, words(0)}, {id(2), 161, words(0)}}
 	is(301, id(2))
-	l, err := s.Resolve(t.Context(), id(1), "step-1", "")
+	l, err := s.Source().Resolve(t.Context(), id(1), "step-1", "")
 	if err != nil || l.Idx != 0 {
 		t.Fatal(l, err)
 	}

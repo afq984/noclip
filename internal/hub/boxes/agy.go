@@ -14,6 +14,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 // The modes that an Antigravity agent can be saved in: with agyAsks it asks for what its settings
@@ -44,13 +45,17 @@ func agyCodec() codec {
 			}
 			return noModel, nil
 		},
+		loginRefused: func(ctx context.Context, place ops.Place, session string, result []byte) (bool, error) {
+			return agy.Source{Place: place, Session: session, Running: true}.LoginRefused(ctx, result)
+		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
 	}
 }
 
 // On Resume planStart copies the original run's mode, even after an update.
 func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
-	if r.local.id != launch.HostID || i.Kind != "agent" || i.Harness != "agy" || in.folder == "" ||
+	box := r.local.id != launch.HostID
+	if i.Kind != "agent" || i.Harness != "agy" || !box && in.folder == "" ||
 		i.Operation != "create" && i.Operation != "resume" || i.Requested.Mode != "" && !slices.Contains(agyModes, i.Requested.Mode) {
 		return start{}, agy.ErrInput
 	}
@@ -62,12 +67,12 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 		in.addTo(s)
 		if s.Operation == "create" {
 			s.begunBy()
-			s.Resolved = startChoices{Folder: in.folder, Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: cmp.Or(i.Requested.Model, "default")}
+			s.Resolved = startChoices{Folder: cmp.Or(in.folder, inHome(home, i.Requested.Folder)), Mode: cmp.Or(i.Requested.Mode, agyModes[0]), Model: cmp.Or(i.Requested.Model, "default")}
 		}
-		if s.Resolved.Folder != in.folder {
+		if !box && s.Resolved.Folder != in.folder {
 			return client.Command{}, agy.ErrInput
 		}
-		with := agy.Start{Folder: in.folder, Session: s.Session, Programs: msg.programs(s.Box)}
+		with := agy.Start{Folder: s.Resolved.Folder, Session: s.Session, Programs: msg.programs(s.Box)}
 		switch s.Resolved.Mode {
 		case agyAsks:
 		case agyFullAccess:
@@ -75,8 +80,18 @@ func (r *router) startAgy(ctx context.Context, i startIntent, _ registryScan, ms
 		default:
 			return client.Command{}, agy.ErrInput
 		}
+		if box { // the user can log in there at any time
+			if out, err := agy.LoggedOut.At(ctx, r.place(), struct{}{}); err != nil {
+				return client.Command{}, err
+			} else if out {
+				return client.Command{}, r.loggedOut(ctx, i.Harness)
+			}
+		}
 		cmd, err := agy.Command(home, with)
 		if err == nil {
+			if box { // its program is the host's, which updates itself there
+				cmd.Env = append(cmd.Env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+			}
 			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)
 		}
 		return cmd, err

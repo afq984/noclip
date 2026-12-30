@@ -503,25 +503,32 @@ or "Box work isn't installed yet.", each with **Start box**. A keyboard press
 returns the cursor to the message when the button disappears. A tap leaves the phone keyboard alone.
 Other boxes that can't take agents show the same status as the place row, as in "Box work. Starting…".
 
-**Another folder…** has the host and the boxes that take an agent. For a box, and at a hub that doesn't
-list folders, it has a field for a folder from its home. For the host it shows one folder at a time:
+**Another folder…** has the host and the boxes that take an agent. Where the hub lists the folders of
+the one that's chosen, it shows one folder at a time; elsewhere, and for a box started before noclip
+could list its folders, it has a field for a folder from its home. Where the choice of host and boxes
+doesn't show which of them this is, a grey line under the title does: "Box api" or "Host".
 
 - It opens on the folder that holds the ticked place, else home. **Used before** above it has at most five
-  other folders that agents ran in, last first; one press takes one. After the user has gone anywhere, only
-  the folder is shown.
+  other folders that agents ran in there, last first; one press takes one. A box's **Bind-mounted
+  folders** stand above that, and one press takes one too. After the user has gone anywhere, only the
+  folder is shown.
 - Rows are folders and links to folders; a link says where it leads, and inside it the path is the real
   one. A name in the path goes there. ✎ takes a typed or pasted path. **Show more** adds rows, and hidden
   folders show once asked for, until the sheet closes.
-- **New folder**, a folder with a plus, makes one and goes into it. A name is one level and replaces
-  nothing.
-- **Use ~/d** ticks the folder that's shown. It's off while the folder is read or refused, and for a path
-  too long for a start, which is said.
+- **New folder**, a folder with a plus, is on Host only: it makes one and goes into it. A name is one
+  level and replaces nothing.
+- **Use ~/d** ticks the folder that's shown. It's on only while the hub's last answer about that folder,
+  of this place, was its rows: anything asked about it, a refusal and a lost connection turn it off. It's
+  off too for a path too long for a start, which is said.
 - A refused folder keeps its path, so that one gets out again. A busy hub is asked once more after 2 s,
-  and then there is **Try again**. Without a connection the rows stay, grey. A new folder whose answer was
+  and then there is **Try again**. Without a connection the rows stay, grey; once it's back the folder is
+  read again. Where **Show more** follows a refusal or a lost connection, the rows are read from the first
+  again. A new folder whose answer was
   lost isn't asked for again: the folder around it is read; one goes into the new one if its name is now
   among the rows, else the name stays in the field. A new folder refused for what the folder around it
   is (gone, not a folder, a box's, noclip's own, or closed to reading) reads that one again, which shows
   why.
+- A box that stops meanwhile stays the one that's shown, and says so as in Files (§4.9).
 
 The host is listed with the boxes, under a computer and the word "Host" where a box has its cube and
 name: its heading, which has no actions, the agent's header, its rows in Needs you and the places.
@@ -564,15 +571,22 @@ words or files gets none of it.
 
 ### 4.9 Files
 
-**Files** in a host agent's ⋯ shows the agent's folder: over the whole screen on a phone, beside the
-conversation at a desk, where a file opens. A link to a folder in a conversation opens that folder, and
-so does the folder's name in the head of an open file. Only the host's folders are browsed, and only
-where the hub lists files; nothing is edited, renamed, deleted or uploaded here.
+**Files** in a host or box agent's ⋯ shows the agent's folder: over the whole screen on a phone, beside
+the conversation at a desk, where a file opens. A link to a folder in a conversation opens that folder,
+and so does the folder's name in the head of an open file, each in the host or box that it's a folder
+of. Host's folders are browsed where the hub lists files, a box's where it lists boxes' folders.
+Nothing is edited, renamed, deleted or uploaded here.
 
-- The head has **×**, the agent's name (else the folder's), **New folder** and **↻**. The path and the
-  rows are those of **Another folder…** (§4.8), without **Used before** and **Use**. Files follow the
-  folders, each with its size and time. A link to nothing is a grey row with "broken link" there. An
-  empty one says "Empty folder".
+- The head has **×**, "Files" with "Host" or "Box api" in grey under it, **New folder** (Host only) and
+  **↻**. The path and the rows are those of **Another folder…** (§4.8), without **Used before** and
+  **Use**. Files follow the folders, each with its size and time. A link to nothing is a grey row with
+  "broken link" there. An empty one says "Empty folder". A box's home is its own.
+- The head of a box's open file says the box first.
+- A box that can't be read says why where the rows would be: "Box api is stopped." with **Start box**,
+  "Box api isn't ready yet. The folder opens when it is.", or what its heading says, as "**Box api.**
+  Needs a restart". **↻**, ✎ and **Use** are off, and once it can be read the folder is read by itself,
+  where it was. A box started before noclip could list its folders says to stop and start it once its
+  agents are done. One that gives no usable answer says so, with **Try again**.
 - A file opens in the file viewer, with **‹** for ×, and its comments go to that agent. What the viewer
   can't show has **Download**.
 - At a desk, what the conversation opens keeps the folder. A file or a change goes on top, with **‹**

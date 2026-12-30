@@ -1,10 +1,14 @@
 import { LitElement, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
+import { boxMachine } from "../shared/box-address.ts";
 import { attachmentName } from "../shared/files.ts";
 import type { FolderRow, HubMessage } from "../shared/protocol.ts";
 import { homeRelative, shownFolder } from "./agent-start.ts";
 import { fileSize } from "./attachments.ts";
+import { boxWait } from "./box-wait.ts";
+import { boxName } from "./boxes.ts";
+import { fileDelay, inBox } from "./host-file.ts";
 import { icon } from "./icons.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime } from "./presentation.ts";
@@ -36,8 +40,15 @@ type Listed = {
   /** With files listed, the folder as `file.open` takes it. */
   path?: string;
 };
-/** Why a folder couldn't be read or made, in words, and whether asking again may help. */
-export type Trouble = { words: string; again?: boolean; boxHome?: boolean };
+/** Why a folder couldn't be read or made, in words, and whether asking again may help. `wait`:
+ * the box will answer soon. `older`: the box can't list folders at all, as it runs. */
+export type Trouble = {
+  words: string;
+  again?: boolean;
+  boxHome?: boolean;
+  wait?: boolean;
+  older?: boolean;
+};
 
 /** The refusals of a new folder that are about the folder around it. */
 const outerRefusals = ["missing", "not_folder", "box_home", "noclip_home"];
@@ -52,14 +63,38 @@ export function nameTrouble(name: string) {
   return "";
 }
 
+/** The words for a box's listing that was refused, or wasn't answered. The line above names the
+ * box, but of the box itself they name it. */
+function boxTrouble(box: string, reply: HubMessage | undefined): Trouble {
+  const err = reply?.t === "err" ? reply : undefined;
+  if (err?.code === "box_unavailable")
+    return err.detail?.reason === "restart"
+      ? {
+          words: `${box} was started before noclip could open its folders. Stop it and start it again once its agents are done.`,
+          older: true,
+        }
+      : {
+          words: `${box} isn't ready yet. The folder opens when it is.`,
+          wait: true,
+        };
+  if (err?.code === "rate_limited")
+    return { words: "noclip is busy with other folders.", again: true };
+  return {
+    words: `noclip can't read this folder: ${box} gave no usable answer`,
+    again: true,
+  };
+}
+
 /** The words for a refused `folder.list` or `folder.create` (tasks/file-browser.md). `choosable`
- * are the boxes that can be picked where the list stands. */
+ * are the boxes that can be picked where the list stands, and `box` the name of the box whose
+ * folder it is, if it isn't the host's. */
 export function folderTrouble(
   model: HubStore,
   reply: HubMessage | undefined,
   asked: string,
   creating: boolean,
   choosable: readonly string[],
+  box?: string,
 ): Trouble {
   const detail = reply?.t === "err" ? reply.detail : undefined;
   const why = detail?.reason === "folder" ? detail.why : undefined;
@@ -101,6 +136,8 @@ export function folderTrouble(
     case "full":
       return { words: "Couldn't create it: the disk is full." };
     default:
+      // What a box's listing comes to isn't in the hub's log.
+      if (box !== undefined) return boxTrouble(box, reply);
       return {
         words: creating
           ? "Couldn't create it. The hub's log says why."
@@ -111,14 +148,16 @@ export function folderTrouble(
   }
 }
 
-/** One folder of the host at a time: its path, and the folders in it, with `browse` the files too.
- * It goes into them, up its path or to a typed one, and makes a new folder. Says `at` with the
- * folder that's shown and read whole, or none, `moved` once the user has gone anywhere, `went`
- * with where to, and `file` with the path of a file that was pressed. */
+/** One folder of the host or of a box at a time: its path, and the folders in it, with `browse`
+ * the files too. It goes into them, up its path or to a typed one, and on the host makes a new
+ * folder. Says `at` with the folder that's shown, the one that can be used (`use`: the hub's last
+ * answer was about it, and with all that was asked), and what else stands around it needs to
+ * know, `moved` once the user has gone anywhere, `went` with where to,
+ * and `file` with the path of a file that was pressed. */
 @customElement("hub-folder-list")
 export class HubFolderList extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor model!: HubStore;
-  /** The host's ID. */
+  /** The host's ID, or a box's. */
   @property() accessor box = "";
   /** The folder it opens on. */
   @property() accessor start = "~";
@@ -143,7 +182,14 @@ export class HubFolderList extends SignalWatcher(LitElement) {
    * was made. */
   private sought: { folder: string; name: string } | undefined;
   private showHidden = false;
+  /** The box couldn't be read, so the folder is read once it can be. */
+  private away = false;
+  /** How often in a row the hub has said that the box isn't ready. */
+  private waits = 0;
+  /** The latest read of the folder, and the one that the hub answered with all that it asked. The
+   * folder can be used only while they are the same one, and the connection hasn't been gone. */
   private reading = 0;
+  private answered = 0;
   /** As many rows as the folder that's being read is to have, once it's read. */
   private keep = 0;
   private creating = 0;
@@ -153,6 +199,30 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   private focused = false;
   protected createRenderRoot() {
     return this;
+  }
+  /** What stands for the rows while the hub lists the box as one that can't be read. */
+  private get delay() {
+    return fileDelay(this.model, boxMachine(this.box), undefined, "folder");
+  }
+  /** The box's name, where the folders are a box's. */
+  private get boxed() {
+    if (!inBox(boxMachine(this.box))) return;
+    const box = this.model.boxes.find((b) => b.box === this.box);
+    return box ? boxName(box) : "Box";
+  }
+  /** Nothing in the box can be gone to or read as it is. */
+  private get shut() {
+    return !!(this.delay || this.trouble?.wait || this.trouble?.older);
+  }
+  private refusal(reply: HubMessage | undefined, folder: string) {
+    return folderTrouble(
+      this.model,
+      reply,
+      folder,
+      false,
+      this.choosable,
+      this.boxed,
+    );
   }
   connectedCallback() {
     super.connectedCallback();
@@ -187,10 +257,37 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   reload() {
     this.reread(this.asked);
   }
+  /** Reads the same path again from its first row, after what was shown can't be gone by any
+   * more. What's on screen stays until the answer. */
+  private again() {
+    void this.read(
+      this.asked,
+      undefined,
+      this.listed?.rows.length ?? this.keep,
+      false,
+      true,
+    );
+  }
+  /** The hub says that the box can't be read: the rows go, the folder's later pages being no
+   * better than its first, and it's read again from the start. */
+  private unread(trouble: Trouble, rows: number, reading: number) {
+    this.keep = rows;
+    this.listed = this.moreTrouble = undefined;
+    this.moreAsked = false;
+    this.trouble = trouble;
+    // The hub's list of boxes may never say otherwise, so it's asked, less often as time goes.
+    if (trouble.wait)
+      setTimeout(
+        () => {
+          if (reading === this.reading) this.again();
+        },
+        Math.min(3000 * 2 ** this.waits++, 30_000),
+      );
+  }
   /** Reads `folder` anew. If it's the one that's shown, as many rows as it has come again. */
   private reread(folder: string) {
     const shown = this.listed?.folder === folder ? this.listed.rows.length : 0;
-    void this.read(folder, undefined, shown);
+    return this.read(folder, undefined, shown);
   }
   /** Opens the field for a new folder, or closes it. */
   newFolder() {
@@ -229,19 +326,32 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     });
   }
   /** Reads `folder`, or with `after` the next rows of the one that's shown. `keep`: as many
-   * rows as that are read, and if it's the folder that's shown they stay until then. */
+   * rows as that are read, and if it's the folder that's shown they stay until then. Of a box
+   * that can't be read nothing is asked. `quiet`: what's said stays until the answer is there. */
   private async read(
     folder: string,
     after?: string,
     keep = 0,
     once = false,
+    quiet = false,
   ): Promise<void> {
     const reading = ++this.reading;
+    this.requestUpdate();
+    this.away = !!this.delay;
+    if (this.away) {
+      this.keep = keep;
+      this.asked = folder;
+      this.listed = this.trouble = this.moreTrouble = undefined;
+      this.moreAsked = false;
+      this.waits = 0;
+      return;
+    }
     if (after === undefined) {
       this.keep = keep;
       this.asked = folder;
       if (!keep || this.listed?.folder !== folder) this.listed = undefined;
-      this.trouble = this.moreTrouble = undefined;
+      if (!quiet) this.trouble = undefined;
+      this.moreTrouble = undefined;
       this.moreAsked = false;
     } else {
       this.moreAsked = true;
@@ -267,17 +377,13 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (more?.t !== "folder.listed") {
         // Lost with the connection: it's read again once there is one.
         if (!more && !this.model.online) reply = undefined;
-        else
-          short = folderTrouble(
-            this.model,
-            more,
-            folder,
-            false,
-            this.choosable,
-          );
+        else short = this.refusal(more, folder);
         break;
       }
-      if (more.folder !== reply.folder) break;
+      if (more.folder !== reply.folder) {
+        short = { words: "This folder changed while it was read." };
+        break;
+      }
       // A hub that doesn't move on would be asked without end.
       const stuck = more.next === reply.next;
       reply = { ...more, rows: [...reply.rows, ...more.rows] };
@@ -286,6 +392,14 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     if (reading !== this.reading) return;
     // Without a connection nothing is said of it: it's asked again once there is one.
     if (!reply && !this.model.online) return;
+    const trouble =
+      reply?.t === "folder.listed" ? short : this.refusal(reply, folder);
+    if (trouble?.wait || trouble?.older)
+      return this.unread(
+        trouble,
+        Math.max(keep, this.listed?.rows.length ?? 0),
+        reading,
+      );
     if (reply?.t === "folder.listed") {
       // The path has come to lead elsewhere since the first rows: these aren't more of them.
       if (after !== undefined && reply.folder !== this.listed!.folder)
@@ -305,6 +419,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         return;
       }
       this.moreTrouble = short;
+      this.trouble = undefined;
+      this.waits = 0;
+      if (!short) this.answered = reading;
       this.listed = {
         ...rest,
         rows: after === undefined ? rows : [...this.listed!.rows, ...rows],
@@ -328,13 +445,6 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       }
       return;
     }
-    const trouble = folderTrouble(
-      this.model,
-      reply,
-      folder,
-      false,
-      this.choosable,
-    );
     if (!once && reply?.t === "err" && reply.detail?.why === "busy") {
       await new Promise((done) => setTimeout(done, 2000));
       if (reading === this.reading) await this.read(folder, after, keep, true);
@@ -394,28 +504,16 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     // What's wrong is the folder around it, which is read again to say so.
     if (why && outerRefusals.includes(why)) {
       this.closeField();
-      this.reread(outer);
+      void this.reread(outer);
       return;
     }
     // "no_access" says that nothing can be written here, or that the folder is closed to us by
-    // now: asking for its rows tells which.
+    // now: reading it again tells which.
     if (why === "no_access") {
-      const rows = await this.ask(outer);
+      await this.reread(outer);
       if (creating !== this.creating) return;
-      const also = rows?.t === "err" ? rows.detail?.why : undefined;
-      if (also === "no_access" || (also && outerRefusals.includes(also))) {
-        this.closeField();
-        this.reading++;
-        this.listed = undefined;
-        this.trouble = folderTrouble(
-          this.model,
-          rows,
-          outer,
-          false,
-          this.choosable,
-        );
-        return;
-      }
+      // It couldn't be read either: that is what's said.
+      if (!this.listed) return void this.closeField();
     }
     this.making = undefined;
     this.makeTrouble = folderTrouble(
@@ -433,17 +531,27 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.creating++;
     this.making = undefined;
     this.sought = fresh ? { folder, name } : undefined;
-    this.reread(folder);
+    void this.reread(folder);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
+    // The box has stopped answering, or does again. What was shown is read where it was.
+    if (!!this.delay !== this.away) {
+      if (!this.away) this.closeField();
+      void this.read(
+        this.asked,
+        undefined,
+        this.listed?.rows.length ?? this.keep,
+      );
+    }
     if (!this.model.online) {
       this.dropped = true;
+      // The box may have been started again since, with other folders.
+      this.answered = 0;
     } else if (this.dropped) {
       this.dropped = false;
       this.moreAsked = false;
       if (this.making) this.lost();
-      else if (!this.listed && !this.trouble)
-        void this.read(this.asked, undefined, this.keep);
+      else this.again();
     }
     // A field is what the user asked for, so it takes the focus and the keyboard.
     const field = this.querySelector<HTMLInputElement>("input");
@@ -459,25 +567,45 @@ export class HubFolderList extends SignalWatcher(LitElement) {
       if (!this.contains(document.activeElement))
         this.querySelector<HTMLElement>(".folder-row, .folder-type")?.focus();
     }
-    const usable = this.listed?.folder;
+    const shut = this.shut;
+    const shown = shut ? undefined : this.listed?.folder;
     const rows = this.listed?.rows.length ?? 0;
     const boxHome = !!this.trouble?.boxHome || !!this.makeTrouble?.boxHome;
-    const said = JSON.stringify([usable, this.asked, boxHome, rows]);
+    const older = !!this.trouble?.older;
+    const use =
+      this.answered === this.reading ? this.listed?.folder : undefined;
+    const said = JSON.stringify([
+      shown,
+      use,
+      this.asked,
+      boxHome,
+      rows,
+      shut,
+      older,
+    ]);
     if (said === this.said) return;
     this.said = said;
     this.dispatchEvent(
       new CustomEvent("at", {
-        detail: { folder: usable, asked: this.asked, boxHome, rows },
+        detail: {
+          folder: shown,
+          use,
+          asked: this.asked,
+          boxHome,
+          rows,
+          shut,
+          older,
+        },
       }),
     );
   }
-  private path(online: boolean) {
+  private path(online: boolean, shut: boolean) {
     if (this.typed !== undefined)
       return html`<form
         class="folder-line folder-typed"
         @submit=${(event: Event) => {
           event.preventDefault();
-          if (!online) return;
+          if (!online || shut) return;
           // Spaces at the end stay: they can be part of a name.
           const typed = this.typed!.trimStart().replace(/(?<=.)\/+$/, "");
           this.go(shownFolder(typed));
@@ -491,7 +619,9 @@ export class HubFolderList extends SignalWatcher(LitElement) {
           .value=${this.typed}
           @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
         />
-        <button type="submit" class="btn" ?disabled=${!online}>Go</button>
+        <button type="submit" class="btn" ?disabled=${!online || shut}>
+          Go
+        </button>
       </form>`;
     const all = crumbs(this.asked);
     return html`<div class="folder-line">
@@ -517,7 +647,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         })}
       </nav>
       ${
-        this.listed && !this.browse
+        this.listed && !this.browse && !this.boxed
           ? html`<button
               type="button"
               class="icon-button folder-new"
@@ -536,6 +666,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         class="icon-button folder-type"
         aria-label="Type a path"
         title="Type a path"
+        ?disabled=${shut}
         @click=${() => {
           this.closeField();
           this.typed = this.asked;
@@ -667,7 +798,16 @@ export class HubFolderList extends SignalWatcher(LitElement) {
                 type="button"
                 class="text-button"
                 ?disabled=${!online || this.moreAsked}
-                @click=${() => void this.read(listed.folder, listed.next)}
+                @click=${() =>
+                  // Rows that the last answer didn't bear out aren't added to: all of them, and
+                  // more, are read from the first.
+                  void (this.answered === this.reading
+                    ? this.read(listed.folder, listed.next)
+                    : this.read(
+                        listed.folder,
+                        undefined,
+                        listed.rows.length + 1,
+                      ))}
               >
                 Show more
               </button>
@@ -726,8 +866,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   }
   protected render() {
     const { online } = this.model;
-    const { listed, trouble } = this;
-    return html`${this.path(online)}${this.naming(online)}
+    const { delay } = this;
+    const listed = delay ? undefined : this.listed;
+    const trouble = delay ? undefined : this.trouble;
+    return html`${this.path(online, this.shut)}${this.naming(online)}
       ${
         online
           ? nothing
@@ -735,36 +877,48 @@ export class HubFolderList extends SignalWatcher(LitElement) {
               Needs a live connection
             </p>`
       }
-      <div class="folder-body" aria-busy=${!listed && !trouble}>
+      <div class="folder-body" aria-busy=${!listed && !trouble && !delay}>
         ${
-          listed
-            ? this.rows(listed, online)
-            : trouble
-              ? html`<p class="folder-wrong" role="alert">
-                  ${trouble.words}
-                  ${
-                    trouble.again
-                      ? html`<button
-                          type="button"
-                          class="text-button"
-                          ?disabled=${!online}
-                          @click=${() =>
-                            void this.read(this.asked, undefined, this.keep)}
-                        >
-                          Try again
-                        </button>`
-                      : nothing
-                  }
-                </p>`
-              : online
-                ? html`<div
-                    class="folder-wait"
-                    role="status"
-                    aria-label="Reading the folder"
-                  >
-                    <span class="spinner" aria-hidden="true"></span>
+          delay
+            ? html`<div class="file-center folder-box">
+                ${boxWait(this.model, delay, () => (this.focused = true))}
+              </div>`
+            : listed
+              ? this.rows(listed, online)
+              : trouble?.wait || trouble?.older
+                ? html`<div class="file-center folder-box">
+                    <p role="status">${trouble.words}</p>
                   </div>`
-                : nothing
+                : trouble
+                  ? html`<p class="folder-wrong" role="alert">
+                      ${trouble.words}
+                      ${
+                        trouble.again
+                          ? html`<button
+                              type="button"
+                              class="text-button"
+                              ?disabled=${!online}
+                              @click=${() =>
+                                void this.read(
+                                  this.asked,
+                                  undefined,
+                                  this.keep,
+                                )}
+                            >
+                              Try again
+                            </button>`
+                          : nothing
+                      }
+                    </p>`
+                  : online
+                    ? html`<div
+                        class="folder-wait"
+                        role="status"
+                        aria-label="Reading the folder"
+                      >
+                        <span class="spinner" aria-hidden="true"></span>
+                      </div>`
+                    : nothing
         }
       </div>`;
   }

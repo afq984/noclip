@@ -13,6 +13,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/msgwire"
+	"github.com/afq984/noclip/internal/testbin"
 )
 
 // Each process runs in its own folder. It can wait at a step, ask even
@@ -93,6 +94,39 @@ func agyFleet(t *testing.T) *fleet {
 	return f
 }
 
+// agyPlaces runs a test of agents on the host, and then in a box, where noclip-ops reads their files
+// and has to be told apart from the hub. f.agents says where they are.
+func agyPlaces(t *testing.T, test func(t *testing.T, f *fleet, id string)) {
+	t.Run("host", func(t *testing.T) { test(t, toldFleet(t), launch.HostID) })
+	t.Run("box", func(t *testing.T) {
+		f := toldFleet(t)
+		f.agyBox(t)
+		test(t, f, f.ids[0])
+	})
+}
+
+// agyBox has the agents of the test in a box, with a made-up login of Antigravity's.
+func (f *fleet) agyBox(t *testing.T) {
+	t.Helper()
+	opsAre(t, testbin.RequireBinary(t, "NOCLIP_OPS_BIN"))
+	f.agents = f.ids[0]
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","agy"]' WHERE box=?`, f.agents)
+	f.agyLogin(t, true)
+	check(t, f.m.SetRunning(t.Context(), f.agents, f.s, true))
+	f.opened(t, f.agents)
+}
+
+func (f *fleet) agyLogin(t *testing.T, on bool) {
+	t.Helper()
+	file := filepath.Join(f.s.Home, ".gemini/antigravity-cli/antigravity-oauth-token")
+	if !on {
+		check(t, os.Remove(file))
+		return
+	}
+	check(t, os.MkdirAll(filepath.Dir(file), 0700))
+	check(t, os.WriteFile(file, []byte("{}"), 0600))
+}
+
 func (f *fleet) hasAgy(t *testing.T) {
 	t.Helper()
 	cli := filepath.Join(f.s.Home, ".local/bin/agy")
@@ -103,11 +137,15 @@ func (f *fleet) hasAgy(t *testing.T) {
 func (f *fleet) agyAgent(t *testing.T, name, session string, flags ...string) (StartedAgent, string) {
 	t.Helper()
 	dir := t.TempDir()
+	if f.agents != "" { // a box has only what is in its home
+		dir = filepath.Join(f.s.Home, "of-"+name)
+		check(t, os.Mkdir(dir, 0700))
+	}
 	check(t, os.WriteFile(dir+"/session", []byte(session), 0600))
 	for _, flag := range flags {
 		check(t, os.WriteFile(dir+"/"+flag, nil, 0600))
 	}
-	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "device", Key: name, Box: launch.HostID, Harness: "agy", Folder: dir, Name: name})
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "device", Key: name, Box: cmp.Or(f.agents, launch.HostID), Harness: "agy", Folder: dir, Name: name})
 	check(t, err)
 	return a, dir
 }
@@ -159,6 +197,7 @@ func TestAgyHost(t *testing.T) {
 		return string(b)
 	}
 	if read("args") != "acp --stdio --dangerously-skip-permissions\n" || !strings.Contains(read("env"), msgwire.TokenEnv+"=") ||
+		strings.Contains(read("env"), "AGY_CLI_DISABLE_AUTO_UPDATE") || // the host's own updates itself
 		strings.Count(read("in"), "Started by owner") != 1 || strings.Contains(read("in"), "elicitation") {
 		t.Fatal("wrong command or instructions")
 	}

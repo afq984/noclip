@@ -26,9 +26,9 @@ func execSQL(t testing.TB, db *sql.DB, stmt string, args ...any) {
 	}
 }
 
-func database(t testing.TB, names ...string) (Source, *sql.DB) {
+func database(t testing.TB, names ...string) (Stored, *sql.DB) {
 	t.Helper()
-	s := Source{Home: t.TempDir(), Session: session, Running: true}
+	s := Stored{Home: t.TempDir(), Session: session, Running: true}
 	if err := os.MkdirAll(filepath.Dir(s.path()), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +48,8 @@ func TestWAL(t *testing.T) {
 	for _, running := range []bool{true, false} {
 		s.Running = running
 		b, err := s.copy(t.Context(), 0, endStep)
-		if err != nil || len(b.rows) != 26 || !b.top || b.rows[0].status != 8 || b.rows[25].idx != 0 {
-			t.Fatal(err, len(b.rows))
+		if err != nil || len(b.Rows) != 26 || !b.Top || b.Rows[0].Status != 8 || b.Rows[25].Idx != 0 {
+			t.Fatal(err, len(b.Rows))
 		}
 	}
 	// The last writer can checkpoint and remove both side files.
@@ -62,7 +62,7 @@ func TestWAL(t *testing.T) {
 			t.Fatal(err, dir)
 		}
 		b, err := s.copy(t.Context(), 25, 26)
-		if err != nil || len(b.rows) != 1 || b.rows[0].status != 8 {
+		if err != nil || len(b.Rows) != 1 || b.Rows[0].Status != 8 {
 			t.Fatal(err, b)
 		}
 	}
@@ -124,12 +124,12 @@ func TestBatch(t *testing.T) {
 	execSQL(t, db, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<100)
 		INSERT INTO steps(idx,metadata,step_payload) SELECT i,X'01',zeroblob(CASE i WHEN 100 THEN ? ELSE 100 END) FROM n`, maxRow)
 	b, err := s.copy(t.Context(), 0, endStep)
-	if err != nil || b.top || len(b.rows) != 64 || !b.rows[0].large || b.rows[0].body != nil || b.rows[63].idx != 37 {
-		t.Fatal(err, len(b.rows))
+	if err != nil || b.Top || len(b.Rows) != 64 || !b.Rows[0].Large || b.Rows[0].Body != nil || b.Rows[63].Idx != 37 {
+		t.Fatal(err, len(b.Rows))
 	}
 	b, err = s.copy(t.Context(), 0, 37)
-	if err != nil || !b.top || len(b.rows) != 37 {
-		t.Fatal(err, len(b.rows))
+	if err != nil || !b.Top || len(b.Rows) != 37 {
+		t.Fatal(err, len(b.Rows))
 	}
 }
 
@@ -154,7 +154,7 @@ func TestBatchByteLimit(t *testing.T) {
 		VALUES (0,NULL,X'01'), (1,zeroblob(1048576),zeroblob(1048576)),
 		(2,zeroblob(1048576),zeroblob(1048576))`)
 	b, err := s.copy(t.Context(), 0, endStep)
-	if err != nil || b.top || len(b.rows) != 2 || b.rows[1].idx != 1 {
-		t.Fatal(err, b.top, len(b.rows))
+	if err != nil || b.Top || len(b.Rows) != 2 || b.Rows[1].Idx != 1 {
+		t.Fatal(err, b.Top, len(b.Rows))
 	}
 }

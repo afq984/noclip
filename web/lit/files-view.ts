@@ -1,10 +1,12 @@
-/** The host's folders and files, to browse (tasks/file-browser.md): over the whole screen on a
- * phone, beside the conversation at a desk. A file opened from here lies over it. */
+/** The folders and files of the host or of a box, to browse (tasks/file-browser.md,
+ * box-files-browse.md): over the whole screen on a phone, beside the conversation at a desk. A
+ * file opened from here lies over it. */
 import { LitElement, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import { boxMachine } from "../shared/box-address.ts";
+import { boxName } from "./boxes.ts";
 import { deskWidth } from "./file-view.ts";
 import "./folder-list.ts";
 import type { HubFolderList } from "./folder-list.ts";
@@ -22,6 +24,8 @@ export class HubFilesView extends SignalWatcher(LitElement) {
   @property({ type: Boolean }) accessor covered = false;
   /** The folder whose rows are shown, if any are. */
   @state() private accessor read: string | undefined;
+  /** The box can't be read as it is. */
+  @state() private accessor shut = false;
   /** Where each folder was left: how far down, and with how many rows. */
   private left = new Map<string, { top: number; rows: number }>();
   /** How far down to be, once the folder that's gone to is read. */
@@ -70,15 +74,26 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     }
     this.left.clear();
     this.read = this.restore = undefined;
+    this.shut = false;
     if (place && !before) {
       this.opener = document.activeElement;
       this.over = this.model.route;
     }
   }
-  /** A hub without the list of files would show a folder without any. */
+  /** The host or box whose folders these are. */
+  private get box() {
+    const id = this.place?.box;
+    return this.model.boxes.find((b) =>
+      id ? b.box === id : b.kind === "host",
+    );
+  }
+  /** A hub without the list of files would show a folder without any. And a box that's gone has
+   * none. */
   private get offered() {
-    const { authenticated, boxSupport } = this.model;
-    return !authenticated || !!boxSupport?.browse;
+    const { authenticated, boxSupport, ready } = this.model;
+    if (!authenticated) return true;
+    if (!this.place?.box) return !!boxSupport?.browse;
+    return !!boxSupport?.boxFolders && (!ready || !!this.box);
   }
   protected updated(changed: PropertyValues<this>) {
     if (this.place && !this.covered && !this.offered) this.close();
@@ -103,6 +118,9 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     }
   }
   private arrived(folder: string | undefined, rows: number) {
+    // Its rows were away: they come back where they were left.
+    if (folder !== undefined && this.read === undefined)
+      this.restore ??= this.left.get(folder)?.top;
     this.read = folder;
     if (folder === undefined) return;
     const stage = this.stage;
@@ -120,7 +138,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
     const place = this.place;
     if (!place || !this.offered) return nothing;
     const { online } = this.model;
-    const host = this.model.boxes.find((b) => b.kind === "host");
+    const box = this.box;
     return html`<section
       class="viewer viewer--file viewer--files side-pane"
       role="dialog"
@@ -141,9 +159,14 @@ export class HubFilesView extends SignalWatcher(LitElement) {
           >
             ${icon("close")}
           </button>
-          <span class="viewer-details"><b>Files</b></span>
+          <span class="viewer-details"
+            ><b>Files</b>${
+              box ? html`<small><bdi>${boxName(box)}</bdi></small>` : nothing
+            }</span
+          >
           ${
-            this.read === undefined
+            // There's no making a folder in a box.
+            this.read === undefined || place.box
               ? nothing
               : html`<button
                   type="button"
@@ -161,7 +184,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
             class="icon-btn"
             aria-label="Read the folder again"
             title="Read the folder again"
-            ?disabled=${!online}
+            ?disabled=${!online || this.shut}
             @click=${() => this.list?.reload()}
           >
             ${icon("refresh")}
@@ -170,13 +193,13 @@ export class HubFilesView extends SignalWatcher(LitElement) {
       </div>
       <div class="viewer-stage" @scroll=${this.scrolled}>
         ${
-          host
+          box
             ? keyed(
-                `${place.m}\n${place.term}`,
+                `${place.m}\n${place.term}\n${box.box}`,
                 html`<hub-folder-list
                   browse
                   .model=${this.model}
-                  .box=${host.box}
+                  .box=${box.box}
                   .start=${place.folder}
                   @went=${(event: CustomEvent<string>) => {
                     this.restore = 0;
@@ -186,14 +209,21 @@ export class HubFilesView extends SignalWatcher(LitElement) {
                     );
                   }}
                   @at=${(
-                    event: CustomEvent<{ folder?: string; rows: number }>,
-                  ) => this.arrived(event.detail.folder, event.detail.rows)}
+                    event: CustomEvent<{
+                      folder?: string;
+                      rows: number;
+                      shut: boolean;
+                    }>,
+                  ) => {
+                    this.shut = event.detail.shut;
+                    this.arrived(event.detail.folder, event.detail.rows);
+                  }}
                   @file=${(
                     event: CustomEvent<{ path: string; trigger: HTMLElement }>,
                   ) =>
                     openAgentFile(
                       this,
-                      boxMachine(host.box),
+                      boxMachine(box.box),
                       { path: event.detail.path },
                       event.detail.trigger,
                     )}
@@ -206,7 +236,7 @@ export class HubFilesView extends SignalWatcher(LitElement) {
   }
 }
 const sameAgent = (a: FilesPlace, b: FilesPlace) =>
-  a.m === b.m && a.term === b.term;
+  a.m === b.m && a.term === b.term && a.box === b.box;
 declare global {
   interface HTMLElementTagNameMap {
     "hub-files-view": HubFilesView;
