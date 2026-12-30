@@ -557,6 +557,20 @@ export class BoxSends {
         void this.save(model);
         continue;
       }
+      // Posted without its resume it would only be refused. One the hub may have is posted all
+      // the same, to learn what became of it.
+      if (
+        m.resumes &&
+        !model.boxSupport?.sendResumes &&
+        (!m.posted || m.unsaved)
+      ) {
+        this.change(m.rid, {
+          resumes: undefined,
+          notResumed: { text: "Not sent: reload noclip first." },
+        });
+        void this.save(model);
+        continue;
+      }
       const agent = `${m.box}/${m.agent}`;
       if (agents.has(agent)) continue;
       agents.add(agent);

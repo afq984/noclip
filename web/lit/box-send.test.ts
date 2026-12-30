@@ -17,7 +17,7 @@ import { runOver, type SavedBoxSends } from "./box-send.ts";
 import { copied } from "./box-copies.ts";
 import { HubStore } from "./model.ts";
 import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
-import { composerLine } from "./composer-line.ts";
+import { composerLine, resumeOffered } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
@@ -1315,6 +1315,59 @@ test("the run and the state that the reply brings are saved together", async (t)
   for (const { messages } of saves)
     for (const m of messages)
       assert.ok(m.state || (m.run === before && m.resumes));
+});
+
+/** A hub from before Send resumes: its welcome says nothing of it. */
+const older = (old: () => boolean) => (m: ClientMessage | HubMessage) => {
+  if (old() && m.t === "welcome") delete m.boxes!.sendResumes;
+  return false;
+};
+test("a hub from before Send resumes is promised nothing and sent no message to an ended agent", async (t) => {
+  const hub = boxHub("ended");
+  let old = false;
+  const { model, posted } = await run(
+    t,
+    hub,
+    undefined,
+    older(() => old),
+  );
+  const a = () => model.agent!;
+  assert.ok(resumeOffered(model, a()));
+  hub.online(false);
+  await settle();
+  await model.compose("Go on.");
+  await settle();
+  // The hub comes back as an earlier version.
+  old = true;
+  hub.online(true);
+  await settle();
+  assert.equal(posted().length, 0);
+  const [m] = model.boxSends.all;
+  assert.equal(m!.notResumed!.text, "Not sent: reload noclip first.");
+  assert.equal(m!.text, "Go on.");
+  assert.ok(!resumeOffered(model, a()));
+  const held = boxHold(model, a());
+  assert.equal(held, "Reload noclip to send to this agent");
+  assert.equal(composerLine(model, a(), { hint: held, held })!.show, "hint");
+});
+
+test("one such a hub may have had is still posted, to learn what became of it", async (t) => {
+  const hub = boxHub("ended");
+  const first = await run(t, hub, undefined, (m) => m.t === "box.send");
+  await first.model.compose("Go on.");
+  await settle();
+  first.model.dispose();
+  const later = await run(
+    t,
+    hub,
+    first.storage,
+    older(() => true),
+  );
+  await settle();
+  assert.equal(later.posted().length, 1);
+  const [m] = later.model.boxSends.all;
+  assert.equal(m!.state!.state, "done");
+  assert.equal(m!.text, "Go on.");
 });
 
 test("a message too old to be taken resumes nothing, and a fresh one behind it does", async (t) => {

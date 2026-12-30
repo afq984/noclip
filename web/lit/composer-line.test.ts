@@ -25,7 +25,11 @@ const agent = (on: Box, driver: Omit<Driver, "run">) =>
 const model = (on: Box, more: { off?: string; sendNote?: string } = {}) =>
   ({
     boxes: [on],
-    boxSupport: { harnesses: [], ...(more.off ? { off: more.off } : {}) },
+    boxSupport: {
+      harnesses: [],
+      sendResumes: true,
+      ...(more.off ? { off: more.off } : {}),
+    },
     sendNote: more.sendNote ?? "",
     draftKey: "a1",
     drafts: {},

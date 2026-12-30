@@ -2,7 +2,7 @@ import type { Agent } from "../shared/protocol.ts";
 import { takesAgents } from "./agent-start.ts";
 import { messagesWait } from "./agent-stop.ts";
 import { filesHint } from "./box-files.ts";
-import { boxOf, boxOffer, talksTo } from "./boxes.ts";
+import { beforeSendResumes, boxOf, boxOffer, talksTo } from "./boxes.ts";
 import {
   cannotRun,
   commandHint,
@@ -218,6 +218,7 @@ export function resumeOffered(model: HubStore, a: Agent) {
   const box = boxOf(model, a);
   return (
     !!a.driver?.resume &&
+    !beforeSendResumes(model) &&
     takesAgents(model, box) &&
     !(box && model.boxAsks.pending(box) === "delete")
   );

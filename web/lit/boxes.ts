@@ -427,6 +427,11 @@ export function stopWarning(box: Box, agents: Agent[], deleting = false) {
 /** Whether noclip shows an agent's conversation and writes to it. It can't to a box's or host
  * agent that a later version left, whose harness this one can't start. */
 export const talksTo = (a: Agent) => !a.box || a.transcript !== false;
+/** Whether the hub is from before Send resumes, under an app that's newer: an update under way,
+ * or a version gone back. Nothing here resumes its agents, and reloading gets the app that goes
+ * with the hub. */
+export const beforeSendResumes = (model: HubStore) =>
+  !!model.boxSupport && !model.boxSupport.sendResumes;
 /**
  * Why the composer can't send to a box agent, or "" when it can. The first that applies: its box
  * is gone; boxes are off (never the host); its box takes no work now; its own state. None holds
@@ -461,6 +466,8 @@ export function boxHold(model: HubStore, a: Agent) {
     return "Resume the agent to send";
   // The preview's box agents behave as terminals.
   if (!isBoxTarget(a.m) || !a.driver) return "";
+  if (a.driver.resume && talksTo(a) && beforeSendResumes(model))
+    return "Reload noclip to send to this agent";
   // A starting or initializing agent takes a message too: it waits for the agent.
   const ended = {
     stopping: "Can't send: the agent is stopping",

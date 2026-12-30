@@ -1403,6 +1403,10 @@ A refused resume sends nothing: the words and files stay in the message, with "N
 **Send anyway**. Only a Send of the user's resumes: not another agent's message, not opening the page, not a
 restart. "Stop and resume" resumes without a message, and its refusal stands above the field.
 
+A hub from before this, under a newer app (an update under way, or a version gone back), is promised
+nothing: the field holds what's written, under "Reload noclip to send to this agent", and a message
+still to be posted says "Not sent: reload noclip first."
+
 ## 8. Low bandwidth
 
 
