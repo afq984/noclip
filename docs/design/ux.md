@@ -464,8 +464,10 @@ agent will start. At a desk its × leads back to the screen it was opened over. 
 where most of the last 30 agents that the user started ran, at most five, most first, the last one's
 always among them, so that one-off folders don't push out the everyday ones. Then comes one for each place with none
 among them: Host's home, and in a box the folder its last agent ran in, or `~/work` where the user has
-started none. The hub makes that folder as the agent starts. The first time none is ticked, unless the
-user has started no agent yet and has just one box, which takes agents: then its folder is. Beside **Start** are the choice of harness, once there are two, the
+started none. The hub makes that folder as the agent starts. Up to three mounted folders come before
+an unused `~/work` or after places already used in that box. Only for the first agent in the user's
+only box, when it takes agents, is a place ticked in advance. It's the sole mounted folder, or
+`~/work` if there are none. With several mounted folders the user chooses. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
 "Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
 then there is the button, which says those words until another model is picked, and they are the list's

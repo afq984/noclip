@@ -222,12 +222,17 @@ export const notMounted = (box: Box | undefined, folder: string) =>
 export function firstPlace(model: HubStore): Place | undefined {
   const own = (boxes: Box[]) => boxes.filter((b) => b.kind !== "host");
   const [box] = own(takingBoxes(model));
-  return model.ready &&
-    box &&
-    own(model.boxes).length === 1 &&
-    !usedPlaces(model).length
-    ? { box: box.box, folder: starter }
-    : undefined;
+  if (
+    !model.ready ||
+    !box ||
+    own(model.boxes).length !== 1 ||
+    usedPlaces(model).length
+  )
+    return undefined;
+  const mounts = mountedPlaces(box);
+  return mounts.length > 1
+    ? undefined
+    : (mounts[0] ?? { box: box.box, folder: starter });
 }
 
 /** Where most of the last 30 agents that the user started ran, at most five places, most first
@@ -253,8 +258,8 @@ function everydayPlaces(used: Place[]) {
 }
 
 /** The places offered: the everyday ones, then one for each box that has none among them: where
- * its own last agent ran, or the starter. The host has its home. After a box's own come its
- * mounted folders, three at most. */
+ * its own last agent ran, or the starter. The host has its home. Offer up to three mounted
+ * folders before an unused starter, after any places already used. */
 export function recentPlaces(model: HubStore): Place[] {
   const boxes = new Set(model.boxes.map((b) => b.box));
   const recent: Place[] = [];
@@ -278,7 +283,8 @@ export function recentPlaces(model: HubStore): Place[] {
       .slice(0, 3)
       .filter((p) => !recent.some((r) => samePlace(r, p)));
     const own = recent.map((p) => p.box).lastIndexOf(box.box);
-    recent.splice(own + 1, 0, ...mounts);
+    const tried = used.some((p) => p.box === box.box);
+    recent.splice(tried ? own + 1 : own, 0, ...mounts);
   }
   return recent;
 }
