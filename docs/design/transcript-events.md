@@ -2,10 +2,8 @@
 
 Inputs:
 
-- **`docs/working-decisions.md`**: the coordinator parses on the machine and keeps no state; positions are
-  file identity plus a byte offset; a shrunk file means truncation.
+- **[Working decisions](../working-decisions.md)** on frame budgets and device access.
 - **`docs/design/ux.md`**: §2.3 (what each input aims at) and §7 (transcript rendering).
-- **Backend**: herdr TUI 0.9.5.
 - **Collie** (MIT, commit `9eeedd89`, 2026-10-31), `bridge/journal/`. Cited as `claude.ts:123`,
   meaning `bridge/journal/claude.ts` line 123. For ported code see [NOTICE](../../internal/transcript/NOTICE).
 - **Sampled logs**, used for aggregate counts, key names, and sizes. The repository contains no
@@ -95,7 +93,7 @@ type More struct {
 	Tail   string // last lines, for head+tail clips of tool output
 	Handle string `json:"h"` // "<keyh>:<gen>:<off>:<n>/<field>" (§3.1); resolved by fetch
 }
-type Image struct { Media string; Bytes int } // placeholder only; image bytes stay on the coordinator
+type Image struct { Media string; Bytes int } // placeholder only; image bytes omitted
 
 type UserMsg struct {
 	Clip
@@ -198,8 +196,8 @@ the origin kind for `non-human-origin`. The step body holds the notice text.
    de-duplicated by id.
 4. **The composer's aim** (ux.md §2.3: "last user turn seen") is the id of the newest `user` event
    with `source:"prompt"`, together with the stream key. The same event classification drives
-   Jump to prompt, prompt hashes, echo matching, send attribution and prompt summaries.
-5. **Cache.** IndexedDB records are keyed `(machine, stream key, event id)`. Next to them sit the
+   Jump to prompt, echo matching, send attribution and prompt summaries.
+5. **Cache.** IndexedDB records are keyed `(m, stream key, event id)`. Next to them sit the
    stream header `{gen, pv}` and the cursor. Any `reset` deletes every record of that stream.
 
 ### 1.4 What we drop silently
@@ -512,8 +510,7 @@ catch-up limit: `since` pages under a budget and sets `more`.
 ### 3.4 Codex rewind
 
 Codex writes a rewind as a new segment file whose `session_meta.history_base` points at the base
-(`codex.ts:15-23`; collie's 0.163.0 fixtures). The live process holds that new segment open, so
-discovery (§3.6) serves it, under a new key.
+(`codex.ts:15-23`, Collie’s 0.163.0 fixtures). The segment has its own key.
 
 The segment's first row yields `boundary{rewound}`, which the client draws as "Rewound, earlier turns
 not shown". The retained history is not read (Later, §7).
@@ -534,60 +531,17 @@ not shown". The retained history is not read (Later, §7).
 - **Card counts.** "N steps · 2m" fills in once the subagent stream is read, which the client does
   when the card is expanded or visible while running.
 
-### 3.6 Discovery: from a pane to a file
+### 3.6 Finding local files
 
-herdr 0.9.5 reports `agent_session` only after `herdr integration install`. noclip supports
-other discovery paths for installations without those optional hooks.
-
-**Primary path.** Call `pane.process_info`; it gives `foreground_processes[].pid` plus name, argv
-and cwd. For each pid, by `pane.agent`:
-
-- **Claude.** Read `~/.claude/sessions/<pid>.json`. Measured keys: `pid`, `sessionId`,
-  `procStart`, `status`, `cwd`, `startedAt`, `updatedAt`, `version`, `kind`.
-  - Accept it only if field 22 of `/proc/<pid>/stat` equals `procStart` and
-    `sessionId` is a canonical uuid (`claude.ts:75-81`).
-  - Find `<sessionId>.jsonl` by checking `~/.claude/projects/*/` (`claude.ts:1219-1237`).
-  - Found: `live` (plus `status`). Not found yet: `pending`.
-- **Codex.** List `/proc/<pid>/fd/*` with `readlink`. Keep targets whose real path is inside
-  `~/.codex/sessions` and named `rollout-*-<uuid>(_<uuid>)?.jsonl`.
-  - In embedded mode the Codex PID holds its rollout open. See the
-    [daemon mode details](integrations.md#codex-cli-01670-embedded-vs-daemon-mode).
-  - If several are open, take the greatest name. That gives `live`; none gives `pending`.
-
-**Fallback**, when no live process matches (the agent exited, or `process_info` failed):
-
-1. If herdr does report `agent_session`, use it only when its `agent` equals `pane.agent`
-   (Collie `HERDR_API.md:335-348`).
-   - Claude: the project scan above.
-   - Codex: walk `YYYY/MM/DD` in descending order; in the first day folder with a match, the
-     greatest matching name (`codex.ts:637-684`).
-2. Otherwise use the stream key the hub last saw for this pane (its session sightings,
-   working-decisions.md), passed as `open{key}`. The shape is validated, then the path is built and
-   contained.
-
-Either way the stream is `exited`.
-
-**Safety.**
-
-- An id must match the uuid pattern before it touches a path.
-- Every path is `realpath`'d and must stay inside its root (`files.ts:98-121`). Symlinks out of the
-  root read as "not found".
-- `kind:"path"` refs are refused (`claude.ts:1131-1133`).
+History enumerates Claude Code projects and Codex session files under the user’s home.
+It identifies a conversation by its parsed key. The caller cannot supply a file path.
+The reader checks that the file is regular and inside the harness’s tree. A subagent’s
+metadata and log are looked up under the parent session.
 
 ### 3.7 Liveness
 
-`open` and every `read` return `liveness{state, reason}`:
-
-- `live` and `pending` come from the primary path;
-- `exited` from the fallback;
-- `none`, with reason `unwatched`, from a hub that reads this computer's files with no herdr to ask: the session may
-  still run;
-- `stale` when the process found belongs to another agent than `pane.agent`, or a ref has a bad
-  shape. No transcript is served then;
-- `none` when nothing was found.
-
-`watch` reruns the primary path every 2 s. If the live process now names another key (`/clear`,
-resume, a Codex rewind), it pushes `moved{key}`, and the hub opens that key as a new conversation.
+The agent list supplies run state for Host and box agents. A file listed by History
+alone does not establish that a session is running. Watching it still shows new rows.
 
 ## 4. Wire size, trimming, text, calls
 
@@ -643,28 +597,11 @@ limit counts lines.
 - **Images** are placeholders only. Image data is never sent. Serving images goes behind a setting
   (Later).
 
-### 4.4 Coordinator calls
+### 4.4 Conversation requests
 
-These are coordinator requests over the stdio channel. The hub forwards them and stores no
-transcript text.
-
-| Call | Request | Reply |
-|---|---|---|
-| `transcript.open` | `{pane{id, agent}, agentSession?, key?, parent?{key, toolUseId}}` | `{stream, liveness}` |
-| `transcript.read` | `{key, mode:"tail"\|"since"\|"before", cursor?, before?: Pos, budget?{bytes, turns}}` | `{stream, liveness, events[], agents?, start: Pos, cursor, fromStart, more, reset?{reason}}` |
-| `transcript.fetch` | `{key, handle, offset?, limit?}` | `{text, offset, total}` (≤ 20 KiB per call), or `{diff}` for `/diff` |
-| `transcript.watch` | `{key, cursor}` | a stream of `read` replies and `moved{key}` |
-
-- **`open`** calls `pane.process_info` on the local herdr socket itself (§3.6). Tests inject it.
-- **`tail`** reads backward from the last `\n` until `budget.turns` user prompts are included or
-  `budget.bytes` of events are collected, whichever comes first. The default is 3 turns or 64 KiB
-  (ux.md §7.3); slow mode uses 1 turn. The reply starts at that turn's prompt.
-- **`before`** reads backward from `before` with the same budget. `fromStart` means offset 0 was
-  reached.
-- **`since`** reads forward from `cursor`. It stops at 64 KiB of events or 16 MiB raw, and then
-  sets `more`.
-- **`watch`** stats the file every 500 ms and reruns discovery every 2 s (§3.7). Its cursor lives
-  only as long as the stream.
+The hub reads local files through `history.Computer`. For `conv.open` and subsequent
+pages, watches and text fetches see [the API](api.md) §2.3. An agent with a box
+address has its own page source (§2.9).
 
 ### 4.5 Sync, end to end
 
@@ -720,9 +657,7 @@ transcript text.
 - **Pass-through.** Token-shaped text in every clipped field, in `unified_diff` lines, in JSON-string
   arguments and across ANSI escapes comes back unchanged, and a `fetch` slice at any offset is a slice
   of the original.
-- **Discovery** (fake `HOME`, `/proc` and `process_info` seams): Claude `procStart` match and
-  mismatch; Codex fds with 0, 1 and 2 rollouts; a symlink out of the root; agent mismatch;
-  fallback by `agent_session` and by key.
+- **Discovery.** Local sessions and subagents under a temporary home, including missing files, rewinds and links outside the root.
 - **Trimming.** Every §4.2 limit, and a `fetch` round-trip to the full text.
 
 ### 5.3 Drift test (the early guard for format changes)
@@ -748,7 +683,7 @@ The audit reports countable names matching `^[A-Za-z0-9_.:-]{1,64}$` and a separ
 `unknownNames` total for other names. Set `--test_env=DRIFT_STRICT=1` to fail on unknown
 record types or names.
 
-Run it on every machine before a coordinator upgrade and after any Claude Code or Codex update. A
+Run it after a Claude Code or Codex update. A
 new name becomes a mapping row only after the test has seen it in real data.
 
 ## 6. Packages
@@ -757,10 +692,9 @@ new name becomes a mapping row only after the test has seen it in real data.
 |---|---|
 | `internal/transcript` | model, wire JSON, id/Pos/handle/cursor codecs, ordered decode, clipping, classifier, titles, ANSI, unknown counter |
 | `internal/transcript/jsonl` | byte-exact reader (forward, backward, tail), Gen, anchor, `MaxRow`, containment |
-| `internal/transcript/claude` | parser, envelopes, pastes, sessions/pid reader, project scan, subagent meta map |
-| `internal/transcript/codex` | parser (code-mode items, `unified_diff` hunks), fd scan, date-walk fallback |
+| `internal/transcript/claude` | parser, envelopes, pastes, project scan, subagent meta map |
+| `internal/transcript/codex` | parser, code-mode items, `unified_diff` hunks and session lookup |
 | `internal/transcript/conv` | stream: discovery, liveness, Tail/Since/Before/Fetch/Watch, versions |
-| coordinator RPC | thin handlers |
 
 ## 7. Future work
 
@@ -771,7 +705,6 @@ new name becomes a mapping row only after the test has seen it in real data.
   - the root-uuid fallback;
   - the `continued-in` hand-over chain.
 
-  The PID path names the live file.
 - **Codex `history_base` chain.** Serve the retained history in front of a rewind segment, with
   cuts (`codex.ts:557-750`).
 - **Diffs.** A Myers line diff for proposed Edits; MultiEdit proposed diffs.
@@ -787,7 +720,6 @@ new name becomes a mapping row only after the test has seen it in real data.
   - Codex: other `turn_aborted` reasons, `event_msg/error`, `local_shell_call`,
     `parsed_cmd` `search`/`list_files`, and injected `user` messages of other
     kinds.
-- **Multiple roots.** `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, readable from `/proc/<pid>/environ`.
 - **Not planned yet:** the message queue, spill files (`tool-results/*.txt`), and Codex subagent
   threads.
 

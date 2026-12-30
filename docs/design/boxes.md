@@ -108,7 +108,7 @@ In the hub the host is one more box record, under the ID `host`, turned on by `h
 never made by `Create`, which copies logins into the home of the box it inserts, here the user's own. Its creator is
 the device `host`, a name no paired device has. No mount is checked, and boxes that are off don't turn it off. A host
 agent's command has a box's environment and, of the hub's, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`,
-`SSH_AUTH_SOCK`, `USER` and `SHELL`; never a `HERDR_` variable. Turning the setting off leaves a running host alone:
+`SSH_AUTH_SOCK`, `USER` and `SHELL`. Turning the setting off leaves a running host alone:
 `systemctl --user stop noclip-host.service`.
 
 The host's record moves to the folders the hub has now at its next start, as after a new user ID, which changes the
