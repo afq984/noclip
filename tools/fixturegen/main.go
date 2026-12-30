@@ -173,7 +173,7 @@ func generate(write func(string, any)) {
 	write("asks", map[string]any{"permission": permission, "question": question, "codex": approval})
 	machines := []map[string]any{{"m": "local", "label": "Local", "state": "up"}, {"m": "devbox", "label": "devbox", "state": "up"}, {"m": "sandbox-2", "label": "sandbox-2", "state": "down", "since": now - 120000, "error": "ssh: exit 255"}}
 	agents := []map[string]any{}
-	for i, s := range []string{"idle", "working", "blocked", "done", "unknown", "blocked", "blocked", "blocked", "working"} {
+	for i, s := range []string{"idle", "working", "blocked", "done", "unknown", "blocked", "blocked"} {
 		m := "local"
 		if i >= 2 {
 			m = "devbox"
@@ -181,7 +181,7 @@ func generate(write func(string, any)) {
 		if i == 4 {
 			m = "sandbox-2"
 		}
-		term := []string{"claude", "live", "permission", "codex", "unknown", "question", "approval", "worker", "worker-working"}[i]
+		term := []string{"claude", "live", "permission", "codex", "unknown", "question", "approval"}[i]
 		kind := "claude"
 		key := "claude/fixture"
 		if term == "codex" || term == "approval" {
@@ -200,13 +200,6 @@ func generate(write func(string, any)) {
 				x = approval
 			}
 			a["ask"] = x
-		}
-		if i >= 7 {
-			manager := "codex"
-			if term == "worker-working" {
-				manager = "worker"
-			}
-			a["managed"] = hub.Managed{By: &hub.AgentRef{M: m, Term: manager}}
 		}
 		agents = append(agents, a)
 	}

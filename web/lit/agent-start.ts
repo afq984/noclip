@@ -187,7 +187,7 @@ export const usedPlaces = (model: HubStore): Place[] =>
   [...model.agents]
     .sort((a, b) => (a.term < b.term ? 1 : -1))
     .flatMap((a) =>
-      a.box && a.cwd && !a.startedBy && !a.managed && !neverReady(a)
+      a.box && a.cwd && !a.startedBy && !neverReady(a)
         ? [{ box: a.box.box, folder: homeRelative(a.cwd) }]
         : [],
     );

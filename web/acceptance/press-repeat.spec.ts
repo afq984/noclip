@@ -63,7 +63,7 @@ async function working(newPage: (o: object) => Promise<Page>) {
 test("quick keys on the pad go, also near the edge two keys share", async ({
   newPage,
 }) => {
-  const page = await open(newPage, "/a/devbox/worker?mock=1&view=screen");
+  const page = await open(newPage, "/a/devbox/permission?mock=1&view=screen");
   await page.getByTestId("screen-keys").click();
   const pad = page.getByRole("group", { name: "Keys", exact: true });
   const edge = async (name: string, down: number) => {
@@ -82,9 +82,9 @@ test("quick keys on the pad go, also near the edge two keys share", async ({
 test("Stop pressed again and again after Dismiss gets through", async ({
   newPage,
 }) => {
-  const page = await open(newPage, "/a/devbox/worker?mock=1");
+  const page = await open(newPage, "/a/devbox/permission?mock=1");
   await page.evaluate(() =>
-    window.__mockHub!.setStatus("devbox", "worker", "working"),
+    window.__mockHub!.setStatus("devbox", "permission", "working"),
   );
   await expect(page.getByTestId("stop")).toBeVisible();
   // Stop takes no press for the first 600 ms of work.
@@ -151,7 +151,7 @@ for (const target of ["stop", "composer-send"])
   });
 
 for (const [kind, path] of [
-  ["messages", "/a/devbox/worker?mock=1"],
+  ["messages", "/a/devbox/permission?mock=1"],
   ["chat messages", "/a/local/builder?mock=1&scenario=chat"],
   [
     "chat messages with no transcript",
@@ -219,9 +219,9 @@ for (const target of ["stop", "composer-send"])
 test("a double click on Dismiss does not reach Stop as it moves under the mouse", async ({
   newPage,
 }) => {
-  const page = await open(newPage, "/a/devbox/worker?mock=1");
+  const page = await open(newPage, "/a/devbox/permission?mock=1");
   await page.evaluate(() =>
-    window.__mockHub!.setStatus("devbox", "worker", "working"),
+    window.__mockHub!.setStatus("devbox", "permission", "working"),
   );
   await expect(page.getByTestId("stop")).toBeVisible();
   // Stop takes no press for the first 600 ms of work.

@@ -82,8 +82,6 @@ for (const size of sizes)
       await expect(row(page, "web-claude").locator(".row-name")).toHaveText(
         "claude",
       );
-      await expect(row(page, "api-review")).toContainText("Managed by claude");
-      await expect(page.getByTestId("managed-group")).toHaveCount(0);
       await expect(groups.nth(2).getByTestId("agent-row")).toContainText(
         "as of",
       );
@@ -315,41 +313,6 @@ for (const size of sizes)
       await expect(page.locator("hub-screen")).toBeVisible();
       await expect(page).toHaveURL(/view=screen/);
       await expect.poll(() => screens(page)).toEqual(["local/claude"]);
-    });
-
-    test("managers come only from the agent's own box", async ({ page }) => {
-      const options = async () => {
-        await page.getByRole("button", { name: "More", exact: true }).click();
-        const values = await page
-          .getByTestId("manager-select")
-          .locator("option")
-          .evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value));
-        await page.keyboard.press("Escape");
-        return values;
-      };
-      await boot(page, "/a/local/api-review");
-      expect(await options()).toEqual(["", "local/api-claude"]);
-      await boot(page, "/a/local/claude");
-      expect(await options()).toEqual([""]);
-      // docs has no running driver, so it can't manage until it resumes.
-      await boot(page, "/a/local/web-claude");
-      expect(await options()).toEqual([""]);
-      // Assigning within a box moves docs out of Needs you, still marked.
-      await boot(page, "/a/local/web-docs");
-      expect(await options()).toEqual(["", "local/web-claude"]);
-      await page.getByRole("button", { name: "More", exact: true }).click();
-      await page.getByTestId("manager-select").selectOption("local/web-claude");
-      await expect(page.locator(".conv-header .meta")).toContainText(
-        "managed by claude",
-      );
-      if (phone) await page.getByTestId("back-agents").click();
-      await expect(needsRow(page, "web-docs")).toHaveCount(0);
-      await expect(row(page, "web-docs")).toContainText("Managed by claude");
-      if (!phone)
-        await expect(row(page, "web-docs")).toHaveAttribute(
-          "aria-current",
-          "page",
-        );
     });
 
     test("the selected row is the one the agent was opened from", async ({
@@ -1523,16 +1486,13 @@ test("joining a message partway says so without opening anything", async ({
   await expect(row.locator("details")).toHaveCount(0);
 });
 
-test("an agent at a box's address is offered no manager and takes files", async ({
-  page,
-}) => {
+test("an agent at a box's address takes files", async ({ page }) => {
   await page.goto(
     "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
   );
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await page.getByRole("button", { name: "More" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByTestId("manager-select")).toHaveCount(0);
   await expect(page.locator(".sheet-none")).toHaveText("No prompts yet.");
   await page.getByRole("button", { name: "Close dialog" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);

@@ -193,9 +193,6 @@ test("Antigravity has no Hold approvals switch", async ({ page }) => {
     sheet.getByText("Not available for Antigravity agents yet."),
   ).toBeVisible();
   await expect(sheet.getByTestId("hold-switch")).toHaveCount(0);
-  await expect(
-    sheet.getByRole("combobox", { name: "Managed by" }),
-  ).toBeVisible();
 });
 
 test("missing capabilities disable Hold and typed screen answers", async ({

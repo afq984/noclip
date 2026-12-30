@@ -399,7 +399,7 @@ test("after pairing again, what had no answer is unconfirmed and Stop works", as
   await hub.serve(page);
   await page.goto("/");
   await pair(page);
-  await page.goto("/a/devbox/worker-working");
+  await page.goto("/a/local/live");
   await input(page).fill("run it");
   await page.getByTestId("composer-send").click();
   await expect.poll(() => hub.sent.length).toBe(1);

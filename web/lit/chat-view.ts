@@ -10,7 +10,6 @@ import type {
   PeerMessage,
 } from "../shared/chat.ts";
 import type { Agent, EventID, TranscriptEvent } from "../shared/protocol.ts";
-import { isQuiet } from "../shared/management.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
@@ -82,16 +81,10 @@ export function badge(count: number) {
 }
 
 export function agentHasNeed(
-  agent: Pick<
-    Agent,
-    "status" | "chatQuestion" | "managed" | "outcome" | "driver"
-  >,
+  agent: Pick<Agent, "status" | "chatQuestion" | "outcome" | "driver">,
 ) {
   return (
-    (agent.status === "blocked" ||
-      !!agent.chatQuestion ||
-      lostOutcome(agent)) &&
-    !isQuiet(agent)
+    agent.status === "blocked" || !!agent.chatQuestion || lostOutcome(agent)
   );
 }
 

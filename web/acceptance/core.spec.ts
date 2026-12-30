@@ -60,13 +60,11 @@ test("agents keep machine and pane order; needs-you is longest-wait-first", asyn
         .getByTestId("agent-row")
         .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-agent"))),
     ).toEqual(
-      agents.agents
-        .filter((a) => a.m === m.m && !("managed" in a))
-        .map((a) => `${a.m}/${a.term}`),
+      agents.agents.filter((a) => a.m === m.m).map((a) => `${a.m}/${a.term}`),
     );
   }
   const needs = agents.agents
-    .filter((a) => a.status === "blocked" && !("managed" in a))
+    .filter((a) => a.status === "blocked")
     .sort((a, b) => a.since - b.since)
     .map((a) => `${a.m}/${a.term}`);
   expect(

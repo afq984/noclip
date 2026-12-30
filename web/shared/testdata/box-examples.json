@@ -57,7 +57,7 @@
         { "re": "3", "code": "bad_request" }
       ]
     },
-    {"name": "a box agent's address reaches no terminal handler", "welcome": {"sendVersion": 0}, "send": [{"t": "approvals.set", "id": "1", "m": "box:b-1", "term": "a-1", "hold": true}, {"t": "agent.manage", "id": "2", "m": "box:b-1", "term": "a-1", "managed": true}, {"t": "agent.manage", "id": "3", "m": "local", "term": "claude", "managed": true, "by": {"m": "box:b-1", "term": "a-1"}}, {"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "1", "code": "not_supported"}, {"re": "2", "code": "not_supported"}, {"re": "3", "code": "not_supported"}, {"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
+    {"name": "a box agent's address reaches no terminal handler", "welcome": {"sendVersion": 0}, "send": [{"t": "approvals.set", "id": "1", "m": "box:b-1", "term": "a-1", "hold": true}, {"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "1", "code": "not_supported"}, {"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
     {
       "name": "a terminal send is accepted, and refused once it names a box or an agent",
       "welcome": { "sendVersion": 0 },

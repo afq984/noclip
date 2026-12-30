@@ -152,9 +152,7 @@ export class HubState {
   set read(value: Record<string, number>) {
     this._read.set(value);
   }
-  private _folded = new Signal.State<Record<string, boolean>>({
-    managed: true,
-  });
+  private _folded = new Signal.State<Record<string, boolean>>({});
   get folded() {
     return this._folded.get();
   }

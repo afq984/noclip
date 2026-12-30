@@ -7,7 +7,6 @@ import { customElement, property, state } from "lit/decorators.js";
 import { SignalWatcher } from "@lit-labs/signals";
 import type { HubStore } from "./model.ts";
 import type { Agent, Box } from "../shared/protocol.ts";
-import { isQuiet } from "../shared/management.ts";
 import { boxStatus } from "../shared/box-status.ts";
 import { conversationID } from "./model.ts";
 import { attachmentName } from "../shared/chat.ts";
@@ -50,7 +49,7 @@ export function turnWaitsForBox(model: HubStore, a: Agent) {
 /** Whether an agent waits in Needs you. */
 export function needsYou(model: HubStore, a: Agent) {
   if (a.removed) return false;
-  if (mustCatchUp(a)) return !isQuiet(a);
+  if (mustCatchUp(a)) return true;
   if (!agentHasNeed(a)) return false;
   return (
     a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
@@ -234,12 +233,6 @@ export class HubAgents extends SignalWatcher(LitElement) {
       !needs &&
       (!a.box ||
         this.displayedNeeds.some((b) => b.m === a.m && b.term === a.term));
-    const manager =
-      a.box && isQuiet(a)
-        ? m.agents.find(
-            (b) => b.m === a.managed?.by?.m && b.term === a.managed?.by?.term,
-          )
-        : undefined;
     // One row is selected: the one the agent was opened from. With no recorded origin (a URL, a
     // push, a reload) that is the Needs you row while it shows, else the group row. A folded
     // group hands the selection to the agent's other row.
@@ -247,8 +240,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const inNeeds = this.displayedNeeds.some(
       (b) => b.m === a.m && b.term === a.term,
     );
-    const groupShown =
-      !m.folded[a.box ? `box:${a.box.box}` : isQuiet(a) ? "managed" : a.m];
+    const groupShown = !m.folded[a.box ? `box:${a.box.box}` : a.m];
     const fromNeeds = m.listOrigin?.id === id ? m.listOrigin.needs : undefined;
     const wantNeeds =
       fromNeeds === undefined
@@ -282,9 +274,6 @@ export class HubAgents extends SignalWatcher(LitElement) {
         ? box
           ? boxName(box)
           : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)
-        : "",
-      manager
-        ? html`Managed by <bdi>${manager.label || manager.name}</bdi>`
         : "",
       a.chatQuestion
         ? `Asks in chat: ${a.chatQuestion.text}`
@@ -361,9 +350,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     else
       this.displayedNeeds = this.displayedNeeds
         .map((a) => m.agents.find((b) => b.m === a.m && b.term === a.term) ?? a)
-        .filter((a) => !isQuiet(a) && (!a.box || m.listed.includes(a)));
-    const managed = m.agents.filter((a) => !a.box && isQuiet(a));
-    const working = managed.filter((a) => a.status === "working").length;
+        .filter((a) => !a.box || m.listed.includes(a));
     return html`<section
       data-testid="agents-list"
       class="agents-list list-pane"
@@ -616,14 +603,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                         </button>`
                       : nothing
                 }
-                ${repeat(
-                  [
-                    ...others.filter((a) => !isQuiet(a)),
-                    ...others.filter(isQuiet),
-                  ],
-                  agentKey,
-                  (a) => this.row(a),
-                )}
+                ${repeat(others, agentKey, (a) => this.row(a))}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
                   !deleting && !inBox.length && this.knownIdle(box)
@@ -667,35 +647,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
                       </button>
                     </h2>
                     <div ?hidden=${!!m.folded[machine.m]}>
-                      ${m.agents.filter((a) => a.m === machine.m && !a.box && !isQuiet(a)).map((a) => this.row(a))}
+                      ${m.agents.filter((a) => a.m === machine.m && !a.box).map((a) => this.row(a))}
                     </div>
                   </section>`,
               )
-          }
-          ${
-            managed.length
-              ? html`<section data-testid="managed-group" class="machine-group">
-                  <h2>
-                    <button
-                      class="group-h"
-                      aria-expanded=${!m.folded.managed ? "true" : "false"}
-                      @click=${() => m.toggleMachine("managed")}
-                    >
-                      <span
-                        >Managed<span class="count"
-                          >${` · ${managed.length}`}</span
-                        ></span
-                      ><span class="chev" aria-hidden="true"></span
-                      ><span class="note"
-                        >${working ? `${working} working` : ""}</span
-                      >
-                    </button>
-                  </h2>
-                  <div ?hidden=${!!m.folded.managed}>
-                    ${managed.map((a) => this.row(a))}
-                  </div>
-                </section>`
-              : nothing
           }
           ${m.boxes.length || !m.listed.length ? nothing : this.newBox()}
           ${

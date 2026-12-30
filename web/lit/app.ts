@@ -12,18 +12,7 @@ import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
 import "./pane-divider.ts";
 import "./files-view.ts";
-import type {
-  Agent,
-  AgentRef,
-  Box,
-  HistoryRow,
-  Machine,
-} from "../shared/protocol.ts";
-import {
-  agentKey,
-  isQuiet,
-  managerChainIncludes,
-} from "../shared/management.ts";
+import type { Agent, Box, HistoryRow, Machine } from "../shared/protocol.ts";
 import "./screen.ts";
 import "./settings.ts";
 import { needsYou, turnWaitsForBox } from "./agents.ts";
@@ -204,8 +193,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   @state() accessor newBox = false;
   @state() accessor holdBusy = false;
   @state() accessor holdFailed = "";
-  @state() private accessor managerPending: string | undefined;
-  @state() private accessor managerFailed = "";
   /** Why the last Reload did nothing, where it's said beside what was pressed. */
   @state() private accessor reloadFailed = "";
   @state() accessor ctrlArmed = false;
@@ -460,7 +447,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           candidate?.box &&
           inStoppedFold(this.hub, candidate) &&
           !showsStopped(this.hub, candidate.box.box);
-        if (candidate && !isQuiet(candidate) && !unseen) {
+        if (candidate && !unseen) {
           a = candidate;
           break;
         }
@@ -725,8 +712,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.media = undefined;
       this.holdBusy = false;
       this.holdFailed = "";
-      this.managerPending = undefined;
-      this.managerFailed = "";
     }
     if (this.hub.view !== "screen") {
       this.dock = "";
@@ -851,7 +836,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     rows.at(next < 0 ? -1 : next % rows.length)?.focus();
   }
   private openChatSwitch = () => {
-    this.managerFailed = "";
     this.promptsOpen = true;
     void this.updateComplete.then(() =>
       this.querySelector<HTMLButtonElement>(
@@ -1624,7 +1608,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             ></span
           >
           <span class="meta"
-            >${a ? this.headerStatus(a) : nothing}${a?.managed ? this.managedMeta(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
+            >${a ? this.headerStatus(a) : nothing}${sub ? this.subagentMeta(sub) : this.whereMeta(a, box, note)}</span
           >
         </div>
         <div
@@ -1671,7 +1655,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           aria-haspopup="dialog"
           aria-expanded=${this.promptsOpen}
           @click=${() => {
-            this.managerFailed = "";
             this.promptsOpen = true;
           }}
         >
@@ -1891,22 +1874,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           }</span
         ></span
       ></span
-    >`;
-  }
-  private managedMeta(a: Agent) {
-    if (a.managed?.away)
-      return html`<span class="managed">· manager away</span>`;
-    const by = a.managed?.by;
-    const manager =
-      by &&
-      this.hub.agents.find(
-        (agent) => agent.m === by.m && agent.term === by.term,
-      );
-    if (!manager)
-      return html`<span class="managed" title="Managed">· managed</span>`;
-    const label = manager.label || manager.name;
-    return html`<span class="managed" title=${`Managed by ${label}`}
-      >· managed <span class="by">by <bdi>${label}</bdi></span></span
     >`;
   }
   private emptyConversation() {
@@ -2242,98 +2209,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           ? ""
           : "Failed";
   }
-  private async setManager(select: HTMLSelectElement, by?: AgentRef) {
-    const m = this.hub;
-    const agent = m.agent;
-    if (!agent || !m.online || agent.stale || this.managerPending !== undefined)
-      return;
-    this.managerPending = select.value;
-    this.managerFailed = "";
-    const entryVersion = m.entryVersion;
-    const result = await m.askRequest({
-      t: "agent.manage",
-      id: m.id(),
-      m: agent.m,
-      term: agent.term,
-      ...(by ? { managed: true, by } : { managed: false }),
-    });
-    if (m.entryVersion !== entryVersion) return;
-    this.managerPending = undefined;
-    if (result?.t === "ok") {
-      this.promptsOpen = false;
-      return;
-    }
-    select.value = m.agent?.managed?.by ? agentKey(m.agent.managed.by) : "";
-    const code = result?.t === "err" ? result.code : "";
-    this.managerFailed =
-      code === "other_machine"
-        ? "Pick an agent on the same computer."
-        : code === "self"
-          ? "An agent can't manage itself."
-          : code === "cycle"
-            ? "They would end up managing each other."
-            : code === "unknown_manager"
-              ? "That agent isn't running."
-              : "Failed";
-  }
-  private managerPicker(agent: Agent) {
-    const m = this.hub;
-    const lookup = new Map(m.agents.map((a) => [agentKey(a), a]));
-    const label = (a: Agent) => a.label || a.name;
-    const candidates = m.listed
-      .filter(
-        (a) =>
-          a.m === agent.m &&
-          a.box?.box === agent.box?.box &&
-          !a.stale &&
-          !a.outcome &&
-          !managerChainIncludes(lookup, a, agent),
-      )
-      .sort((a, b) =>
-        label(a).localeCompare(label(b), undefined, { sensitivity: "base" }),
-      );
-    const current = agent.managed?.by ? agentKey(agent.managed.by) : "";
-    const manager = current && candidates.find((a) => agentKey(a) === current);
-    const busy = this.managerPending !== undefined;
-    const selected = this.managerPending ?? current;
-    const explanation =
-      agent.managed?.away || (current && !manager)
-        ? `Its manager isn't running. After a minute away, ${agent.name} counts as yours again until it's back.`
-        : manager
-          ? `${label(manager)} watches ${agent.name}. It stays out of Needs you and only pushes chat. They can message each other.`
-          : `Pick an agent to watch ${agent.name}. A managed agent leaves Needs you and only pushes chat.`;
-    return html`<div class="manager-row">
-      <label class="label" for="manager-select">Managed by</label>
-      <select
-        id="manager-select"
-        data-testid="manager-select"
-        aria-describedby="manager-explain"
-        aria-busy=${busy}
-        ?disabled=${!m.online || agent.stale || busy}
-        .value=${live(selected)}
-        @change=${(event: Event) => {
-          const select = event.currentTarget as HTMLSelectElement;
-          const candidate = lookup.get(select.value);
-          if (!select.value || candidate)
-            void this.setManager(
-              select,
-              candidate && { m: candidate.m, term: candidate.term },
-            );
-        }}
-      >
-        <option value="" ?selected=${selected === ""}>Nobody (yours)</option>
-        ${candidates.map((a) => {
-          const key = agentKey(a);
-          return html`<option value=${key} ?selected=${selected === key}>
-            ${label(a)}
-          </option>`;
-        })}
-        ${current && !manager ? html`<option value=${current} ?selected=${selected === current} disabled>Not running</option>` : nothing}
-      </select>
-      <span class="explain" id="manager-explain">${explanation}</span>
-      ${this.managerFailed ? html`<span class="switch-status switch-status--danger" role="status" data-testid="manager-status">${this.managerFailed}</span>` : nothing}
-    </div>`;
-  }
   /** Open for the agent on screen, for as long as its model can be changed. */
   private modelPicker() {
     const m = this.hub,
@@ -2531,7 +2406,6 @@ export class HubApp extends SignalWatcher(LitElement) {
                         }`
                     : nothing
                 }
-                ${m.agent && !isBoxTarget(m.agent.m) ? this.managerPicker(m.agent) : nothing}
                 ${this.sheetEnd()}`
         }
       </section>

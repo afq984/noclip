@@ -9,7 +9,6 @@ import { MockBoxes, type BoxFailure } from "./mock-box-hub.ts";
 import { boxStatus as fileBoxStatus } from "./box-status.ts";
 import { boxMachine, isBoxRid, isBoxTarget } from "./box-address.ts";
 import { boxLimits, encodedBytes, snapshotPages } from "./box-budget.ts";
-import { managerChainIncludes } from "./management.ts";
 import type { AttachLimits, ChatMessage, FileContents } from "./chat.ts";
 import type {
   CommentLimits,
@@ -232,8 +231,6 @@ export class MockHub {
   }
   private inputFailureReason: Reason | undefined;
   inputFailure(reason?: Reason) { this.inputFailureReason = reason; }
-  private nextManageFailure?: ErrorCode;
-  failNextManage(code: ErrorCode) { this.nextManageFailure = code; }
   private phase = 0;
   private nextDialog = 0;
   private awaitsWorking = new Map<string, number>();
@@ -1254,7 +1251,7 @@ export class MockHub {
       return;
     }
     // A box address never reaches a handler written for terminals.
-    const targets = ["m" in q ? q.m : undefined, "by" in q ? q.by?.m : undefined,
+    const targets = ["m" in q ? q.m : undefined,
       "peer" in q ? q.peer?.m : undefined, ...("items" in q ? q.items.map((i) => i.m) : [])];
     const fileBox = (q.t === "file.open" || q.t === "file.ticket") && this.boxes.boxes.find((b) => boxMachine(b.box) === q.m && b.kind !== "host");
     const hostFile = fileBox || (q.t === "file.open" || q.t === "file.ticket") && q.m === boxMachine("host");
@@ -1348,37 +1345,6 @@ export class MockHub {
         const fallback = clone(a.ask.kind === "question" ? this.fixtures.asks.question : this.fixtures.asks.permission);
         a.ask = { ...fallback, id: `${q.dialog}_fallback`, prev: q.dialog, state: "fallback", source: "screen" };
         this.delta(a);
-        this.emit(c, { t: "ok", re: q.id });
-        break;
-      }
-      case "agent.manage": {
-        if (this.nextManageFailure) {
-          err(this.nextManageFailure);
-          delete this.nextManageFailure;
-          break;
-        }
-        if (!q.m || !q.term || typeof q.managed !== "boolean" || !q.managed && "by" in q) {
-          err("bad_request"); break;
-        }
-        const agents = new Map(this.agents.map((agent) => [agentID(agent), agent]));
-        const a = agents.get(agentID(q));
-        if (q.managed) {
-          const by = q.by;
-          if (by == null) { err("manager_required"); break; }
-          if (typeof by.m !== "string" || !by.m || typeof by.term !== "string" || !by.term) {
-            err("bad_request"); break;
-          }
-          if (by.m !== q.m) { err("other_machine"); break; }
-          if (by.term === q.term) { err("self"); break; }
-          const manager = agents.get(agentID(by));
-          // A manager and its agent share a box, or are both outside boxes.
-          if (manager && manager.box?.box !== a?.box?.box) { err("other_machine"); break; }
-          // A manager whose driver ended can't watch anyone until it resumes.
-          if (!manager || manager.stale || manager.outcome) { err("unknown_manager"); break; }
-          if (managerChainIncludes(agents, by, q)) { err("cycle"); break; }
-          if (a) a.managed = { by: clone(by) };
-        } else if (a) delete a.managed;
-        if (a) this.delta(a);
         this.emit(c, { t: "ok", re: q.id });
         break;
       }
@@ -2574,7 +2540,6 @@ export interface MockControl {
   /** Changes how the long conversation of the "long-host" scenario answers. */
   setLong(control: LongControl): void;
   inputFailure(reason?: Reason): void;
-  failNextManage(code: ErrorCode): void;
   setStatus(m: string, term: string, status: Status): void;
   setConversation(m: string, term: string, key: string, liveness?: "live" | "exited" | "missing"): void;
   removeAgent(m: string, term: string): void;
@@ -2798,7 +2763,6 @@ export async function createMockTransport(): Promise<Transport> {
     resetPage: (m, key, reset) => hub.resetPage(m, key, reset),
     setLong: (control) => hub.setLong(control),
     inputFailure: reason => hub.inputFailure(reason),
-    failNextManage: code => hub.failNextManage(code),
     setStatus: (m,term,status) => hub.setStatus(m,term,status),
     setConversation: (m, term, key, liveness) => hub.setConversation(m, term, key, liveness),
     removeAgent: (m, term) => hub.removeAgent(m, term),

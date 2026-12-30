@@ -213,12 +213,11 @@ test("a box where the user has started nothing offers ~/work, and the host its h
     recentPlaces(placed(...given)).map((p) => `${p.box}:${p.folder}`);
   const boxes = [hosted, { box: "api" }, { box: "web" }];
   assert.deepEqual(offered(boxes), ["host:", "api:work", "web:work"]);
-  // What another agent started, or noclip itself, is nobody's choice of folder.
+  // What another agent started is nobody's choice of folder.
   assert.deepEqual(
     offered(boxes, [
       ran("1", "api", "~/src"),
       ran("2", "web", "~/a", { startedBy: "a-1" }),
-      ran("3", "web", "~/b", { managed: true }),
     ]),
     ["api:src", "host:", "web:work"],
   );

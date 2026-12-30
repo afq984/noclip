@@ -308,7 +308,6 @@ export interface Machine {
   since?: number;
   error?: string;
 }
-export type AgentRef = { m: string; term: string };
 /** Why a box isn't plainly in its phase. The hub's word, never the box's (api.md §2.9). */
 export type BoxReason =
   | "delete_stop" | "delete_files" | "delete_records"
@@ -730,7 +729,6 @@ export interface Agent extends ChatAgent {
     overridden?: boolean;
     processUnavailable?: boolean;
   };
-  managed?: { by?: AgentRef; away?: boolean };
   /** The box holding this agent; absent outside boxes. */
   box?: BoxRef;
   /**
@@ -1163,11 +1161,6 @@ export type ErrorCode =
   | "verification_required"
   | "approvals_unavailable"
   | "approval_process_unavailable"
-  | "manager_required"
-  | "other_machine"
-  | "self"
-  | "unknown_manager"
-  | "cycle"
   | "chat_unavailable" | "chat_off" | "agent_gone" | "codex_daemon" | "queue_full"
   | "bad_body" | "bad_type" | "bad_attachment" | "storage_full" | "too_many_files" | "cid_conflict"
   | "box_unavailable" | "box_failed" | "outcome_unknown" | "agent_state" | "loss_changed"
@@ -1231,8 +1224,6 @@ export type ClientMessage =
   | { t: "approvals.set"; id: string; m: string; term: string; hold: boolean | null }
   | { t: "approvals.default.set"; id: string; kind: string; hold: boolean }
   | ChatRequest
-  | ({ t: "agent.manage"; id: string } & AgentRef &
-      ({ managed: true; by: AgentRef } | { managed: false; by?: never }))
   /** Box messages: api.md §2.9. `key` is saved by the app before it sends. */
   | {
       t: "box.create";

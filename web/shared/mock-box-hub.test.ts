@@ -731,8 +731,6 @@ test("a box address never reaches a terminal", async () => {
   // A terminal on a machine named like the box is a terminal, and the box's input isn't its.
   hub["addFixtureAgent"]({ ...real, m: a.box!.box, term: a.term });
   assert.equal(await result({ t: "approvals.set", m: a.m, term: a.term, hold: true }), "not_supported");
-  assert.equal(await result({ t: "agent.manage", m: "local", term: "claude", managed: true,
-    by: { m: a.m, term: a.term } }), "not_supported");
   assert.equal(await result({ t: "send.verify", rid: rid("boxed-00") }), "not_supported");
   assert.equal(messages.some((m) => m.t === "screen.frame"), false);
   hub.boxes.scene("a-scenario", { driver: { state: "live", run: a.driver!.run }, status: "idle" });

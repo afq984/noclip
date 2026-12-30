@@ -898,7 +898,7 @@ export class HubStore extends HubState {
     );
     await this.persistPending();
     this.read = read ?? {};
-    this.folded = { managed: true, ...folded };
+    this.folded = { ...folded };
     this.thinkingHidden = hidden ?? false;
     this.recordsShown = recordsShown ?? false;
     await this.chat.restore();
@@ -2253,7 +2253,7 @@ export class HubStore extends HubState {
     this.frames = new Map();
     this.ready = false;
     this.read = {};
-    this.folded = { managed: true };
+    this.folded = {};
     this.stoppedKeptOpen.clear();
     this.fetched = new Map();
     this.copied.clear();
