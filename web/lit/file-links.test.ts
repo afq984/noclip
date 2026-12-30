@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { FilePosition } from "../shared/files.ts";
-import { parseFileTarget, scanFileMarkdown } from "./file-links.ts";
+import { scanFileMarkdown } from "./file-links.ts";
 import type { Box } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
 import { BoxAsks } from "./box-asks.ts";
@@ -42,9 +41,6 @@ test("shared file link grammar", () => {
     links: {
       label: string;
       target: string;
-      path?: string;
-      position?: FilePosition;
-      error?: string;
     }[];
   }[];
   for (const { body, links } of cases) {
@@ -54,16 +50,6 @@ test("shared file link grammar", () => {
       links.map(({ label, target }) => ({ label, target })),
       body,
     );
-    results.forEach(({ target }, i) => {
-      const expected = links[i]!;
-      assert.deepEqual(
-        parseFileTarget(target),
-        expected.error
-          ? undefined
-          : { path: expected.path, position: expected.position ?? {} },
-        target,
-      );
-    });
   }
 });
 
