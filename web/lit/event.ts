@@ -692,7 +692,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       }
     </div>`;
   }
-  /** A message that isn't the user's, drawn as a terminal agent's messages are (chat-view.ts).
+  /** A message from another agent.
    * One may hold the user's words if it doesn't name an agent, so that is open from the start,
    * unless the app's own copy of it may stand below. */
   private fromAgent(

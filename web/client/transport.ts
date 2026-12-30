@@ -11,7 +11,7 @@ const hubTypes: Record<HubMessage["t"], true> = {
   "conv.page": true, "conv.events": true, "conv.moved": true, "conv.text": true,
   "history.page": true, "history.summaries": true, "screen.frame": true, "screen.diff": true,
   rules: true, devices: true,
-  "chat.msg": true, "chat.page": true, "chat.ready": true, "chat.more": true, "chat.peerRefs": true, "blob.ready": true, "blob.states": true, "file.content": true, "file.ticket": true, "change.listed": true, "change.content": true, "change.deleted": true, "folder.listed": true, "folder.created": true,
+  "chat.msg": true, "chat.page": true, "chat.ready": true, "chat.more": true, "blob.ready": true, "blob.states": true, "file.content": true, "file.ticket": true, "change.listed": true, "change.content": true, "change.deleted": true, "folder.listed": true, "folder.created": true,
 };
 
 export type CloseAction = "reconnect" | "pair" | "revoke" | "update";

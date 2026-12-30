@@ -7,7 +7,7 @@ import {
   readRecoveryText,
 } from "../shared/recovery.ts";
 import { canSendAgain } from "../shared/recovery.ts";
-import type { FilePlace, PeerChat } from "../shared/chat.ts";
+import type { FilePlace } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
 import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
@@ -155,26 +155,6 @@ function growEvents(events: TranscriptEvent[], incoming: TranscriptEvent[]) {
   }
   return next;
 }
-function mergePeerChat(
-  previous: Page | undefined,
-  events: TranscriptEvent[],
-  incoming: PeerChat | undefined,
-  omitted: string[] | undefined,
-): Pick<Page, "peerChat" | "peerChatMissing"> {
-  if (!previous) return { peerChat: incoming, peerChatMissing: omitted };
-  const facts = { ...previous.peerChat };
-  const missing = new Set(previous.peerChatMissing);
-  for (const event of events)
-    if (event.kind === "result")
-      for (const ref of event.channel?.msgs ?? [])
-        if (!ref.owner) {
-          delete facts[ref.msg];
-          missing.delete(ref.msg);
-        }
-  for (const msg of omitted ?? []) missing.add(msg);
-  return { peerChat: { ...facts, ...incoming }, peerChatMissing: [...missing] };
-}
-
 /** A reading of History's rows: its words, how many pages it's to have, how many it has and
  * what's in them, and where the next one begins. */
 type HistoryRead = {
@@ -186,13 +166,6 @@ type HistoryRead = {
   before?: string;
 };
 type HistoryPage = Extract<HubMessage, { t: "history.page" }>;
-function peerRefKey(
-  m: { m: string; key: string },
-  cursor: string,
-  re?: string,
-) {
-  return JSON.stringify([m.m, m.key, cursor, re ?? ""]);
-}
 export type InputOrigin = "stop" | "keys" | "ask";
 export type ListOrigin = { id: string; needs: boolean };
 /** What a box agent without a name is called: its folder's (api.md §2.9). */
@@ -406,9 +379,6 @@ export class HubStore extends HubState {
   ) {
     if (uid) this.unfolded[open ? "add" : "delete"](`${what}:${uid}`);
   }
-  private peerRefs = new Map<string, string[]>();
-  private peerChatRequest: ReturnType<ChatModel["request"]> | undefined;
-  private peerChatRetry: ReturnType<typeof setTimeout> | undefined;
   /** What Copy has read of cut texts, so that a second press has it at once. */
   private copied = new Map<string, string>();
   fetching = new Map<
@@ -824,7 +794,6 @@ export class HubStore extends HubState {
     this.boxAnswers.stop();
     this.boxFiles.stop();
     this.stopScreen();
-    this.stopPeerChat();
     this.disconnectReads();
     this.chat.disconnect();
     this.push.dispose();
@@ -951,7 +920,6 @@ export class HubStore extends HubState {
           this.readHistory(undefined);
           this.tasks.offline();
           this.before.set(undefined);
-          this.stopPeerChat();
           this.disconnectReads();
           this.chat.disconnect();
         }
@@ -1380,15 +1348,9 @@ export class HubStore extends HubState {
           });
         break;
       }
-      case "chat.peerRefs": {
-        const key = peerRefKey(m, m.forCursor, m.forRequest);
-        this.peerRefs.set(key, [...(this.peerRefs.get(key) ?? []), ...m.msgs]);
-        break;
-      }
       case "conv.page": {
         if (this.deleted.has(m.m)) break;
         if (m.re) this.opening.delete(m.re);
-        const omitted = this.takePeerRefs(m, m.cursor, m.re);
         const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
         if (this.unavailableTranscript.get() === id)
@@ -1457,7 +1419,6 @@ export class HubStore extends HubState {
           agents: { ...keep?.agents, ...m.agents },
           subagent: m.subagent ?? previous?.subagent,
           cleared: m.cleared ?? previous?.cleared,
-          ...mergePeerChat(keep, m.events, m.peerChat, omitted),
           events: !replace
             ? mergeEvents(previous?.events ?? [], m.events)
             : older
@@ -1488,13 +1449,11 @@ export class HubStore extends HubState {
           this.before.set(undefined);
         if (id === this.draftKey) {
           void this.chat.loadAllHistory();
-          void this.loadPeerChat();
         }
         break;
       }
       case "conv.events": {
         if (!m.cursor) break;
-        const omitted = this.takePeerRefs(m, m.cursor);
         const id = conversationID(m.m, m.key),
           page = this.pages.get(id);
         if (page) {
@@ -1505,7 +1464,6 @@ export class HubStore extends HubState {
             cursor: m.cursor,
             agents: { ...page.agents, ...m.agents },
             subagent: m.subagent ?? page.subagent,
-            ...mergePeerChat(page, m.events, m.peerChat, omitted),
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
@@ -1513,7 +1471,6 @@ export class HubStore extends HubState {
           this.chat.syncPage(next);
           if (id === this.draftKey) {
             void this.chat.loadAllHistory();
-            void this.loadPeerChat();
           }
         }
         break;
@@ -1797,83 +1754,6 @@ export class HubStore extends HubState {
     void this.storage.set("drafts", this.drafts);
     return id;
   }
-  private takePeerRefs(
-    m: { m: string; key: string },
-    cursor: string,
-    re?: string,
-  ) {
-    const key = peerRefKey(m, cursor, re);
-    const refs = this.peerRefs.get(key);
-    this.peerRefs.delete(key);
-    return refs;
-  }
-
-  private stopPeerChat() {
-    this.peerRefs.clear();
-    this.peerChatRequest = undefined;
-    clearTimeout(this.peerChatRetry);
-    this.peerChatRetry = undefined;
-  }
-
-  private async loadPeerChat() {
-    const page = this.page;
-    if (
-      !page?.peerChatMissing?.length ||
-      !this.authenticated ||
-      !this.online ||
-      this.peerChatRequest ||
-      this.peerChatRetry
-    )
-      return;
-    const id = conversationID(page.m, page.key);
-    const msgs = page.peerChatMissing.slice(0, 50);
-    const request = this.chat.request({
-      t: "chat.get",
-      id: this.id(),
-      msgs,
-      peer: { m: page.m, key: page.key },
-    });
-    this.peerChatRequest = request;
-    const reply = await request;
-    if (this.peerChatRequest !== request) return;
-    this.peerChatRequest = undefined;
-
-    const current = this.pages.get(id);
-    if (
-      !current?.peerChatMissing?.length ||
-      current.stream.gen !== page.stream.gen
-    ) {
-      void this.loadPeerChat();
-      return;
-    }
-    const result = reply?.t === "chat.page" ? reply : undefined;
-    const records = result?.peerChat;
-    const resolved = new Set(
-      records
-        ? msgs.filter((msg) => !result.more || Object.hasOwn(records, msg))
-        : [],
-    );
-    if (resolved.size) {
-      const facts = { ...current.peerChat };
-      for (const msg of current.peerChatMissing)
-        if (resolved.has(msg) && records?.[msg]) facts[msg] = records[msg];
-      const next = {
-        ...current,
-        peerChat: facts,
-        peerChatMissing: current.peerChatMissing.filter(
-          (msg) => !resolved.has(msg),
-        ),
-      };
-      this.pages = new Map(this.pages).set(id, next);
-      this.storePage(id, next);
-      void this.loadPeerChat();
-    } else {
-      this.peerChatRetry = setTimeout(() => {
-        this.peerChatRetry = undefined;
-        void this.loadPeerChat();
-      }, 1_000);
-    }
-  }
   refreshPush() {
     const current = this.push.value;
     if (current)
@@ -2053,7 +1933,6 @@ export class HubStore extends HubState {
     this.chat.syncPage(page);
     if (id !== this.draftKey) return;
     void this.chat.loadAllHistory();
-    void this.loadPeerChat();
   }
   /** The waits for an agent's next record, its background work held meanwhile. */
   private lulls = new Map<string, ReturnType<typeof setTimeout>>();
@@ -2142,7 +2021,6 @@ export class HubStore extends HubState {
       }
       this.read = { ...this.read, [conversationID(m, key)]: this.now };
       void this.storage.set("read", this.read);
-      void this.loadPeerChat();
     }
     // Also an agent with no conversation: a start that failed may have none.
     this.seeResults();
@@ -2213,7 +2091,6 @@ export class HubStore extends HubState {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     this.unsaved.clear();
-    this.stopPeerChat();
     this.agentsCursor = undefined;
     this.sendsSince = 0;
     this.device = undefined;

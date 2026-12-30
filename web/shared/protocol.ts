@@ -1,4 +1,4 @@
-import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition, PeerChat } from "./chat.ts";
+import type { AttachLimits, ChannelCall, ChannelResult, ChatAgent, ChatReply, ChatRequest, FilePosition } from "./chat.ts";
 /** Hand-written hub.v1 wire model: docs/design/api.md §2 and transcript-events.md §1. */
 export type AgentKind = string;
 export type Status = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -875,8 +875,6 @@ export interface Page {
   stream: Stream;
   liveness: Liveness;
   events: TranscriptEvent[];
-  peerChat?: PeerChat | undefined;
-  peerChatMissing?: string[] | undefined;
   agents?: Record<string, AgentInfo>;
   /** On a page of the end of a subagent's own conversation, or with what is new in it. */
   subagent?: SubagentInfo | undefined;
@@ -1571,21 +1569,12 @@ export type HubMessage =
       key: string;
       stream?: Stream;
       events: TranscriptEvent[];
-      peerChat?: PeerChat;
       cursor: Cursor;
       agents?: Record<string, AgentInfo>;
       subagent?: SubagentInfo;
       liveness?: Liveness;
     }
   | { t: "conv.moved"; m: string; key: string; to: string }
-  | {
-      t: "chat.peerRefs";
-      m: string;
-      key: string;
-      forCursor: Cursor;
-      forRequest?: string;
-      msgs: string[];
-    }
   | {
       t: "conv.text";
       re: string;

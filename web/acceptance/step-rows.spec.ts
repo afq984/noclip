@@ -203,11 +203,6 @@ for (const size of sizes) {
     const files = page.getByTestId("ask-card").locator(".step");
     await expect(files).toHaveCount(2);
     await atTheEnd(files);
-    // What agents write to each other.
-    await page.goto("/a/local/builder?mock=1&scenario=chat-peer-states");
-    const messages = page.getByTestId("transcript").locator(".step--msg");
-    await expect(messages.first()).toBeVisible();
-    await atTheEnd(messages);
   });
 }
 

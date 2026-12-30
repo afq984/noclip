@@ -299,7 +299,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.addEventListener("drop", this.strayFiles);
     this.width.addEventListener("change", this.widthChanged);
     this.addEventListener("paste", this.paste);
-    this.addEventListener("open-chat-switch", this.openChatSwitch);
     this.addEventListener("box-sheet", this.openBoxSheet);
     this.addEventListener("box-new", this.openNewBox);
     this.addEventListener("click", this.rowClicked);
@@ -321,7 +320,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     window.removeEventListener("drop", this.strayFiles);
     this.width.removeEventListener("change", this.widthChanged);
     this.removeEventListener("paste", this.paste);
-    this.removeEventListener("open-chat-switch", this.openChatSwitch);
     this.removeEventListener("box-sheet", this.openBoxSheet);
     this.removeEventListener("box-new", this.openNewBox);
     this.removeEventListener("click", this.rowClicked);
@@ -831,14 +829,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     e.preventDefault();
     rows.at(next < 0 ? -1 : next % rows.length)?.focus();
   }
-  private openChatSwitch = () => {
-    this.promptsOpen = true;
-    void this.updateComplete.then(() =>
-      this.querySelector<HTMLButtonElement>(
-        "[data-testid=chat-switch]",
-      )?.focus(),
-    );
-  };
   private paste = (event: ClipboardEvent) => {
     const m = this.hub;
     if (!(event.target instanceof HTMLElement)) return;

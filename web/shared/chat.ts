@@ -175,7 +175,7 @@ export type ChatRequest =
       window?: ChatWindow;
       skipTails?: string[];
     } & AgentRef)
-  | { t: "chat.get"; id: string; msgs: string[]; peer?: { m: string; key: string } }
+  | { t: "chat.get"; id: string; msgs: string[] }
   | {
       t: "blob.begin";
       id: string;
@@ -186,25 +186,11 @@ export type ChatRequest =
     }
   /** Whether the hub still has these uploads; at most 20. */
   | { t: "blob.query"; id: string; blobs: string[] };
-export interface PeerMessage {
-  dir: "in" | "out";
-  from: string;
-  to: string;
-  state: "queued" | "claimed" | "read" | "expired" | "failed" | "cancelled";
-  reason?: string;
-  awaitsReply?: boolean;
-  autoReply?: boolean;
-  answered?: boolean;
-  answerAutoReply?: boolean;
-}
-
-export type PeerChat = Record<string, PeerMessage>;
-
 export type ChatReply =
   | { t: "file.content"; re: string; file: FileContents; content?: string; download?: string; downloadTTL?: number }
   | { t: "file.ticket"; re: string; download: string; downloadTTL: number }
   | { t: "chat.msg"; re?: string; version: number; msg: ChatMessage }
-  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean; peerChat?: PeerChat }
+  | { t: "chat.page"; re: string; msgs: ChatMessage[]; more: boolean; bounded?: boolean }
   | { t: "chat.ready" | "chat.more"; since: number }
   | { t: "blob.ready"; re: string; blob: string; put: string }
   | {

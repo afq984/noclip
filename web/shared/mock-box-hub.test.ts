@@ -721,7 +721,6 @@ test("a box address never reaches a terminal", async () => {
   assert.equal(await result({ t: "screen.refresh", m: a.m, term: a.term }), "not_supported");
   assert.equal(messages.some((m) => m.t === "screen.frame"), false);
   assert.equal(await result({ t: "history.summaries", items: [{ m: a.m, key: a.conv!.key }] }), "not_supported");
-  assert.equal(await result({ t: "chat.get", msgs: [], peer: { m: a.m, key: a.conv!.key } }), "not_supported");
   // A send that names a box never reaches the terminal its m and term point at.
   const real = hub.inspect().agents.find((t) => !t.box && t.conv)!, sent = hub.inspect().sends.length;
   for (const [i, more] of [{ box: a.box!.box }, { agent: a.term }, { box: undefined }].entries())

@@ -8,7 +8,7 @@ import { ifDefined } from "lit/directives/if-defined.js";
 import { guard } from "lit/directives/guard.js";
 import { stepIcon } from "./icons.ts";
 import { groupEvents, ownRow, placeKey } from "./grouping.ts";
-import { chatBlock, messageRow } from "./chat-view.ts";
+import { chatBlock } from "./chat-view.ts";
 import type { ChatSlots } from "./chat-view.ts";
 import { answers, textAbove } from "./answers.ts";
 import { saidLine } from "./said-line.ts";
@@ -26,17 +26,7 @@ export function blocks(
   earlier = false,
   folds: Folds = noFolds,
 ) {
-  const replaces = (event: TranscriptEvent) =>
-    !!(
-      chat?.cards.has(event.id) ||
-      (event.kind === "call" &&
-        (() => {
-          const result = chat?.result.get(event.id)?.channel;
-          return (
-            result?.refused === "chat_off" || result?.msgs.some((m) => !m.owner)
-          );
-        })())
-    );
+  const replaces = (event: TranscriptEvent) => !!chat?.cards.has(event.id);
   const loaded = callNames(all);
   const answered = answers(all);
   // Whether these are what the page begins with, or one of its later turns.
@@ -84,22 +74,8 @@ export function blocks(
     kept(model, chat, answered, above, folds, (chunk) => {
       const first = chunk[0]!;
       const cards = chat?.cards.get(first.id);
-      if (cards?.length) {
-        const result = chat?.result.get(first.id);
-        return html`${cards.map((id) => chatBlock(id, first.id, model))}
-        ${first.kind === "call" && result ? messageRow(first, result, model) : null}`;
-      }
-      if (first.kind === "call") {
-        const result = chat?.result.get(first.id);
-        if (result) {
-          const row = messageRow(first, result, model);
-          if (
-            result.channel?.refused === "chat_off" ||
-            result.channel?.msgs.some((m) => !m.owner)
-          )
-            return row;
-        }
-      }
+      if (cards?.length)
+        return cards.map((id) => chatBlock(id, first.id, model));
       const calls = chunk.filter((e) => e.kind === "call");
       // Keyed, so that what is open stays with its own row when another lands before it.
       const render = () =>
@@ -256,7 +232,7 @@ function kept(
       : chunk;
     const shown = !drawn.length
       ? nothing
-      : chat?.cards.has(id) || chat?.result.has(id)
+      : chat?.cards.has(id)
         ? build(drawn)
         : guard([model, ...drawn], () => build(drawn));
     // What a hidden step presented stays.

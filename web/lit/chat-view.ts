@@ -7,16 +7,15 @@ import type {
   ChatMessage,
   ChatSlot,
   FileLink,
-  PeerMessage,
 } from "../shared/chat.ts";
 import type { Agent, EventID, TranscriptEvent } from "../shared/protocol.ts";
 import { chatDeliveryHint, holdMillis } from "./chat-model.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 import type { MediaSelection } from "./viewer.ts";
 import { fileCard, mediaGrid } from "./attachments.ts";
-import { icon, stepIcon } from "./icons.ts";
+import { icon } from "./icons.ts";
 import { guardPresses } from "./press-guard.ts";
-import { chatMarkdown, inertFileLinks } from "./chat-markdown.ts";
+import { chatMarkdown } from "./chat-markdown.ts";
 import type { FileSelection } from "./file-view.ts";
 import { time } from "./presentation.ts";
 import { lostOutcome } from "./driver-word.ts";
@@ -86,119 +85,6 @@ export function agentHasNeed(
   return (
     agent.status === "blocked" || !!agent.chatQuestion || lostOutcome(agent)
   );
-}
-
-function peerChip(fact: PeerMessage | undefined) {
-  if (!fact) return "";
-  switch (fact.state) {
-    case "expired":
-      return "✕ expired";
-    case "failed":
-      return fact.reason ? `✕ ${fact.reason.replaceAll("_", " ")}` : "";
-    case "cancelled":
-      return "";
-    default:
-      if (fact.answered) return "replied";
-      if (fact.state === "read") return "read";
-      return fact.awaitsReply ? "waiting" : "queued";
-  }
-}
-
-export function messageRow(
-  call: Extract<TranscriptEvent, { kind: "call" }>,
-  result: Extract<TranscriptEvent, { kind: "result" }>,
-  model: HubStore,
-) {
-  const refused = result.channel?.refused === "chat_off";
-  const peers = result.channel?.msgs.filter((m) => !m.owner) ?? [];
-  if (!refused && !peers.length) return nothing;
-  const command = call.command?.text ?? "";
-  const snippet = command
-    .replace(
-      /^.*?\bmsg\s+(?:send\s+|reply\s+(?:['"]?msg_[a-z2-7]{16}['"]?\s+)?)/,
-      "",
-    )
-    .replace(
-      /^(?:--(?:to|thread|reply-to|timeout|cid)(?:=|\s+)\S+\s+|--(?:wait|json)\s+)*/,
-      "",
-    )
-    .replace(/^(['"])(.*)\1$/, "$2");
-  const label = model.agent?.label || model.agent?.name || "The agent";
-  const lines = (result.text ?? "").split("\n");
-  const rows = peers.map(({ msg }) => {
-    const fact = model.page?.peerChat?.[msg];
-    const begin = lines.findIndex((line) =>
-      line.startsWith(`[noclip] message ${msg} from agent `),
-    );
-    const end = lines.indexOf(`[noclip] end ${msg}`, begin + 1);
-    return {
-      direction: fact
-        ? fact.dir === "out"
-          ? `→ ${fact.to}`
-          : `← ${fact.from}`
-        : "",
-      text:
-        begin < 0
-          ? snippet
-          : lines
-              .slice(begin + 1, end < 0 ? undefined : end)
-              .filter((line) => line.startsWith("│ "))
-              .map((line) => line.slice(2))
-              .join("\n"),
-      state: peerChip(fact),
-      auto: fact?.autoReply || fact?.answerAutoReply,
-    };
-  });
-  if (refused)
-    rows.push({
-      direction: "→ owner",
-      text: snippet,
-      state: "Chat off",
-      auto: false,
-    });
-  return html`<div class="steps">
-    ${rows.map(
-      (row, i) =>
-        html`<details
-          ?open=${row.state === "Chat off"}
-          data-event-id=${i === 0 ? call.id : nothing}
-        >
-          <summary class="step step--msg">
-            ${stepIcon("chat")}
-            <span class="tool">Message</span
-            >${row.direction ? html`<span class="msg-dir">${row.direction}</span>` : nothing}
-            <span class="target">${row.text.split("\n", 1)[0]}</span>
-            ${
-              row.state
-                ? html`<span
-                    class=${`chip ${row.state === "Chat off" || row.state.startsWith("✕ ") ? "chip--danger" : ""}`}
-                    >${row.state}</span
-                  >`
-                : nothing
-            }
-            <span class="chev" aria-hidden="true"></span>
-          </summary>
-          <div class="step-content">
-            <div class="msg-quote">${inertFileLinks(row.text)}</div>
-            ${row.auto ? html`<p class="desc">Auto-reply</p>` : nothing}
-            ${
-              row.state === "Chat off"
-                ? html` <p class="desc">
-                      ${label} tried to message you, but chat is off for
-                      ${label}. It was told chat is off and carried on.
-                    </p>
-                    <button
-                      class="btn btn-quiet"
-                      @click=${(event: Event) => (event.currentTarget as HTMLElement).dispatchEvent(new Event("open-chat-switch", { bubbles: true }))}
-                    >
-                      Turn on chat
-                    </button>`
-                : nothing
-            }
-          </div>
-        </details>`,
-    )}
-  </div>`;
 }
 
 @customElement("hub-chat-message")
@@ -492,7 +378,6 @@ export class HubChatMessage extends SignalWatcher(LitElement) {
 export interface ChatSlots {
   cards: Map<string, string[]>;
   skipped: Set<string>;
-  result: Map<string, Extract<TranscriptEvent, { kind: "result" }>>;
   positions: Map<string, EventID>;
   pending: ChatMessage[];
 }
@@ -505,7 +390,6 @@ export function transcriptChats(
   const slots: ChatSlots = {
     cards: new Map(),
     skipped: new Set(),
-    result: new Map(),
     positions: new Map(),
     pending: [],
   };
@@ -524,20 +408,13 @@ export function transcriptChats(
   for (const event of events) {
     if (event.kind !== "result" || !event.channel) continue;
     const call = calls.get(event.callId);
-    if (call) slots.result.set(call.id, event);
     const id = call?.id ?? event.id;
     for (const m of event.channel.msgs) {
       const row = known.get(m.msg);
       if (m.owner && row?.dir === (m.by === "owner" ? "out" : "in"))
         add(id, m.msg);
     }
-    if (
-      call &&
-      (slots.cards.has(id) ||
-        event.channel.refused === "chat_off" ||
-        event.channel.msgs.some((m) => !m.owner))
-    )
-      slots.skipped.add(event.id);
+    if (call && slots.cards.has(id)) slots.skipped.add(event.id);
   }
   for (const m of rows) {
     if (m.slot && m.slot.key === model.key) add(m.slot.event, m.msg);

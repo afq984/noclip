@@ -274,17 +274,3 @@ export function textMarkdown(
     },
   });
 }
-
-export function inertFileLinks(source: string) {
-  const { links } = scanFileMarkdown(source);
-  if (!links.length) return escapeMarker(source);
-  const chars = Array.from(source);
-  const chunks: string[] = [];
-  let cursor = 0;
-  for (const { start, end, label, target } of links) {
-    chunks.push(start >= cursor ? chars.slice(cursor, start).join("") : " ");
-    chunks.push(inertText({ start, end, label, target }));
-    cursor = Math.max(cursor, end);
-  }
-  return escapeMarker(chunks.join("") + chars.slice(cursor).join(""));
-}
