@@ -1399,36 +1399,28 @@ hub-new-agent {
   flex: 0 1000000 auto; /* all of it before the state, not a fraction of a pixel */
   min-width: 0;
   display: flex;
-  /* From the left as they read, but the context first when it's about room. */
-  flex-flow: row-reverse wrap;
-  justify-content: flex-end;
-  height: var(--leading-xs);
   overflow: hidden;
-}
-/* Where not even "· 2 subag…" fits, nothing of it shows: the words then wrap to a second line,
-   out of sight, below the context, which then stands next to the state, or below this one of no
-   width. */
-.beside::before {
-  content: "";
-  order: -1;
-  height: 100%;
 }
 .beside > .counts {
-  flex: 1 1 5.5em;
-  max-width: max-content;
+  display: flex;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
-.counts:not(:last-child) {
-  margin-right: var(--space-1);
+.counts > * {
+  flex: none;
+}
+.counts > .cut {
+  visibility: hidden;
+}
+.counts:not(:last-child) > * {
+  padding-right: var(--space-1);
 }
 /* The place, the folder, the counts and who manages it give way before it does: it is cut last,
    where the state leaves it no room. */
 .beside > .context-near {
-  order: -1;
   position: relative;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1436,7 +1428,7 @@ hub-new-agent {
 /* Where the header can't hold the widest state ("Working · 59m 59s") beside "· Context 100%
    full", it says "82% full", with room for counts after a short state, so that the words don't change with it. A screen
    reader still gets "Context". */
-@container conv-meta (max-width: 20.875em) {
+@container conv-meta (max-width: 22em) {
   .context-word {
     position: absolute;
     width: 1px;
@@ -1445,7 +1437,10 @@ hub-new-agent {
     clip: rect(0 0 0 0);
   }
 }
-.counts > * + * {
+.counts + .context-near {
+  left: var(--count-offset, 0);
+}
+.counts:last-child > * + * {
   margin-left: var(--space-1);
 }
 /* The location takes only what the others leave, so it gives way before any of them does. From a

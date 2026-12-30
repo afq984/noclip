@@ -301,6 +301,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   disconnectedCallback() {
     super.disconnectedCallback();
     this.composerResize.disconnect();
+    this.countResize.disconnect();
     this.hub.dispose();
     this.connection.dispose();
     this.resets?.close();
@@ -1486,6 +1487,24 @@ export class HubApp extends SignalWatcher(LitElement) {
       </div>
     </div>`;
   }
+  // Leave each count its natural width so it can come back as soon as it fits.
+  // Close up the context against the last whole count, or the state itself.
+  private lastCount: Element | null = null;
+  private countResize = new ResizeObserver(() => {
+    const counts = this.lastCount?.parentElement;
+    if (!counts) return;
+    const { left, right } = counts.getBoundingClientRect();
+    let end = left;
+    for (const part of counts.children) {
+      const edge = part.getBoundingClientRect().right;
+      part.classList.toggle("cut", edge > right);
+      if (edge <= right) end = edge;
+    }
+    counts.parentElement!.style.setProperty(
+      "--count-offset",
+      `${end - right}px`,
+    );
+  });
   /** The state as the list says it, then what runs in the background (choice 3). */
   private headerStatus(listed: Agent, all = true) {
     const m = this.hub,
@@ -1493,8 +1512,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       state = shownStatus(m, a),
       { since: _, turnStartedAt: __, ...untimed } = a;
     // Only an open turn is timed.
-    // In one element, which is cut with "…" where the header is too narrow for them. How full
-    // the context is stands after it, and is cut last.
     const near = all ? contextNear(a) : undefined,
       beside = [
         ...(a.mode === "plan" ? ["Plan mode"] : []),
@@ -1669,6 +1686,17 @@ export class HubApp extends SignalWatcher(LitElement) {
     );
     // The cursor stayed in the field while another agent's draft came into it.
     if (moved && field && document.activeElement === field) cameByItself(field);
+    const last = this.querySelector(".beside > .counts > :last-child");
+    if (last !== this.lastCount) {
+      this.countResize.disconnect();
+      this.lastCount = last;
+      const counts = last?.parentElement;
+      if (counts) {
+        this.countResize.observe(counts);
+        for (const part of counts.children)
+          this.countResize.observe(part, { box: "border-box" });
+      }
+    }
     if (field !== this.composerField) {
       this.composerResize.disconnect();
       if (field) this.composerResize.observe(field);

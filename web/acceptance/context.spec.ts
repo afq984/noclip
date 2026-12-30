@@ -136,51 +136,42 @@ test.describe("counts on narrow phones", () => {
     hasTouch: true,
     isMobile: true,
   });
-  test("they show cut where enough fits, else nothing of them", async ({
+  test("only whole counts stand between the state and the context", async ({
     page,
   }) => {
     await open(page, full(200_000));
-    const counts = header(page).locator(".beside > .counts");
-    // Whether any of the words is inside the line they belong to.
-    const seen = () =>
-      counts.evaluate(
-        (el) =>
-          el.getBoundingClientRect().top <
-          el.parentElement!.getBoundingClientRect().bottom - 1,
-      );
-    // A short state leaves them room, cut.
     await tell(page, {
       ...full(200_000),
       background: { agents: 2, commands: 1 },
     });
-    await expect(counts).toContainText("2 subagents");
-    expect(await seen()).toBe(true);
-    expect(await counts.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
-      true,
-    );
-
-    const noCountsOrGap = async () => {
-      expect(await seen()).toBe(false);
-      // And no hole where they were.
-      const [state, near] = await Promise.all(
-        [".status", ".context-near"].map(
-          async (part) => (await header(page).locator(part).boundingBox())!,
-        ),
-      );
-      expect(near!.x - state!.x - state!.width).toBeLessThanOrEqual(4.5);
+    const counts = header(page).locator(".counts > span:visible");
+    const check = async (n: number) => {
+      await expect(counts).toHaveCount(n);
+      if (n) await expect(counts.first()).toHaveText("· 2 subagents");
+      const last = n ? counts.last() : header(page).locator(".status");
+      await expect
+        .poll(async () => {
+          const end = (await last.boundingBox())!;
+          const near = (await header(page)
+            .locator(".context-near")
+            .boundingBox())!;
+          return near.x - end.x - end.width;
+        })
+        .toBeCloseTo(n ? 0 : 4, 0);
     };
-    // Expanding “Context” must not push the counts off the line.
-    for (const width of [367, 368, 369, 370, 371]) {
+    for (const width of [360, 367, 368, 369, 370, 371, 384, 385, 390]) {
       await page.setViewportSize({ width, height: 640 });
-      expect(await seen()).toBe(true);
+      await check(1);
     }
-    // At 320 px even the short state leaves only a stub.
+    for (const width of [480, 1280]) {
+      await page.setViewportSize({ width, height: 640 });
+      await check(2);
+    }
     await page.setViewportSize({ width: 320, height: 640 });
-    await noCountsOrGap();
+    await check(0);
     await page.setViewportSize({ width: 360, height: 640 });
-    // At 360 px the widest state still takes that space.
     await tell(page, { ...full(200_000), ...widest });
     await expect(header(page)).toContainText("Working · 59m");
-    await noCountsOrGap();
+    await check(0);
   });
 });
