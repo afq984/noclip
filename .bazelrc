@@ -10,7 +10,7 @@ build --@rules_go//go/config:pure
 test --@rules_go//go/config:pure=false
 test --@rules_go//go/config:race
 test --test_output=errors
-# Herdr opens PTYs; linux-sandbox otherwise makes /dev/pts read-only.
+# Escape and session ownership tests open PTYs in the sandbox.
 test --sandbox_writable_path=/dev/pts
 try-import %workspace%/user.bazelrc
 

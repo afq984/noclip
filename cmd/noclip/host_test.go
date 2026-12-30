@@ -74,7 +74,7 @@ func writeHostSettings(t *testing.T, configHome string, s launch.HostSettings) {
 func (h *hostSetup) command(out *bytes.Buffer) *exec.Cmd {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", `umask 027; exec "$@"`, "sh"}, h.argv...)...)
 	cmd.Env = []string{"HOME=" + h.home, "XDG_RUNTIME_DIR=" + h.root + "/run", "PATH=/nonexistent",
-		"HERDR_ENV=1", "HERDR_PANE_ID=p1", "SSH_AUTH_SOCK=/nonexistent",
+		"TEST_PARENT_ENV=1", "TEST_PARENT_ID=p1", "SSH_AUTH_SOCK=/nonexistent",
 		"GODEBUG=containermaxprocs=0"}
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd
@@ -160,7 +160,7 @@ func TestHostStart(t *testing.T) {
 	first := h.start(t)
 	b := client.New(h.socket(), "")
 	defer b.Close()
-	got := h.run(t, b, 1, `pwd; echo "$PATH"; echo "$HOME"; umask; env | grep -c -e HERDR -e SSH_; ls -l /proc/$$/fd | grep -c socket:`)
+	got := h.run(t, b, 1, `pwd; echo "$PATH"; echo "$HOME"; umask; env | grep -c -e TEST_PARENT_ -e SSH_; ls -l /proc/$$/fd | grep -c socket:`)
 	// The box program has answered, so the exec is done.
 	if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", first.Process.Pid)); err != nil || exe != h.program {
 		t.Fatalf("the unit's main process is %q, not the box program: %v", exe, err)

@@ -1,6 +1,6 @@
 package api
 
-// History combines local conversation files with the records of agents (api.md §2.10).
+// History combines local conversation files with the records of agents (api.md §2.3).
 // Nothing here is written.
 
 import (

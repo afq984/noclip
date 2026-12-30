@@ -47,7 +47,7 @@ const (
 )
 
 // boxFrames is the most frames that one update is sent in, about 1 MiB. The
-// connection closes above 4 MiB queued, terminals and list included.
+// connection closes above 4 MiB queued, including the list.
 const boxFrames = 16
 
 // boxConversation is one that this connection has, or had, open. Its goroutine

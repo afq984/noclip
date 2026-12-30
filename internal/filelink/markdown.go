@@ -22,7 +22,7 @@ type sourceLine struct {
 	skip  bool
 }
 
-// Find reads the explicit Markdown link forms used by chat. Definitions and code
+// Find reads the explicit Markdown link forms in agent conversations. Definitions and code
 // are never link uses. Work at each delimiter has a fixed bound.
 func Find(source string) []Occurrence {
 	full := []rune(source)

@@ -977,8 +977,7 @@ presence and the message preview setting.
 - Tap targets ≥ 44 px on touch; Ask options ≥ 44 px (typed row 52 px). Status is shape + word; text contrast
   ≥ 4.5:1.
 - Type follows the system (`font: -apple-system-body` at the root on iOS, `rem` throughout). At 200%
-  text rows wrap rather than truncate the status word; the screen view keeps its grid and offers
-  [−] [+] (§4.2).
+  the rows wrap so the status word stays readable.
 - Transcript is a `role="log"` list; tool rows are disclosure buttons with `aria-expanded`; the Ask
   card is a group named by its question and is the accessible way to answer. One polite live region
   (sent, open agent's status) and one assertive (refusals, new dialog), mounted from the start; an

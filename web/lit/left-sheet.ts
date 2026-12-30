@@ -12,7 +12,7 @@ import { SheetElement } from "./sheet.ts";
 @customElement("hub-left-sheet")
 export class HubLeftSheet extends SheetElement {
   @property({ attribute: false }) accessor model!: HubStore;
-  /** The agent's machine and terminal. */
+  /** The agent's place and ID. */
   @property() accessor m = "";
   @property() accessor term = "";
   private was: Agent | undefined;

@@ -42,8 +42,7 @@ export const boxDropped = ({ receipt = [] }: BoxSendState) =>
   /cancelled|refused|discarded/.test(receipt.join());
 
 /**
- * What the app says about a box message that wasn't delivered, or was dropped. A box has no
- * screen to check, and noclip can't look for the prompt later.
+ * What the app says about a box message that wasn't delivered, or was dropped.
  */
 export function boxRecoveryText(s: BoxSendState): string {
   if (boxDropped(s))

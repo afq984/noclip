@@ -673,7 +673,6 @@ export class MockHub {
       err("bad_request");
       return;
     }
-    // Checked before any lookup: its m and term may be a real terminal's (api.md §2.9).
     if (q.t === "box.send") {
       if (!this.boxes.harnesses || "m" in q || "term" in q || !isBoxRid(q.rid)
         || (q.kind === "text" || q.kind === "interrupt") && !q.aim.run
@@ -720,7 +719,6 @@ export class MockHub {
           clientAt: this.clock, heldMs: 0 });
       return;
     }
-    // A box address never reaches a handler written for terminals.
     const targets = ["m" in q ? q.m : undefined,
       ...("items" in q ? q.items.map((i) => i.m) : [])];
     const fileBox = (q.t === "file.open" || q.t === "file.ticket") && this.boxes.boxes.find((b) => boxMachine(b.box) === q.m && b.kind !== "host");

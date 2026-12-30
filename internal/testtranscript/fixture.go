@@ -59,25 +59,3 @@ func LongTurn(agent string) []byte {
 	}
 	return out.Bytes()
 }
-
-// ClaudeChatTail places all chat slots in the last 2 MiB of a 60 MiB session.
-func ClaudeChatTail(ids []string) []byte {
-	var out bytes.Buffer
-	out.Grow(61 << 20)
-	result := fmt.Sprintf(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"ordinary","content":%q}]}}`+"\n", strings.Repeat("ordinary tool output ", 220))
-	fill := func(limit int) {
-		for out.Len() < limit {
-			if out.Len()%(1<<20) < len(result) {
-				out.WriteString("{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n")
-			}
-			out.WriteString(result)
-		}
-	}
-	fill(58 << 20)
-	for i, id := range ids {
-		fmt.Fprintf(&out, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"chat-%d","name":"Bash","input":{"command":"noclip msg send --to owner synthetic"}}]}}`+"\n", i)
-		fmt.Fprintf(&out, `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"chat-%d","content":"sent %s to the owner in thread thr_aaaaaaaaaaaaaaaa"}]}}`+"\n", i, id)
-		fill((58 << 20) + (i+1)*(2<<20)/len(ids))
-	}
-	return out.Bytes()
-}
