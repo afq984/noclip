@@ -1,8 +1,0 @@
-load("@rules_go//go:def.bzl", "go_library")
-
-go_library(
-    name = "proto",
-    srcs = ["proto.go"],
-    importpath = "github.com/afq984/noclip/internal/proto",
-    visibility = ["//:__subpackages__"],
-)

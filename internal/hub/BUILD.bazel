@@ -1,23 +1,12 @@
-load("@rules_go//go:def.bzl", "go_library", "go_test")
+load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "hub",
-    srcs = [
-        "adapters.go",
-        "model.go",
-    ],
+    srcs = ["model.go"],
     importpath = "github.com/afq984/noclip/internal/hub",
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/agentwire",
         "//internal/coordapi",
-        "//internal/transcript",
     ],
-)
-
-go_test(
-    name = "hub_test",
-    srcs = ["adapters_test.go"],
-    embed = [":hub"],
-    deps = ["//internal/coordapi"],
 )

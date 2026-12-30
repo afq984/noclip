@@ -3,12 +3,8 @@ package codex
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
 	t "github.com/afq984/noclip/internal/transcript"
-	"os"
-	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -231,48 +227,6 @@ func TestHookPromptClassification(tst *testing.T) {
 			}
 		} else if len(got) != 1 || string(got[0].Kind) != tc.kind || tc.code != "" && (got[0].Notice == nil || got[0].Notice.Code != tc.code) {
 			tst.Fatal(tc.row, got)
-		}
-	}
-}
-
-func TestUsesDaemonReadsPaneHomeAndBothPIDFiles(tst *testing.T) {
-	base := tst.TempDir()
-	proc := filepath.Join(base, "proc")
-	codexHome := filepath.Join(base, "custom-codex")
-	state := filepath.Join(codexHome, "app-server-daemon")
-	for _, dir := range []string{state, filepath.Join(proc, "101", "fd"), filepath.Join(proc, "102", "fd")} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			tst.Fatal(err)
-		}
-	}
-	tst.Setenv("CODEX_HOME", filepath.Join(base, "different"))
-	if err := os.WriteFile(filepath.Join(proc, "101", "environ"), []byte("CODEX_HOME="+codexHome+"\x00"), 0600); err != nil {
-		tst.Fatal(err)
-	}
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-	if err != nil {
-		tst.Fatal(err)
-	}
-	for i, fd := range fds {
-		defer syscall.Close(fd)
-		inode, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
-		if err != nil {
-			tst.Fatal(err)
-		}
-		if err := os.Symlink(inode, filepath.Join(proc, fmt.Sprint(101+i), "fd", "3")); err != nil {
-			tst.Fatal(err)
-		}
-	}
-	for _, name := range []string{"daemon.pid", "app-server.pid"} {
-		path := filepath.Join(state, name)
-		if err := os.WriteFile(path, []byte(`{"pid":102}`), 0600); err != nil {
-			tst.Fatal(err)
-		}
-		if uses, err := UsesDaemon(tst.Context(), base, proc, 101); err != nil || !uses {
-			tst.Fatal(name, uses, err)
-		}
-		if err := os.Remove(path); err != nil {
-			tst.Fatal(err)
 		}
 	}
 }
