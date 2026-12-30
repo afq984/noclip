@@ -317,6 +317,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
     this.reason = answer.reason;
     this.choices = answer.choices;
   }
+  /** What the card last had to keep. Written only once that changes: a redraw would put back
+   * what has been taken out since, here or in another tab. */
+  private wrote = "";
   private keep() {
     const { model, kept, hash, selected, text, reason, choices } = this;
     if (!kept) return;
@@ -334,6 +337,9 @@ export class HubAsk extends SignalWatcher(LitElement) {
             ...(asksByQuestions(a) ? { said: this.said() } : {}),
           }
         : undefined;
+    const has = JSON.stringify([kept, written]);
+    if (has === this.wrote) return;
+    this.wrote = has;
     // Outside this update, which watches the drafts that the write changes.
     queueMicrotask(() => model.keepAnswer(kept, written));
   }

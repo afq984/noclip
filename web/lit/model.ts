@@ -790,8 +790,9 @@ export class HubStore extends HubState {
     }
   }
   /** Takes on what another tab writes in a draft, so that what is written here next goes on top
-   * of it. Not what is written on a prompt's card: the card open here holds its own, and would
-   * delete the other's as something taken out here. */
+   * of it. Of what's written on a prompt's card only what the other took out, or this one would
+   * put its words into the field again: the card open here holds its own, and would delete the
+   * other's as something taken out here. */
   private writtenElsewhere = (event: StorageEvent) => {
     const removed = this.storage.removedElsewhere(event);
     if (removed.length) {
@@ -801,7 +802,7 @@ export class HubStore extends HubState {
     }
     const theirs = this.storage
       .draftsElsewhere(event)
-      .filter(([key]) => !key.startsWith("ask:"));
+      .filter(([key, value]) => !key.startsWith("ask:") || value === undefined);
     if (!theirs.length) return;
     const drafts = { ...this.drafts };
     for (const [key, value] of theirs)
@@ -2324,15 +2325,6 @@ export class HubStore extends HubState {
   private held = new Set<string>();
   /** Keeps, with the time, what is written on a prompt's card, or forgets it. */
   keepAnswer(key: string, written?: object) {
-    // A card can write once more just after its question has gone, and the words with it.
-    const a =
-      written && this.agents.find((a) => key.startsWith(`ask:${identity(a)}/`));
-    if (
-      a &&
-      asksByQuestions(a) &&
-      this.boxAnswers.card(a, key.split("/").at(-2)!) !== "open"
-    )
-      return;
     const { at, ...kept } = JSON.parse(this.drafts[key] ?? "{}");
     if (JSON.stringify(kept) === JSON.stringify(written ?? {})) return;
     const drafts = { ...this.drafts };

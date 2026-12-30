@@ -407,6 +407,29 @@ test("typed words of an answer that isn't used are put back once", async ({
   await expect(field(page)).toHaveValue("Which generator? Hugo");
 });
 
+test("another tab doesn't put the words in again", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  await type(page, "Hugo");
+  const other = await context.newPage();
+  await open(other);
+  await expect(card(other).getByTestId("ask-text")).toHaveValue("Hugo");
+  // The other hears of it only once the first has put the words in.
+  await other.evaluate(() => window.__mockHub!.online(false));
+  await asks(page);
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
+  await expect(field(other)).toHaveValue("Which generator? Hugo");
+  // Its card is drawn again, on reconnecting, before it hears that the question has gone.
+  await other.evaluate(() => window.__mockHub!.online(true));
+  await expect(card(other).getByTestId("ask-text")).toBeEnabled();
+  await asks(other);
+  await expect(card(other)).toHaveCount(0);
+  await expect(field(other)).toHaveValue("Which generator? Hugo");
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
+});
+
 test("a typed answer that isn't used goes below newer words", async ({
   page,
 }) => {
