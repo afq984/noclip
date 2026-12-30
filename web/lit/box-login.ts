@@ -19,8 +19,7 @@ export const harnessName = (model: HubStore, kind: string) =>
 
 /** The box is known to have had no copy of this login yet. */
 export const neverCopied = (model: HubStore, box: Box, kind: string) =>
-  !!box.noLogin?.[kind] ||
-  model.boxCreate.noLogin(box.box).some((file) => file.startsWith(`.${kind}/`));
+  !!box.noLogin?.[kind] || model.boxCreate.noLogin(box.box).includes(kind);
 
 /** What's said of a copy that didn't happen. The box's and the harness's own words never are. */
 export function loginTrouble(
@@ -40,11 +39,17 @@ export function loginTrouble(
   }[result];
 }
 
-/** What running agents do with the new login. noclip neither stops nor resumes them. */
-export const rereads = (model: HubStore, kind: string) =>
-  model.boxSupport?.harnesses.find((h) => h.kind === kind)?.rereadsLogin
-    ? "Agents in the box use it from their next message."
+/** What running agents do with the new login. noclip doesn't stop them for it. */
+export function rereads(model: HubStore, kind: string) {
+  const does = model.boxSupport?.harnesses.find(
+    (h) => h.kind === kind,
+  )?.rereadsLogin;
+  if (does) return "Agents in the box use it from their next message.";
+  // An earlier hub doesn't say that a harness's agents don't.
+  return does === false
+    ? "Running agents keep the old login. Stop one and send it a message to use the new one."
     : "If an agent's login is still rejected, stop the agent and send a message.";
+}
 
 /** The copies of logins into boxes this app has asked for, which closing a sheet doesn't end.
  * Nothing is sent again or kept over a reload. */

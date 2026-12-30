@@ -9,7 +9,7 @@
       "alone": ["compact", "review"],
       "terminalOnly": ["agents", "approve", "apps", "archive", "btw", "cd", "clear", "config", "copy", "daemon", "debug-config", "delete", "diff", "exit", "experimental", "export", "fast", "feedback", "fork", "goal", "hooks", "ide", "import", "init", "keymap", "logout", "mcp", "memories", "mention", "new", "permissions", "persistent", "personality", "pets", "plan", "plugins", "ps", "pwd", "quit", "raw", "rc", "recap", "rename", "resume", "side", "skills", "status", "statusline", "stop", "subagents", "theme", "title", "tui", "usage", "vim", "voice", "warnings", "worktree"],
       "terminal": ["codex", "resume"], "folderPrograms": true },
-    { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host"], "models": true, "modelNextTurn": true, "asSet": true, "folderPrograms": true, "files": true }
+    { "kind": "agy", "name": "Antigravity", "agents": false, "modes": ["fullAccess"], "places": ["host", "box"], "models": true, "rereadsLogin": false, "modelNextTurn": true, "asSet": true, "folderPrograms": true, "files": true }
   ],
   "examples": [
     {
@@ -59,15 +59,15 @@
     },
     {"name": "History refuses a box address as a local conversation", "welcome": {"sendVersion": 0}, "send": [{"t": "history.summaries", "id": "4", "items": [{"m": "local", "term": "claude"}, {"m": "box:b-1", "term": "a-1"}]}, {"t": "history.query", "id": "5", "m": "box:b-1", "term": "a-1"}], "replies": [{"re": "4", "code": "not_supported"}, {"re": "5", "code": "not_supported"}]},
     {
-      "name": "a new box refuses a harness whose agents the hub cannot start",
+      "name": "a new box refuses a harness that the hub does not know",
       "welcome": { "sendVersion": 0 },
       "send": [
-        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "agy"] },
-        { "t": "box.create", "id": "2", "key": "k2", "label": "work", "harnesses": ["agy"] }
+        { "t": "box.create", "id": "1", "key": "k1", "label": "work", "harnesses": ["claude", "other"] },
+        { "t": "box.create", "id": "2", "key": "k2", "label": "work", "harnesses": ["other"] }
       ],
       "replies": [
-        { "re": "1", "code": "box_failed", "reason": "setup" },
-        { "re": "2", "code": "box_failed", "reason": "setup" }
+        { "re": "1", "code": "bad_request" },
+        { "re": "2", "code": "bad_request" }
       ],
       "upserts": []
     },

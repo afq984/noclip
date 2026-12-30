@@ -76,14 +76,13 @@ export class BoxCreate {
   get appeared() {
     return this.shown.get();
   }
+  /** The harnesses whose logins weren't there to copy. */
   noLogin(box: string) {
     return this.logins.get().get(box) ?? [];
   }
   /** The box has the harness's login now. */
   copied(box: string, kind: string) {
-    const left = this.noLogin(box).filter(
-      (file) => !file.startsWith(`.${kind}/`),
-    );
+    const left = this.noLogin(box).filter((it) => it !== kind);
     this.logins.set(new Map(this.logins.get()).set(box, left));
   }
   get label() {

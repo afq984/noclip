@@ -34,17 +34,17 @@ type Sent struct {
 // that holds only until the hub has a Link.
 func (r *Reader) guess(b batch) {
 	for _, m := range r.Sent {
-		for _, raw := range slices.Backward(b.rows) {
-			if raw.kind != 14 || raw.idx <= m.Above {
+		for _, raw := range slices.Backward(b.Rows) {
+			if raw.Kind != 14 || raw.Idx <= m.Above {
 				continue
 			}
 			u := raw.decode(r.source.Running).Events[0].User
 			if u == nil || sha256.Sum256([]byte(u.Text)) != m.Words {
 				continue
 			}
-			row := [2]string{b.trajectory, m.Line}
-			if at, ok := r.guessed[row]; !ok || raw.idx < at {
-				r.guessed[row] = raw.idx
+			row := [2]string{b.Trajectory, m.Line}
+			if at, ok := r.guessed[row]; !ok || raw.Idx < at {
+				r.guessed[row] = raw.Idx
 			}
 			break
 		}
@@ -130,13 +130,13 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 		if err != nil {
 			return Link{}, err
 		}
-		if link.Trajectory != "" && link.Trajectory != b.trajectory {
+		if link.Trajectory != "" && link.Trajectory != b.Trajectory {
 			return Link{}, ErrReplaced
 		}
-		link.Trajectory = b.trajectory
+		link.Trajectory = b.Trajectory
 		boundary := false
-		for _, raw := range b.rows {
-			hi = raw.idx
+		for _, raw := range b.Rows {
+			hi = raw.Idx
 			row := raw.decode(s.Running)
 			switch {
 			case row.matchesOutput(n, keyed, call):
@@ -148,7 +148,7 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 				if keyed && hi <= n {
 					return Link{}, nil
 				}
-				if raw.kind == 14 {
+				if raw.Kind == 14 {
 					later[row.turn] = true
 				}
 			// Another turn can write between our prompt and its output.
@@ -157,14 +157,14 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 				if link.Line != "" && row.turn != "" {
 					boundary = true
 				}
-			case raw.kind == 14:
+			case raw.Kind == 14:
 				if link.Line != "" || row.key == "" || row.Events[0].User == nil {
 					return Link{}, nil
 				}
-				link.Idx, link.Key, link.Line = raw.idx, row.key, line
+				link.Idx, link.Key, link.Line = raw.Idx, row.key, line
 			}
 		}
-		if b.top || boundary {
+		if b.Top || boundary {
 			if link.Line != "" {
 				return link, nil
 			}
@@ -185,17 +185,17 @@ func (s Source) Prompts(ctx context.Context, above int64) (all []Prompt, err err
 	ctx, cancel := context.WithTimeout(ctx, readFor)
 	defer cancel()
 	b, err := s.copy(ctx, above+1, endStep)
-	if errors.Is(err, ErrNotReady) || err == nil && !b.top {
+	if errors.Is(err, ErrNotReady) || err == nil && !b.Top {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	for _, raw := range b.rows {
-		if raw.kind != 14 {
+	for _, raw := range b.Rows {
+		if raw.Kind != 14 {
 			continue
 		}
 		row := raw.decode(s.Running)
-		p := Prompt{Link: Link{Idx: raw.idx, Trajectory: b.trajectory, Turn: row.turn, Key: row.key}}
+		p := Prompt{Link: Link{Idx: raw.Idx, Trajectory: b.Trajectory, Turn: row.turn, Key: row.key}}
 		if u := row.Events[0].User; u != nil {
 			p.Text = u.Text
 		}

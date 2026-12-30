@@ -105,25 +105,25 @@ func (r *Reader) page(ctx context.Context, lo, hi int64) (page, error) {
 		if err != nil {
 			return p, err
 		}
-		if p.trajectory != "" && p.trajectory != b.trajectory {
+		if p.trajectory != "" && p.trajectory != b.Trajectory {
 			return p, ErrReplaced
 		}
-		p.trajectory, p.top = b.trajectory, b.top
+		p.trajectory, p.top = b.Trajectory, b.Top
 		r.guess(b)
 		visible := false
-		for _, raw := range b.rows {
+		for _, raw := range b.Rows {
 			if err := ctx.Err(); err != nil {
 				return p, err
 			}
-			hi = raw.idx
-			p.first = (raw.idx + 1) * spacing
+			hi = raw.Idx
+			p.first = (raw.Idx + 1) * spacing
 			p.last = max(p.last, p.first)
 			s := raw.decode(r.source.Running)
 			if len(s.Events) == 0 && !s.active && !single {
 				continue
 			}
 			if len(s.Events) > 0 {
-				s.Entry = r.shown(s, b.trajectory)
+				s.Entry = r.shown(s, b.Trajectory)
 				visible = true
 			}
 			p.rows = append(p.rows, s)

@@ -203,7 +203,7 @@ test("create returns the same box for the same key and never recopies logins", a
   hub.boxes.failNext("no_login");
   const first = await make();
   assert.ok(first.t === "ok" && first.box);
-  assert.deepEqual(first.noLogin, [".claude/.credentials.json"]);
+  assert.deepEqual(first.noLogin, ["claude"]);
   assert.deepEqual(messages.flatMap((m) => m.t === "agents.delta" ? m.boxUpsert!.map((b) => boxStatus(b).status) : []),
     ["preparing", "stopped"]);
   const again = await make();

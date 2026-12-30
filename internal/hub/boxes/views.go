@@ -927,7 +927,7 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 		FROM box_drivers d JOIN `+starts+` s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
 		WHERE d.box=? AND d.agent=? AND s.session<>''`, k.box, k.agent).
 		Scan(&got.session, &got.run, &got.harness, &got.user, &got.moved, &got.exited, &got.begun, &got.home)
-	if hooks := codecs[got.harness].view; err == nil && (hooks == nil || !hooks.allowed(k.box)) {
+	if err == nil && codecs[got.harness].view == nil {
 		return viewRecord{}, sql.ErrNoRows
 	}
 	return got, err

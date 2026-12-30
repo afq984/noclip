@@ -427,13 +427,9 @@ export class HubAgents extends SignalWatcher(LitElement) {
             const first = Object.entries(box.noLogin ?? {}).filter(
               ([kind]) => !copies[kind],
             );
-            const logins = m.boxCreate.noLogin(box.box).map((file) => {
-              // The harness whose login it is, by the file's folder.
-              const harness = m.boxSupport?.harnesses.find((h) =>
-                file.startsWith(`.${h.kind}/`),
-              );
-              return harness?.name ?? file;
-            });
+            const logins = m.boxCreate
+              .noLogin(box.box)
+              .map((kind) => harnessName(m, kind));
             for (const [kind, result] of first)
               if (result === "none") logins.push(harnessName(m, kind));
             const inBox = rows.filter((a) => a.box?.box === box.box);

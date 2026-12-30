@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/binary"
@@ -18,6 +19,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -26,6 +28,7 @@ import (
 // test also writes the file that the real one would.
 const toldAgy = `#!/bin/sh
 echo $$ >pid
+printf '%s\n' "$*" >args; env >env
 touch says
 tail -n +1 -s .02 --pid=$$ -f says &
 while read -r line; do
@@ -134,12 +137,12 @@ func toldFleet(t *testing.T) *fleet {
 func (f *fleet) promptAgy(t *testing.T, agent, session, key string) input {
 	t.Helper()
 	until(t, "the turn before to be over", func() bool { return count(t, f.db, "box_drivers WHERE turn IS NOT NULL") == 0 })
-	return sendAgyText(t, f, f.childOf(t, launch.HostID, agent), session, message(key), key)
+	return sendAgyText(t, f, f.childOf(t, cmp.Or(f.agents, launch.HostID), agent), session, message(key), key)
 }
 
 func (f *fleet) page(t *testing.T, agent string) *eyes {
 	t.Helper()
-	r, err := f.m.Converse(launch.HostID, agent)
+	r, err := f.m.Converse(cmp.Or(f.agents, launch.HostID), agent)
 	check(t, err)
 	t.Cleanup(r.Close)
 	return &eyes{r: r, have: map[int64]conv.Entry{}, state: conv.Reading}
@@ -157,9 +160,9 @@ func (e *eyes) is(t *testing.T, what string, want ...string) {
 	until(t, what, func() bool { e.look(); got = saidBy(e); return slices.Equal(got, want) })
 }
 
-func TestAgyConversation(t *testing.T) {
-	const id = launch.HostID
-	f := toldFleet(t)
+func TestAgyConversation(t *testing.T) { agyPlaces(t, agyConversation) }
+
+func agyConversation(t *testing.T, f *fleet, id string) {
 	a, dir := f.agyAgent(t, "one", thread1)
 	f.ready(t, id, a.Agent)
 	first := f.page(t, a.Agent)
@@ -375,6 +378,7 @@ func TestAgyRefusedCall(t *testing.T) {
 func TestViewsAgy(t *testing.T) {
 	w, home := newWorld(t), t.TempDir()
 	a, k := w.agent("b", "x"), viewKey{"b", "x"}
+	w.m.convs.place = func(_, home string) ops.Place { return ops.Host(home) }
 	w.m.convs.links = func(context.Context, viewKey, string) (map[int64]agy.Link, []agy.Sent, error) { return nil, nil, nil }
 	w.m.convs.refused = func(context.Context, viewKey) (map[string]agy.Refused, error) { return nil, nil }
 	is := func(run string, exited bool) {
@@ -465,7 +469,7 @@ func textStep(n int64, text string) conv.Entry {
 
 // Frames wait while the file is read, and only this run's.
 func TestAgyViewWaits(t *testing.T) {
-	v := newAgyView(t.TempDir(), thread1, "now")
+	v := newAgyView(ops.Host(t.TempDir()), thread1, "now")
 	v.reading.Lock() // a read that takes long
 	done := make(chan struct{})
 	go func() {
@@ -506,7 +510,7 @@ func TestAgyViewWaits(t *testing.T) {
 
 // Each reader goes on from its own place, whatever the view has let go of.
 func TestAgyViewKeeps(t *testing.T) {
-	v := newAgyView(t.TempDir(), thread1, "now")
+	v := newAgyView(ops.Host(t.TempDir()), thread1, "now")
 	texts := func(count int64) (string, bool, int64) {
 		u, next := v.Since(count)
 		out := ""

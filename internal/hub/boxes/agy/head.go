@@ -23,7 +23,7 @@ type File struct {
 	InUse bool
 }
 
-func (s Source) File() (f File, err error) {
+func (s Stored) File() (f File, err error) {
 	if !directory(s.Home) || !uuid.MatchString(s.Session) {
 		return f, ErrInput
 	}
@@ -49,7 +49,7 @@ func (s Source) File() (f File, err error) {
 // Head is the first of the user's messages that title makes something of, and the folder that the
 // conversation was started in. A subagent's has no message of the user's: its task is a step of
 // another type, 101.
-func (s Source) Head(ctx context.Context, title func(string) string) (name, folder string, err error) {
+func (s Stored) Head(ctx context.Context, title func(string) string) (name, folder string, err error) {
 	db, err := s.open()
 	if err != nil {
 		return "", "", err

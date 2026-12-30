@@ -1,5 +1,5 @@
 // Package creds copies login files from the host into a box. Both operations
-// report missing sources by home-relative path and stop on the first error.
+// stop on the first error.
 package creds
 
 import (
@@ -22,9 +22,9 @@ type Harness string
 var getuid = unix.Getuid
 var syncLogin = unix.Fsync
 
-// selectLogins returns the enabled login paths in table order. An
+// selectLogins returns the enabled harnesses in table order. An
 // empty list selects nothing. An unknown or duplicate name is an error.
-func selectLogins(enabled []Harness) ([]string, error) {
+func selectLogins(enabled []Harness) ([]harness.Entry, error) {
 	if len(enabled) == 0 {
 		return nil, nil
 	}
@@ -38,10 +38,10 @@ func selectLogins(enabled []Harness) ([]string, error) {
 		}
 		seen[h] = true
 	}
-	var out []string
+	var out []harness.Entry
 	for _, h := range harness.Table {
 		if seen[Harness(h.Name)] {
-			out = append(out, h.LoginFiles...)
+			out = append(out, h)
 		}
 	}
 	return out, nil
@@ -64,7 +64,8 @@ func openRoot(path string) (int, error) {
 	})
 }
 
-// First populates an existing, private home before the box ever starts.
+// First populates an existing, private home before the box ever starts, and
+// returns the harnesses that the host has no login of.
 // Discard the new home on failure. Once it has started, only Command writes its
 // logins, from inside the box.
 func First(hostHome, boxHome string, enabled []Harness) ([]string, error) {
@@ -147,24 +148,34 @@ func Check(hostHome string, enabled []Harness) error {
 	return err
 }
 
-func copyLogins(home string, selected []string, put func(string, *os.File) error) (missing []string, err error) {
+// copyLogins has put copy each login file of the selected harnesses, with a nil
+// file for one that isn't to be in the copy.
+func copyLogins(home string, selected []harness.Entry, put func(string, *os.File) error) (missing []string, err error) {
 	root, err := openRoot(home)
 	if err != nil {
 		return nil, fmt.Errorf("open host home: %w", err)
 	}
 	defer unix.Close(root)
-	for _, path := range selected {
-		src, err := source(root, path)
-		if err == nil {
-			if src == nil {
-				missing = append(missing, path)
-			} else {
-				defer src.Close()
+	for _, h := range selected {
+		there := make([]*os.File, len(h.LoginFiles))
+		login := false
+		for i, path := range h.LoginFiles {
+			if there[i], err = source(root, path); err != nil {
+				return missing, &os.PathError{Op: "copy", Path: path, Err: err}
 			}
-			err = put(path, src)
+			if there[i] != nil {
+				defer there[i].Close()
+				login = login || path != h.LoginMark
+			}
 		}
-		if err != nil {
-			return missing, &os.PathError{Op: "copy", Path: path, Err: err}
+		if !login {
+			missing = append(missing, h.Name)
+			clear(there)
+		}
+		for i, path := range h.LoginFiles {
+			if err := put(path, there[i]); err != nil {
+				return missing, &os.PathError{Op: "copy", Path: path, Err: err}
+			}
 		}
 	}
 	return missing, nil

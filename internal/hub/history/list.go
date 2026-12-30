@@ -150,7 +150,7 @@ func (c *Computer) Sessions() []Session {
 		if !ok || !f.Type().IsRegular() {
 			continue
 		}
-		if file, err := (agy.Source{Home: c.Resolver.Home, Session: id}).File(); err == nil {
+		if file, err := (agy.Stored{Home: c.Resolver.Home, Session: id}).File(); err == nil {
 			newest["agy/"+id] = Session{Key: "agy/" + id, Kind: "agy", At: file.At.UnixMilli(), size: file.Size, path: filepath.Join(root, f.Name()), root: root}
 		}
 	}

@@ -25,9 +25,9 @@ import (
 // agyAbove is the last step in the file of an agent whose message w may be written next, as no turn
 // is open. It's null if that can't be read, which holds the message up only briefly.
 func (r *router) agyAbove(ctx context.Context, w input) (above sql.NullInt64) {
-	from := agy.Source{Running: true}
-	err := r.local.db.DB.QueryRowContext(ctx, `SELECT s.session,(SELECT home FROM boxes WHERE id=s.box) FROM box_drivers d JOIN box_starts s USING(box,job)
-		WHERE d.box=? AND d.job=? AND d.turn IS NULL AND s.harness='agy' AND s.session<>''`, w.Box, w.Job).Scan(&from.Session, &from.Home)
+	from := agy.Source{Place: r.place(), Running: true}
+	err := r.local.db.DB.QueryRowContext(ctx, `SELECT s.session FROM box_drivers d JOIN box_starts s USING(box,job)
+		WHERE d.box=? AND d.job=? AND d.turn IS NULL AND s.harness='agy' AND s.session<>''`, w.Box, w.Job).Scan(&from.Session)
 	if err != nil {
 		return above
 	}
@@ -114,16 +114,15 @@ func (x *liveLoop) link(ctx context.Context, a *liveAgent) {
 }
 
 func (r *router) linkPrompt(ctx context.Context, a *liveAgent, look string) (found bool, err error) {
-	from := agy.Source{Session: a.session, Running: true}
+	from := agy.Source{Place: r.place(), Session: a.session, Running: true}
 	w := input{child: a.child}
 	id, _, _ := strings.Cut(look, " ")
 	var message, call string
 	var words []byte
 	var above sql.NullInt64
-	err = r.local.db.DB.QueryRowContext(ctx, `SELECT a.hub_id,r.request_key,r.line_id,a.words,coalesce(a.message,''),coalesce(a.call,''),a.above,
-		(SELECT home FROM boxes WHERE id=a.box)
+	err = r.local.db.DB.QueryRowContext(ctx, `SELECT a.hub_id,r.request_key,r.line_id,a.words,coalesce(a.message,''),coalesce(a.call,''),a.above
 		FROM agy_prompts a JOIN box_requests r USING(box,hub_id) WHERE a.box=? AND a.hub_id=CAST(? AS INTEGER) AND a.line IS NULL`,
-		w.Box, id).Scan(&w.HubID, &w.Key, &w.LineID, &words, &message, &call, &above, &from.Home)
+		w.Box, id).Scan(&w.HubID, &w.Key, &w.LineID, &words, &message, &call, &above)
 	if err == sql.ErrNoRows { // found meanwhile
 		return false, nil
 	} else if err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 // AgentResume is what the app asks: go on from the run it saw of an agent.
@@ -157,17 +158,15 @@ func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, 
 	if err != nil || session == "" {
 		return false, err
 	}
-	if harness == "codex" {
-		found, err := codex.Filed.At(ctx, m.place(box, home), session)
+	filed := map[string]ops.Func[string, bool]{"codex": codex.Filed, "agy": agy.Filed}
+	if at, ok := filed[harness]; ok {
+		found, err := at.At(ctx, m.place(box, home), session)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return found, err
 	}
 	if box == launch.HostID {
-		if harness == "agy" {
-			return (agy.Source{Home: home, Session: session}).HasRecord()
-		}
 		view := codecs[harness].view
 		if view == nil || view.find == nil {
 			return false, nil

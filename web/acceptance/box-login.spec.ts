@@ -241,6 +241,45 @@ test("a rejected login is copied from its conversation, and only that one", asyn
   ).toBeVisible();
 });
 
+test("a harness whose agents keep the old login asks for a Stop", async ({
+  page,
+}) => {
+  await open(page);
+  const says = (known: { rereadsLogin?: false }) =>
+    page.evaluate((known) => {
+      const m = document.querySelector("hub-agents")!.model;
+      const harnesses = m.boxSupport!.harnesses.map(
+        ({ rereadsLogin: _, ...h }) => ({ ...h, ...known }),
+      );
+      m.boxSupport = { ...m.boxSupport!, harnesses };
+    }, known);
+  await says({ rereadsLogin: false });
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { loginCopied: { claude: 456 } });
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    });
+  });
+  await expect(page.getByTestId("login-copied")).toHaveText(
+    /^\s*Claude Code login copied at \d\d:\d\d\.\s+Stop the agent and send a message\.\s*$/,
+  );
+  await actions(page);
+  await sheet(page).getByRole("button", { name: "Copy login again…" }).click();
+  await sheet(page)
+    .getByRole("button", { name: "Copy login", exact: true })
+    .click();
+  await answer(page, { claude: "copied" });
+  await expect(sheet(page)).toContainText(
+    "Running agents keep the old login. Stop one and send it a message to use the new one.",
+  );
+  // An earlier hub doesn't say which.
+  await says({});
+  await expect(sheet(page)).toContainText(
+    "If an agent's login is still rejected, stop the agent and send a message.",
+  );
+});
+
 test("a stopped box offers it switched off", async ({ page }) => {
   await open(page);
   await page.evaluate(() =>

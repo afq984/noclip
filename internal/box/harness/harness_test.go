@@ -3,6 +3,7 @@ package harness
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,7 +28,13 @@ func TestTable(t *testing.T) {
 		if len(h.LoginFiles) == 0 {
 			t.Errorf("%s: harness has no login files", h.Name)
 		}
+		if h.LoginMark != "" && !slices.Contains(h.LoginFiles, h.LoginMark) {
+			t.Errorf("%s: %q isn't one of its login files", h.Name, h.LoginMark)
+		}
 		for _, p := range h.LoginFiles {
+			if filepath.Dir(p) != filepath.Dir(h.LoginFiles[0]) {
+				t.Errorf("%s: login file %q is in another folder", h.Name, p)
+			}
 			if filepath.IsAbs(p) {
 				t.Errorf("%s: login file %q is absolute", h.Name, p)
 			}
