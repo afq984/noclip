@@ -1591,9 +1591,6 @@ hub-new-agent {
 .strip .btn-quiet {
   min-height: var(--target);
 }
-.filter-bar + .strip {
-  top: calc(var(--header-h) + var(--filter-target) + 1px);
-}
 
 /* ---------- transcript ---------- */
 .col {
@@ -4567,8 +4564,8 @@ hub-screen {
   /* Its mark, not its box, ends where the text does. */
   margin-right: -12px;
 }
-/* Without a chat head the floated × sits on the first heading's line: centred on its 20 px line. */
-.sheet:not(:has(.chat-sheet-head)) .sheet-close {
+/* The floated × sits on the first heading's line: centred on its 20 px line. */
+.sheet .sheet-close {
   margin-top: calc((var(--leading-lg) - var(--target)) / 2);
 }
 .sheet p {
@@ -4706,11 +4703,6 @@ hub-screen {
   width: 18px;
   height: 18px;
   color: var(--text-muted);
-}
-.chat-sheet:has(.chat-sheet-head) .sheet-end {
-  bottom: calc(-1 * max(24px, env(safe-area-inset-bottom)));
-  margin: var(--space-4) -16px calc(-1 * max(24px, env(safe-area-inset-bottom)));
-  padding: var(--space-2) 16px max(24px, env(safe-area-inset-bottom));
 }
 .desktop-empty {
   display: none;
@@ -5504,98 +5496,14 @@ details > summary.step + .step-body {
   }
 }
 
-/* ---------- channel messages in the transcript ---------- */
-.chat {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-content);
-}
-.chat--out {
-  background: var(--bg-subtle);
-  border-color: var(--bg-subtle);
-}
-.chat--out.pending {
-  background: transparent;
-  border: 1px dashed var(--border-strong);
-}
-.chat-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-.chat-head svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--accent-text);
-}
-.chat-head b {
-  color: var(--text);
-  font-weight: var(--weight-strong);
-}
-.chat-head .to {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat-time,
-.chat-state {
-  flex: none;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-variant-numeric: tabular-nums;
-}
-.chat-state--danger {
-  color: var(--danger);
-  font-weight: var(--weight-medium);
-}
-.chat-state--read {
-  color: var(--text);
-}
-.chat .prose ul {
-  margin-top: var(--space-2);
-}
-.chat .prose p + ul {
-  margin-top: var(--space-2);
-}
-.chat + .msg-meta,
-.chat-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: calc(-1 * var(--space-3));
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--text-muted);
-}
-.chat-meta button {
-  min-height: var(--target);
-  padding: 0 var(--space-2);
-  font-size: var(--text-sm);
-}
-.chat-meta--danger {
-  color: var(--danger);
-}
-
 /* images: one image keeps its shape (max 240 px tall); two or more make a 2-column grid of 120 px crops */
-.chat-media {
+.attachment-media {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
   max-width: var(--media-max);
 }
-.chat-media--one {
+.attachment-media--one {
   grid-template-columns: minmax(0, max-content);
 }
 .thumb {
@@ -5616,7 +5524,7 @@ details > summary.step + .step-body {
   height: var(--thumb-cell);
   object-fit: cover;
 }
-.chat-media--one .thumb img {
+.attachment-media--one .thumb img {
   margin-inline: auto;
   width: auto;
   max-width: 100%;
@@ -5790,11 +5698,6 @@ hub-sent-files:has(.file, .thumb + .thumb) {
 }
 
 /* file attachments: one 52 px row each; Download is a 44 px icon button */
-.chat-files {
-  display: grid;
-  gap: var(--space-1);
-  max-width: var(--media-max);
-}
 .file {
   display: flex;
   align-items: center;
@@ -5807,9 +5710,6 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   color: inherit;
   text-decoration: none;
 }
-.chat--out .file {
-  border-color: var(--border);
-}
 .file-ext {
   flex: none;
   display: grid;
@@ -5820,9 +5720,6 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   background: var(--bg-subtle);
   color: var(--text-muted);
   font: var(--weight-strong) var(--text-xs) / var(--leading-xs) var(--font-sans);
-}
-.chat--out .file-ext {
-  background: var(--bg-active);
 }
 .file-detail {
   flex: 1;
@@ -5843,40 +5740,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   font-variant-numeric: tabular-nums;
 }
 
-/* an agent's question to the owner, inline in the transcript */
-.chat--ask {
-  border-color: var(--attention-border);
-}
-.chat--ask .chat-head .chat-question-mark {
-  color: var(--attention-text);
-  font-weight: var(--weight-strong);
-}
-.chat--ask .options {
-  margin-top: 0;
-}
-.chat--ask .opt input {
-  min-height: 0;
-  padding: 0;
-}
-.chat--ask .ask-actions {
-  position: sticky;
-  bottom: calc(-1 * var(--space-5));
-  z-index: 1; /* -24px: the transcript's bottom padding; pins flush to its edge */
-  margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
-  background: var(--bg-content);
-}
-.chat--ask[data-state="answered"],
-.chat--ask[data-state="closed"] {
-  border-color: var(--border);
-}
-.chat--ask .ask-q {
-  margin: 0;
-}
-
-/* channel steps: agent-to-agent traffic and refused sends, as tool rows */
+/* Messages from other agents */
 .step--msg .target {
   font: inherit;
 }
@@ -5918,34 +5782,7 @@ hub-sent-files:has(.file, .thumb + .thumb) {
   margin-top: var(--space-2);
 }
 
-/* the "question waiting" pill above the dock when the inline question is scrolled away */
-.jump-ask {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--target);
-  padding: 0 var(--space-4);
-  border: 1px solid var(--attention-border);
-  border-radius: var(--radius-full);
-  /* Solid: it lies over text. */
-  background: linear-gradient(var(--attention-bg) 0 0) var(--bg-content);
-  box-shadow: var(--shadow-2);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-strong);
-  color: var(--attention-text);
-  white-space: nowrap;
-}
-
-.jump-ask:last-child {
-  margin-bottom: calc(var(--target) + var(--space-2));
-}
-.jump-ask > bdi {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* ---------- composer with chat on: attach button, pre-send chips ---------- */
+/* ---------- composer: attach button, pre-send chips ---------- */
 .composer .attach {
   border-radius: var(--radius-md);
   color: var(--text-muted);
@@ -7474,124 +7311,7 @@ hub-sent-comments .text-button {
   overflow-wrap: anywhere;
 }
 
-/* ---------- agent list: unread chat badge ---------- */
-.badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  margin-left: var(--space-2);
-  padding: 0 6px;
-  vertical-align: 1px;
-  border-radius: var(--radius-full);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: var(--weight-strong);
-  font-variant-numeric: tabular-nums;
-}
-.row-line2--chat {
-  color: var(--text);
-}
-.row-line2 b {
-  font-weight: var(--weight-medium);
-}
-
-.conv-pane {
-  --filter-target: var(--target);
-}
-.filter-bar {
-  flex: none;
-  padding: 0 var(--conv-inset);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-content);
-}
-.filter-tabs {
-  display: flex;
-  gap: var(--space-1);
-  max-width: var(--measure-conversation);
-  margin: 0 auto;
-}
-.filter-tabs button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-width: 64px;
-  min-height: var(--filter-target);
-  padding: 2px var(--space-3) 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-medium);
-}
-.filter-tabs button:hover {
-  color: var(--text);
-}
-.filter-tabs button[aria-pressed="true"] {
-  border-bottom-color: var(--accent);
-  color: var(--text);
-  font-weight: var(--weight-strong);
-}
-.filter-tabs .badge {
-  height: 18px;
-  min-width: 18px;
-  margin-left: 0;
-  padding: 0 5px;
-  vertical-align: 0;
-}
-@media (pointer: fine) {
-  .conv-pane {
-    --filter-target: 36px;
-  }
-}
-.chat-conversation-divider {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-.chat-conversation-divider::before,
-.chat-conversation-divider::after {
-  content: "";
-  flex: 1;
-  border-top: 1px solid var(--border-subtle);
-}
-.chat-head .ctx {
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  min-height: var(--target);
-  margin: -12px calc(-1 * var(--space-2)) -12px 0;
-  padding: 0 var(--space-2);
-  border: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-.chat-head .ctx:hover {
-  background: transparent;
-}
-/* Keep the highlight inside the bubble while leaving the full hit target. */
-.chat-head .ctx:is(:hover, :active)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 4px 0;
-  border-radius: inherit;
-  background: var(--bg-hover);
-}
-.chat-head .ctx:focus-visible {
-  outline-offset: -5px;
-}
-.chat-head .chat-time + .ctx {
-  margin-left: var(--space-1);
-}
-.chat-edge {
+.transcript-edge {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7613,56 +7333,11 @@ hub-sent-comments .text-button {
     visibility: hidden;
   }
 }
-.chat-edge .spinner {
+.transcript-edge .spinner {
   width: 14px;
   height: 14px;
 }
 
-hub-chat-message {
-  display: contents;
-}
-.chat-pending {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.chat-subslot {
-  display: contents;
-}
-.chat-head > span:not(.chat-state, .chat-question-mark) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat-head .chat-state + .ctx {
-  margin-left: var(--space-1);
-}
-.chat-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-2);
-}
-.chat-actions .btn-primary {
-  min-width: 120px;
-}
-.chat-options {
-  display: contents;
-}
-.chat .chat-text {
-  display: block;
-  width: 100%;
-  resize: vertical;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-content);
-}
-.chat-answer-receipt {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
 .file-download {
   display: grid;
   width: 44px;
@@ -7697,90 +7372,15 @@ hub-chat-message {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-sheet:has(.chat-sheet-head) {
-  max-width: 560px;
-  padding: 0 16px max(24px, env(safe-area-inset-bottom));
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  box-shadow: var(--shadow-2);
-}
-.chat-sheet-head {
-  display: flex;
-  align-items: center;
-  height: var(--header-h);
-  margin-right: var(--target);
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
-  font-weight: var(--weight-strong);
-}
-.chat-sheet-head > span {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chat-sheet:has(.chat-sheet-head) .sheet-handle {
-  display: none;
-}
-.chat-sheet .sheet-close svg {
+.agent-menu .sheet-close svg {
   width: 20px;
   height: 20px;
 }
-.chat-sheet:has(.chat-sheet-head) .sheet-close {
-  position: absolute;
-  top: calc((var(--header-h) - var(--target)) / 2);
-  right: 16px;
-  margin-right: -12px;
-}
-.chat-sheet .switch-row + .sheet-prompts {
-  border-top: 1px solid var(--border-subtle);
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-}
-.chat-sheet:has(.chat-sheet-head) .sheet-prompts h2 {
-  display: flex;
-  align-items: center;
-  min-height: var(--row-fine);
-  font-size: var(--text-sm);
-  line-height: var(--leading-ui);
-  font-weight: var(--weight-strong);
-  color: var(--text-muted);
-}
-.chat-sheet:has(.chat-sheet-head) .prompt-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--target);
-  margin: 0 calc(-1 * var(--space-2));
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  font-size: var(--text-md);
-  line-height: var(--leading-ui);
-}
-.chat-sheet:has(.chat-sheet-head) .prompt-row:hover {
-  background: var(--bg-hover);
-}
-/* Ending in a class: with a bare element here, or a lone `:first-child`, Chromium matches every
-   such element of an answer anew for each line of code that comes. */
-.chat-sheet:has(.chat-sheet-head) .prompt-row > .prompt-words {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chat-sheet .prompt-row time {
+.agent-menu .prompt-row time {
   flex: none;
   font-size: var(--text-sm);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-}
-@media (min-width: 900px) {
-  .chat-sheet:has(.chat-sheet-head) {
-    padding-bottom: var(--space-4);
-    border-radius: var(--radius-lg);
-  }
 }
 
 /* However many prompts there are, they scroll by themselves, and the rows below stay in reach. */
@@ -7817,7 +7417,7 @@ hub-chat-message {
   & .sheet-name {
     padding-right: var(--target);
   }
-  &:not(:has(.chat-sheet-head)) .sheet-close {
+  & .sheet-close {
     position: absolute;
     top: var(--space-5);
     right: var(--space-5);
@@ -7876,9 +7476,6 @@ hub-chat-message {
       margin: 0;
       padding: 0 var(--space-2);
       font-weight: var(--weight-normal);
-    }
-    & .chat-sheet-head {
-      padding-left: var(--space-2);
     }
     & .sheet-changes {
       margin: 0;
@@ -8227,10 +7824,6 @@ hub-chat-message {
   min-height: var(--target);
 }
 
-.chat .prose,
-.chat .opt :is(.label, .desc),
-.chat-answer-receipt,
-.chat .file-detail b,
 .att b,
 .viewer-details b {
   unicode-bidi: isolate;

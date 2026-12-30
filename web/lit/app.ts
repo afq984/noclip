@@ -1486,12 +1486,12 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (this.dragFiles) event.preventDefault();
       }}
       @drop=${this.drop}
-      @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
-      @chat-file=${(event: CustomEvent<FileSelection>) => {
+      @attachment-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
+      @open-file=${(event: CustomEvent<FileSelection>) => {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
+      @open-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       .inert=${m.over && !this.beside}
     >
       <header class="conv-header">
@@ -2119,11 +2119,11 @@ export class HubApp extends SignalWatcher(LitElement) {
       .m=${a.m}
       .term=${a.term}
       .chip=${open.chip}
-      @chat-file=${(event: CustomEvent<FileSelection>) => {
+      @open-file=${(event: CustomEvent<FileSelection>) => {
         this.fileShown = event.detail;
         this.hub.openFile(event.detail.link);
       }}
-      @chat-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
+      @open-change=${(event: CustomEvent<ChangePlace>) => this.hub.openChange(event.detail)}
       @close=${() => (this.commentsFor = undefined)}
     ></hub-comments-sheet>`;
   }
@@ -2146,7 +2146,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         aria-modal="true"
         tabindex="-1"
         aria-label=${this.healthOpen ? "Connection details" : "Conversation"}
-        class=${this.healthOpen ? "sheet" : "sheet chat-sheet"}
+        class=${this.healthOpen ? "sheet" : "sheet agent-menu"}
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => {
           if (!this.healthOpen) this.menuKeys(e);
@@ -2519,17 +2519,17 @@ export class HubApp extends SignalWatcher(LitElement) {
           }
         </div>
       </main>
-      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-chat-viewer
+      ${beside ? html`<hub-pane-divider class="pane-divider"></hub-pane-divider>` : nothing}${this.renaming ? html`<hub-rename-sheet .model=${m} .m=${this.renaming.m} .term=${this.renaming.term} @close=${() => (this.renaming = undefined)}></hub-rename-sheet>` : nothing}${this.agentStop ? html`<hub-agent-stop-sheet .model=${m} .box=${this.agentStop.box} .agent=${this.agentStop.agent} .resume=${!!this.agentStop.resume} @close=${() => (this.agentStop = undefined)}></hub-agent-stop-sheet>` : nothing}${this.changesOf ? html`<hub-changes-sheet .model=${m} .box=${this.changesOf.box} .agent=${this.changesOf.agent} @close=${() => (this.changesOf = undefined)}></hub-changes-sheet>` : nothing}${m.agent?.box && m.leftEnds.of(m.agent).open ? html`<hub-left-sheet .model=${m} .m=${m.agent.m} .term=${m.agent.term} @close=${() => m.leftEnds.close(m.agent!)}></hub-left-sheet>` : nothing}${this.terminalFor ? html`<hub-terminal-sheet .model=${m} .box=${this.terminalFor.box} .agent=${this.terminalFor.agent} @close=${() => (this.terminalFor = undefined)}></hub-terminal-sheet>` : nothing}${this.boxSheet ? html`<hub-box-sheet .model=${m} .box=${this.boxSheet} .copy=${this.boxSheetCopy} .folders=${this.boxSheetFolders} @close=${() => (this.boxSheet = "")}></hub-box-sheet>` : nothing}${this.newBox ? html`<hub-new-box .model=${m} @close=${() => (this.newBox = false)}></hub-new-box>` : nothing}${this.sheets()}${this.modelPicker()}${this.commentsSheet()}<hub-media-viewer
         .selection=${this.media}
         .model=${m}
         @close=${() => (this.media = undefined)}
-      ></hub-chat-viewer
+      ></hub-media-viewer
       ><hub-files-view
         .model=${m}
         .place=${m.files}
         .covered=${!!m.file || !!m.change}
         @close=${() => m.closeOver()}
-        @chat-file=${(event: CustomEvent<FileSelection>) => {
+        @open-file=${(event: CustomEvent<FileSelection>) => {
           this.fileShown = event.detail;
           m.openFile(event.detail.link);
         }}

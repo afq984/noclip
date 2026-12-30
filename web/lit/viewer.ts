@@ -26,8 +26,8 @@ export interface MediaSelection {
   trigger: HTMLElement;
 }
 
-@customElement("hub-chat-viewer")
-export class HubChatViewer extends SignalWatcher(LitElement) {
+@customElement("hub-media-viewer")
+export class HubMediaViewer extends SignalWatcher(LitElement) {
   @property({ attribute: false }) accessor selection:
     MediaSelection | undefined;
   @property({ attribute: false }) accessor model!: HubStore;

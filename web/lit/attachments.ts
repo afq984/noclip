@@ -23,7 +23,7 @@ export function mediaGrid<T extends Picture>(
   broken?: (image: T) => void,
 ) {
   return html`<div
-    class=${`chat-media ${images.length === 1 ? "chat-media--one" : ""}`}
+    class=${`attachment-media ${images.length === 1 ? "attachment-media--one" : ""}`}
   >
     ${images.slice(0, 4).map(
       (image, i) =>
@@ -126,7 +126,7 @@ export class HubSentFiles extends SignalWatcher(LitElement) {
   }
   private open(images: Picture[], index: number, event: Event) {
     this.dispatchEvent(
-      new CustomEvent<MediaSelection>("chat-media", {
+      new CustomEvent<MediaSelection>("attachment-media", {
         bubbles: true,
         detail: {
           images,

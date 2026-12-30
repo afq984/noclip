@@ -439,16 +439,16 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const m = this.model;
     // The pages read for the reader's place are on their way too.
     if (this.seek || m.readingEarlier)
-      return html`<div class="chat-edge" role="status">
+      return html`<div class="transcript-edge" role="status">
         <span class="spinner" aria-hidden="true"></span>Loading earlier
         messages…
       </div>`;
     if (!m.online)
-      return html`<div class="chat-edge">
+      return html`<div class="transcript-edge">
         Earlier messages load when you’re connected again.
       </div>`;
     const refusal = m.earlierRefusal;
-    return html`${refusal ? html`<div class="chat-edge" role="alert">Couldn’t load earlier messages. ${refusal}</div>` : nothing}<button
+    return html`${refusal ? html`<div class="transcript-edge" role="alert">Couldn’t load earlier messages. ${refusal}</div>` : nothing}<button
         class="load-earlier"
         @click=${() => m.earlier()}
       >
@@ -1043,7 +1043,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
             m.route,
             html`<div class="opening-page">
               <div
-                class="chat-edge"
+                class="transcript-edge"
                 role="status"
                 aria-label="Loading conversation"
               >

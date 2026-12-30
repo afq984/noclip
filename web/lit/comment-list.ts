@@ -124,7 +124,7 @@ function showChange(
 ) {
   const { id: change, revision } = c.change!;
   from.dispatchEvent(
-    new CustomEvent<ChangePlace>("chat-change", {
+    new CustomEvent<ChangePlace>("open-change", {
       bubbles: true,
       detail: {
         box: changeBox(machine),
@@ -145,7 +145,7 @@ function show(
   trigger: HTMLElement | undefined,
 ) {
   from.dispatchEvent(
-    new CustomEvent<FileSelection>("chat-file", {
+    new CustomEvent<FileSelection>("open-file", {
       bubbles: true,
       detail: { link, ...(trigger ? { trigger } : {}) },
     }),
@@ -284,8 +284,8 @@ export class HubCommentsSheet extends SheetElement {
 
 declare global {
   interface HTMLElementEventMap {
-    "chat-file": CustomEvent<FileSelection>;
-    "chat-change": CustomEvent<ChangePlace>;
+    "open-file": CustomEvent<FileSelection>;
+    "open-change": CustomEvent<ChangePlace>;
   }
   interface HTMLElementTagNameMap {
     "hub-sent-comments": HubSentComments;

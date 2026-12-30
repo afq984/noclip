@@ -430,7 +430,7 @@ export class HubStepPicture extends SignalWatcher(LitElement) {
   private open(event: Event, url: string) {
     const { media, bytes, width, height } = this.picture;
     this.dispatchEvent(
-      new CustomEvent<MediaSelection>("chat-media", {
+      new CustomEvent<MediaSelection>("attachment-media", {
         bubbles: true,
         detail: {
           images: [

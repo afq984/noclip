@@ -246,7 +246,7 @@ test.describe("at a desk", () => {
     await file(page);
     await transcript(page).evaluate((from) =>
       from.dispatchEvent(
-        new CustomEvent("chat-media", {
+        new CustomEvent("attachment-media", {
           bubbles: true,
           detail: {
             images: [{ name: "a.png", bytes: 1, url: "data:image/png," }],

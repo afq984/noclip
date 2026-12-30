@@ -44,7 +44,7 @@ export class PaneEscape implements ReactiveController {
     // first.
     const at = event.target;
     if (
-      document.querySelector(".sheet-backdrop, hub-chat-viewer .viewer") ||
+      document.querySelector(".sheet-backdrop, hub-media-viewer .viewer") ||
       (at instanceof HTMLInputElement && at.type === "search" && at.value)
     )
       return;

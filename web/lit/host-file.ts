@@ -140,7 +140,7 @@ export function openAgentFile(
   // At a desk, typing goes on where it was. A phone's keyboard would come up over the text.
   const at = document.activeElement;
   from.dispatchEvent(
-    new CustomEvent<FileSelection>("chat-file", {
+    new CustomEvent<FileSelection>("open-file", {
       bubbles: true,
       detail: {
         link: { ...file, machine },
