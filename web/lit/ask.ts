@@ -352,8 +352,8 @@ export class HubAsk extends SignalWatcher(LitElement) {
       })
       .join("\n");
   }
-  /** Once a run has ended, what was picked or typed for its question goes into the field, if
-   * that's empty. It's never sent by itself. */
+  /** Once a run has ended, what was picked or typed for its question goes into the field, when
+   * that's empty: until then it's kept. It's never sent by itself. */
   private fillFromEndedRun() {
     const m = this.model,
       a = m.agent;
@@ -370,7 +370,10 @@ export class HubAsk extends SignalWatcher(LitElement) {
       if (!run || (!ended && run === a.driver!.run)) continue;
       // Outside this update, which watches the drafts that the writes change.
       queueMicrotask(() => {
-        if (said && !m.draft) m.setDraft(said);
+        if (said) {
+          if (m.draft) return;
+          m.setDraft(said);
+        }
         m.keepAnswer(key);
       });
     }

@@ -253,6 +253,32 @@ test("a picked answer goes into the empty field once the agent has ended", async
   await expect(hint(page)).toHaveText("Send resumes the agent");
 });
 
+test("a picked answer waits for a field that holds other words, and isn't lost", async ({
+  page,
+}) => {
+  await open(page);
+  await pick(page, "One");
+  await field(page).fill("And another thing");
+  // The agent ends, and is going again as a new run.
+  for (const driver of [
+    { state: "stopped" as const, resume: true as const },
+    { state: "live" as const, run: "next" },
+  ])
+    await page.evaluate((driver) => {
+      const a = window
+        .__mockHub!.inspect()
+        .agents.find((a) => a.term === "a-scenario")!;
+      window.__mockHub!.patchAgent(a.m, a.term, {
+        driver: { run: a.driver!.run, ...driver },
+        questions: [],
+      });
+    }, driver);
+  await expect(card(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("And another thing");
+  await field(page).fill("");
+  await expect(field(page)).toHaveValue(/Which generator\? One$/);
+});
+
 test("an answer on its way locks the card, and says when it's late", async ({
   page,
 }) => {
