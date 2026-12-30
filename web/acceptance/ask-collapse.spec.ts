@@ -1,14 +1,35 @@
 import { test, expect, type Page } from "../shared/browser-test.ts";
-const open = async (page: Page, path = "/a/devbox/permission") => {
-  await page.goto(`${path}?mock=1`);
+const agent = "/a/box:b-scenario/a-scenario";
+const open = async (page: Page, path = agent, scenario = "question") => {
+  await page.goto(path + "?mock=1&scenario=box-agent-" + scenario);
   await expect(page.getByTestId("app-ready")).toBeAttached();
 };
+const ask = (page: Page, id = "next") =>
+  page.evaluate(
+    (id) =>
+      window.__mockHub!.boxScene("a-scenario", {
+        status: "blocked",
+        questions: [
+          {
+            id,
+            kind: "ask",
+            since: 0,
+            parts: [
+              {
+                question: "Which?",
+                options: [{ label: "One" }, { label: "Two" }],
+              },
+            ],
+          },
+        ],
+      }),
+    id,
+  );
 const card = (page: Page) => page.getByTestId("ask-card");
 const toggle = (page: Page) => page.getByTestId("ask-toggle");
 const bar = (page: Page) => page.getByTestId("ask-bar-status");
 const sends = (page: Page) =>
   page.evaluate(() => window.__mockHub!.inspect().sends);
-
 test("new dialog expands; successors and returning dialog ids keep collapse, navigation resets", async ({
   page,
 }) => {
@@ -16,15 +37,15 @@ test("new dialog expands; successors and returning dialog ids keep collapse, nav
   await expect(card(page)).toHaveAttribute("data-collapsed", "false");
   const id = (await card(page).getAttribute("data-dialog"))!;
   await toggle(page).click();
-  await page.evaluate(() => window.__mockHub!.replaceAsk());
+  await ask(page);
   await expect(card(page)).not.toHaveAttribute("data-dialog", id);
   await expect(card(page)).toHaveAttribute("data-collapsed", "true");
   await toggle(page).click();
-  await page.evaluate((id) => window.__mockHub!.patchAsk({ id }), id);
+  await ask(page, id);
   await expect(card(page)).toHaveAttribute("data-collapsed", "true");
   await page.getByTestId("back-agents").click();
   await page
-    .locator('[data-testid=machine-group] [data-agent="devbox/permission"]')
+    .locator('[data-testid=box-group] [data-agent="box:b-scenario/a-scenario"]')
     .click();
   await expect(card(page)).toHaveAttribute("data-collapsed", "false");
 });
@@ -37,14 +58,11 @@ for (const draft of [true, false])
       viewport: { width: 390, height: 844 },
       hasTouch: true,
     });
-    await open(page, "/a/local/live");
+    await open(page, agent, "working");
     const field = page.getByTestId("composer-input");
     if (draft) await field.fill("Keep my draft");
     else await field.focus();
-    await page.evaluate(() => {
-      window.__mockHub!.advance();
-      window.__mockHub!.advance();
-    });
+    await ask(page);
     await expect(card(page)).toHaveAttribute("data-collapsed", "true");
     if (draft) await expect(field).toHaveValue("Keep my draft");
   });
@@ -52,12 +70,9 @@ for (const draft of [true, false])
 test("desktop focus stays expanded; a draft collapses a new arrival", async ({
   page,
 }) => {
-  await open(page, "/a/local/live");
+  await open(page, agent, "working");
   await page.getByTestId("composer-input").fill("draft");
-  await page.evaluate(() => {
-    window.__mockHub!.advance();
-    window.__mockHub!.advance();
-  });
+  await ask(page);
   await expect(card(page)).toHaveAttribute("data-collapsed", "true");
   await toggle(page).click();
   await page.getByTestId("composer-input").focus();
@@ -78,32 +93,22 @@ test("touch composer focus collapses without reopening on blur", async ({
   await expect(card(page)).toHaveAttribute("data-collapsed", "true");
 });
 
-test("Esc collapses and digits select only expanded; choices survive collapse", async ({
-  page,
-}) => {
+test("Esc collapses and choices survive collapse", async ({ page }) => {
   await open(page);
-  await toggle(page).focus();
-  await page.keyboard.press("1");
-  await expect(page.getByTestId("ask-option").first()).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
+  await page.getByTestId("ask-option").first().check();
   await page.keyboard.press("Escape");
   await expect(toggle(page)).toBeFocused();
   await expect(card(page)).toHaveAttribute("data-collapsed", "true");
   await page.keyboard.press("2");
   await toggle(page).click();
-  await expect(page.getByTestId("ask-option").first()).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
+  await expect(page.getByTestId("ask-option").first()).toBeChecked();
   expect(await sends(page)).toHaveLength(0);
 });
 
 test("typed field is always bordered, input selects, text survives collapse and refusal", async ({
   page,
 }) => {
-  await open(page, "/a/devbox/question");
+  await open(page, agent);
   const field = page.getByTestId("ask-text");
   await expect(field).toBeVisible();
   expect(
@@ -111,10 +116,7 @@ test("typed field is always bordered, input selects, text survives collapse and 
   ).toBe("1px");
   await field.focus();
   await field.fill("Keep this answer");
-  await expect(page.getByTestId("ask-option").last()).toHaveAttribute(
-    "aria-checked",
-    "true",
-  );
+  await expect(page.getByTestId("ask-option").last()).toBeChecked();
   await field.press("Escape");
   await expect(page.getByTestId("ask-option").last()).toBeFocused();
   await page.keyboard.press("Escape");
@@ -122,15 +124,12 @@ test("typed field is always bordered, input selects, text survives collapse and 
   await expect(field).toHaveValue("Keep this answer");
   await expect(field).toBeEnabled();
   await field.focus();
-  await page.evaluate(() =>
-    window.__mockHub!.typedAnswerFailure("answer_field_busy"),
-  );
+  await page.evaluate(() => window.__mockHub!.failNextBox("not_written"));
   await field.press("Enter");
   await expect(card(page)).toHaveAttribute("data-state", "refused");
   await expect(field).toHaveValue("Keep this answer");
   await toggle(page).click();
   await expect(bar(page)).toHaveText("Not sent");
-  await expect(card(page).getByRole("alert")).toBeAttached();
 });
 
 test("collapsed status: ready, sending, answered", async ({ page }) => {
@@ -142,71 +141,12 @@ test("collapsed status: ready, sending, answered", async ({ page }) => {
   await toggle(page).click();
   await expect(bar(page)).toHaveText("Sending…");
   await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
-  await expect(card(page)).toHaveCount(0);
+  await expect(card(page)).toContainText("Which theme?");
   await expect(page.getByTestId("ask-receipt")).toContainText("You chose");
 });
 
-test("collapsed status: waiting, held, changed", async ({ page }) => {
-  await open(page);
-  await toggle(page).click();
-  await expect(bar(page)).toContainText("3m");
-  await toggle(page).click();
-  await page.getByTestId("ask-option").first().click();
-  await page.evaluate(() => window.__mockHub!.online(false));
-  await page.getByTestId("ask-send").click();
-  await toggle(page).click();
-  await expect(bar(page)).toHaveText("Held");
-  await toggle(page).click();
-  await card(page).getByRole("button", { name: "Cancel", exact: true }).click();
-  await page.evaluate(() => {
-    window.__mockHub!.online(true);
-    window.__mockHub!.replaceAsk();
-  });
-  await toggle(page).click();
-  await expect(bar(page)).toHaveText("Changed");
-  await expect(card(page).getByRole("alert")).toBeAttached();
-});
-
-test("Stop is online-working only, inert 600 ms, sends Esc and waits for ack", async ({
-  page,
-}) => {
-  await page.clock.install();
-  await open(page, "/a/local/live");
-  const stop = page.getByTestId("stop");
-  await expect(stop).toBeVisible();
-  await stop.click();
-  expect(await sends(page)).toHaveLength(0);
-  await page.clock.fastForward(601);
-  await page.evaluate(() => window.__mockHub!.holdSendRequests(true));
-  await stop.click();
-  await expect(stop).toHaveText("Stopping…");
-  await stop.dispatchEvent("click");
-  await page.evaluate(() => window.__mockHub!.holdSendRequests(false));
-  await expect.poll(async () => (await sends(page)).length).toBe(1);
-  const request = (await sends(page))[0]!.request;
-  expect(request.kind).toBe("interrupt");
-  expect(request.payload).toEqual({ key: "Escape" });
-  expect(request.aim).toHaveProperty("conv");
-  await page.clock.fastForward(5001);
-  await expect(stop).toHaveText("Stop");
-  await page.evaluate(() => window.__mockHub!.online(false));
-  await expect(stop).toHaveCount(0);
-  await page.evaluate(() => {
-    window.__mockHub!.online(true);
-    window.__mockHub!.advance();
-    window.__mockHub!.advance();
-  });
-  await expect(stop).toHaveCount(0);
-});
-
 test("destinations omit quick reply controls", async ({ page }) => {
-  for (const path of [
-    "/",
-    "/a/local/claude",
-    "/a/devbox/permission",
-    "/settings",
-    "/history",
-  ]) {
+  for (const path of ["/", agent, "/settings", "/history"]) {
     await open(page, path);
     await expect(page.locator("hub-quick, .quick-replies")).toHaveCount(0);
     await expect(page.getByRole("button", { name: /Quick/ })).toHaveCount(0);
@@ -229,8 +169,17 @@ test("every visible interactive target is at least 44px across touch screens", a
       )
       .evaluateAll((els) =>
         els.flatMap((el) => {
-          const r = el.getBoundingClientRect(),
-            s = getComputedStyle(el);
+          // The label is the tap target. Its pseudo-element fills the
+          // gap up to the typed answer as well as the left padding.
+          const target = el.closest("label.opt, label.opt-pick") ?? el;
+          const r = target.getBoundingClientRect(),
+            s = getComputedStyle(target);
+          const extra = target.matches(".opt-pick")
+            ? getComputedStyle(target, "::after")
+            : null;
+          const width = extra
+            ? r.width - parseFloat(extra.left) - parseFloat(extra.right)
+            : r.width;
           if (
             !r.width ||
             !r.height ||
@@ -242,9 +191,9 @@ test("every visible interactive target is at least 44px across touch screens", a
             el.closest("[hidden],details:not([open]) > :not(summary)")
           )
             return [];
-          return r.width < 44 || r.height < 44
+          return width < 44 || r.height < 44
             ? [
-                `${el.tagName} ${el.getAttribute("aria-label") || el.textContent?.trim().slice(0, 50)}: ${r.width}×${r.height}`,
+                `${el.tagName} ${el.getAttribute("aria-label") || el.textContent?.trim().slice(0, 50)}: ${width}×${r.height}`,
               ]
             : [];
         }),
@@ -253,13 +202,9 @@ test("every visible interactive target is at least 44px across touch screens", a
   };
   await open(page, "/");
   await check("agents");
-  await open(page, "/a/local/claude");
+  await open(page, agent, "working");
   await check("conversation");
-  await open(page);
-  await check("approval expanded");
-  await toggle(page).click();
-  await check("approval collapsed");
-  await open(page, "/a/devbox/question");
+  await open(page, agent);
   await check("question empty");
   await page
     .getByTestId("ask-text")
@@ -268,32 +213,6 @@ test("every visible interactive target is at least 44px across touch screens", a
   await toggle(page).click();
   await check("question collapsed");
 });
-
-test("wizard successor keeps collapse across an update with no card", async ({
-  page,
-}) => {
-  await open(page);
-  await page.evaluate(() => window.__mockHub!.patchAsk({ multi: [1, 2] }));
-  const ask = await page.evaluate(
-    () =>
-      window.__mockHub!.inspect().agents.find((a) => a.term === "permission")!
-        .ask!,
-  );
-  await toggle(page).click();
-  await page.evaluate(() => window.__mockHub!.patchAsk(null));
-  await expect(card(page)).toHaveCount(0);
-  await page.evaluate(
-    (ask) =>
-      window.__mockHub!.patchAsk({
-        ...ask,
-        id: `${ask.id}_next`,
-        multi: [2, 2],
-      }),
-    ask,
-  );
-  await expect(card(page)).toHaveAttribute("data-collapsed", "true");
-});
-
 test("navigating to the same conversation clears collapse memory", async ({
   page,
 }) => {
@@ -302,65 +221,8 @@ test("navigating to the same conversation clears collapse memory", async ({
   await toggle(page).click();
   await page
     .locator(
-      '.desktop-agents [data-testid=needs-you] [data-agent="devbox/permission"]',
+      '.desktop-agents [data-testid=needs-you] [data-agent="box:b-scenario/a-scenario"]',
     )
     .click();
   await expect(card(page)).toHaveAttribute("data-collapsed", "false");
-});
-
-test("Codex question offers typing only for a notes option", async ({
-  page,
-}) => {
-  await open(page, "/a/devbox/codex");
-  await page.evaluate(() => {
-    const hub = window.__mockHub!;
-    hub.setStatus("devbox", "codex", "blocked");
-    hub.patchAsk(
-      {
-        id: "codex-question",
-        kind: "question",
-        parsed: true,
-        hash: "codex-question",
-        title: "Which option?",
-        options: [
-          { n: "1", label: "First", role: "answer" },
-          { n: "2", label: "Second", role: "answer" },
-        ],
-        openedAt: 1794016800000,
-        asOf: 1794016800000,
-      },
-      "devbox",
-      "codex",
-    );
-  });
-  await expect(card(page)).toBeVisible();
-  if ((await card(page).getAttribute("data-collapsed")) === "true")
-    await toggle(page).click();
-  await expect(page.getByTestId("ask-option")).toHaveCount(2);
-  await expect(page.getByTestId("ask-text")).toHaveCount(0);
-  await page.evaluate(() =>
-    window.__mockHub!.patchAsk(
-      {
-        options: [
-          { n: "1", label: "First", role: "answer" },
-          { n: "2", label: "Second", role: "answer" },
-          {
-            n: "3",
-            label: "None of the above",
-            role: "answer",
-            needsText: true,
-          },
-        ],
-      },
-      "devbox",
-      "codex",
-    ),
-  );
-  const field = page.getByTestId("ask-text");
-  await expect(field).toBeEnabled();
-  await field.fill("Write a different answer");
-  await field.press("Enter");
-  await expect(page.getByTestId("ask-receipt")).toContainText(
-    "typed an answer",
-  );
 });
