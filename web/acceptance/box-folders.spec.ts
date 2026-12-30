@@ -485,6 +485,75 @@ test("after a refused Show more, Show more reads the folder from its first row",
   await expect(use).toBeEnabled();
 });
 
+for (const also of ["refused too", "read"] as const)
+  test(`a new folder refused for access: Use is off until the folder around it is ${also}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(sizes[0]!);
+    await setUp(page);
+    const sheet = await another(page, "Host");
+    const use = sheet.locator(".folder-use");
+    await sheet.getByRole("button", { name: "New folder" }).click();
+    await sheet.getByLabel("Name", { exact: true }).fill("new");
+    await expect(use).toBeEnabled();
+    const refusal = { why: "no_access", folder: "~" } as const;
+    await page.evaluate((refusal) => {
+      const hub = window.__mockHub!;
+      hub.refuseFolder(refusal);
+      hub.holdFolders(true);
+    }, refusal);
+    await sheet.getByRole("button", { name: "Create" }).click();
+    // The refusal comes, and the read that follows it is held.
+    await page.evaluate(
+      ([refusal, refused]) => {
+        const hub = window.__mockHub!;
+        if (refused) hub.refuseFolder(refusal);
+        hub.holdFolders(false);
+        hub.holdFolders(true);
+      },
+      [refusal, also === "refused too"] as const,
+    );
+    await expect(use).toBeDisabled();
+    // Not wanting the new folder any more doesn't bring it back.
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await expect(use).toBeDisabled();
+    await page.evaluate(() => window.__mockHub!.holdFolders(false));
+    if (also === "read") await expect(use).toBeEnabled();
+    else {
+      await expect(sheet).toContainText("No access to ~");
+      await expect(use).toBeDisabled();
+    }
+  });
+
+test("rows that turn out to be another folder's don't let the first be used", async ({
+  page,
+}) => {
+  await page.setViewportSize(sizes[0]!);
+  await setUp(page);
+  const sheet = await pages(page);
+  const use = sheet.locator(".folder-use");
+  await sheet.getByRole("button", { name: "Show more" }).click();
+  await expect(rows(page)).toHaveCount(4);
+  // Read again, in two pages; between them the path comes to lead elsewhere.
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    hub.holdFolders(true);
+    hub.online(false);
+    hub.online(true);
+  });
+  await expect(sheet).not.toContainText("Needs a live connection");
+  await page.evaluate((api) => {
+    const hub = window.__mockHub!;
+    hub.setBoxFolders("b-api", {
+      ...api,
+      links: { "~/d/shop/internal": "~/d/shop" },
+    });
+    hub.holdFolders(false);
+  }, api);
+  await expect(sheet).toContainText("This folder changed while it was read.");
+  await expect(use).toBeDisabled();
+});
+
 /** Another folder of box api on "~/d/shop/internal", which has four folders, two to a page. */
 async function pages(page: Page) {
   await page.evaluate(() => window.__mockHub!.folderPage(2));

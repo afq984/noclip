@@ -287,7 +287,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
   /** Reads `folder` anew. If it's the one that's shown, as many rows as it has come again. */
   private reread(folder: string) {
     const shown = this.listed?.folder === folder ? this.listed.rows.length : 0;
-    void this.read(folder, undefined, shown);
+    return this.read(folder, undefined, shown);
   }
   /** Opens the field for a new folder, or closes it. */
   newFolder() {
@@ -380,7 +380,10 @@ export class HubFolderList extends SignalWatcher(LitElement) {
         else short = this.refusal(more, folder);
         break;
       }
-      if (more.folder !== reply.folder) break;
+      if (more.folder !== reply.folder) {
+        short = { words: "This folder changed while it was read." };
+        break;
+      }
       // A hub that doesn't move on would be asked without end.
       const stuck = more.next === reply.next;
       reply = { ...more, rows: [...reply.rows, ...more.rows] };
@@ -501,22 +504,16 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     // What's wrong is the folder around it, which is read again to say so.
     if (why && outerRefusals.includes(why)) {
       this.closeField();
-      this.reread(outer);
+      void this.reread(outer);
       return;
     }
     // "no_access" says that nothing can be written here, or that the folder is closed to us by
-    // now: asking for its rows tells which.
+    // now: reading it again tells which.
     if (why === "no_access") {
-      const rows = await this.ask(outer);
+      await this.reread(outer);
       if (creating !== this.creating) return;
-      const also = rows?.t === "err" ? rows.detail?.why : undefined;
-      if (also === "no_access" || (also && outerRefusals.includes(also))) {
-        this.closeField();
-        this.reading++;
-        this.listed = undefined;
-        this.trouble = this.refusal(rows, outer);
-        return;
-      }
+      // It couldn't be read either: that is what's said.
+      if (!this.listed) return void this.closeField();
     }
     this.making = undefined;
     this.makeTrouble = folderTrouble(
@@ -534,7 +531,7 @@ export class HubFolderList extends SignalWatcher(LitElement) {
     this.creating++;
     this.making = undefined;
     this.sought = fresh ? { folder, name } : undefined;
-    this.reread(folder);
+    void this.reread(folder);
   }
   protected updated(changed: Map<PropertyKey, unknown>) {
     // The box has stopped answering, or does again. What was shown is read where it was.
