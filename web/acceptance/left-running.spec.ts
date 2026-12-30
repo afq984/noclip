@@ -312,11 +312,9 @@ for (const size of [
     test("of a resumed agent says these are from before", async ({ page }) => {
       await opened(page, 19);
       await scene(page, "resumed");
-      await expect(card(page)).toHaveAccessibleName(
-        "Left running before Resume",
-      );
+      await expect(card(page)).toHaveAccessibleName("Left running from before");
       await expect(card(page).getByRole("heading")).toHaveText(
-        "Left running before Resume",
+        "Left running from before",
       );
     });
 

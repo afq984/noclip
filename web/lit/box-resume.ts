@@ -198,7 +198,7 @@ export class BoxResumes {
     const late = () =>
       end({
         code: "",
-        text: "Resume isn’t confirmed. Send a message to try again.",
+        text: "Can’t tell if the agent started again. Send a message to try again.",
       });
     if (Date.now() - resume.pressed > persist) return late();
     if (!model.online || !latest()) return;

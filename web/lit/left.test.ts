@@ -32,7 +32,7 @@ test("an ended agent's row says what it left, and a resumed one's doesn't", () =
   assert.equal(leftSays(agent("live", [command(1)], "k")), undefined);
   assert.equal(
     beforeResume(agent("live", [command(1)], "k"), [command(1)]),
-    " before Resume",
+    " from before",
   );
   assert.equal(beforeResume(agent("stopped", [command(1)]), [command(1)]), "");
   assert.equal(leftSays(agent("stopped", [])), undefined);

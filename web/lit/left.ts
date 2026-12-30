@@ -22,7 +22,7 @@ export const beforeResume = (a: Agent, rows: LeftCommand[]) =>
   a.driver?.state !== "stopped" &&
   a.driver?.state !== "failed" &&
   rows.every((c) => c.run !== a.driver?.run)
-    ? " before Resume"
+    ? " from before"
     : "";
 
 /** A program's folder, at the start of a command. */
