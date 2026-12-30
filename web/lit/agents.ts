@@ -316,12 +316,19 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private stoppedFold(box: string, ended: Agent[]) {
     const m = this.model,
       shown = showsStopped(m, box);
+    // Closed, it says for its rows that work of theirs was cut off.
+    const cut = shown
+      ? 0
+      : ended.filter((a) => a.interrupted && !a.turn).length;
     return html`<button
         class="group-h stopped-fold"
         aria-expanded=${shown ? "true" : "false"}
         @click=${() => toggleStopped(m, box)}
       >
-        <span>Stopped<span class="count">${` · ${ended.length}`}</span></span
+        <span
+          >Stopped<span class="count"
+            >${` · ${ended.length}${cut ? ` · ${cut} interrupted` : ""}`}</span
+          ></span
         ><span class="chev" aria-hidden="true"></span>
       </button>
       ${shown ? repeat(ended, agentKey, (a) => this.row(a)) : nothing}`;

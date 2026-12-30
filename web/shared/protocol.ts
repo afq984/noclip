@@ -130,6 +130,9 @@ type EventBody =
       files?: SentFile[];
       /** The comments sent with an agent's message; `text` is then the user's words alone. */
       comments?: LineComment[];
+      /** On the first message of a run that came after cut-off work: who cut that work off, as
+       * `Agent.interrupted`. */
+      interrupted?: "user" | "noclip" | "itself";
     } & Clip)
   /** `links`: of a finished text of a host agent, the paths in it that open as files. */
   /** `toUser`: the agent sent it to the user while its turn goes on. It stays in sight when the
@@ -724,6 +727,10 @@ export interface Agent {
   moreQuestions?: number;
   /** The agent's current turn has no result because its driver ended. */
   outcome?: "unknown";
+  /** A box or host agent's last work was cut off, its run having ended with a turn open: by the
+   * user's Stop, by an automatic stop of noclip's, or by itself. It stays over stops and resumes,
+   * also while the next turn is open, until a turn ends (api.md §2.9, "Cut-off work"). */
+  interrupted?: "user" | "noclip" | "itself";
   m: string;
   term: string;
   kind: AgentKind;

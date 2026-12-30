@@ -311,6 +311,10 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 			}
 		}
 	}
+	var err error
+	if a.Interrupted, err = interrupted(ctx, db, box, agent); err != nil {
+		return hub.Agent{}, err
+	}
 	return a, nil
 }
 

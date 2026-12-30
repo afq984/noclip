@@ -263,6 +263,12 @@ func withBegun(rows []conv.Entry, begun map[string]Begun) []conv.Entry {
 			e.Events = slices.Clone(e.Events)
 		}
 		e.Events[0].UID = b.Line
+		if u := e.Events[0].User; u != nil {
+			// What the records say of the line, they say of this message.
+			sent := *u
+			sent.Sends = []string{b.Line}
+			e.Events[0].User = &sent
+		}
 		rows[i] = e
 	}
 	return rows

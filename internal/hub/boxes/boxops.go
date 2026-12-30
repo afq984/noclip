@@ -63,5 +63,10 @@ func (r *router) runOps(ctx context.Context, request []byte, most int32) ([]byte
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	return r.client.Attach(ctx, client.Command{Args: []string{opsProgram}, Dir: "/", Env: []string{}}, request, most)
+	answer, err := r.client.Attach(ctx, client.Command{Args: []string{opsProgram}, Dir: "/", Env: []string{}}, request, most)
+	// A router that stops closes the connections before ctx hears of it.
+	if err != nil && r.ctx.Err() != nil {
+		return nil, errStale
+	}
+	return answer, err
 }

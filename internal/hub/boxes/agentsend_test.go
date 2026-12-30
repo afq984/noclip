@@ -245,6 +245,9 @@ func TestSaveAgentRequest(t *testing.T) {
 	}
 
 	refused(ErrNotRunning, send(boss, "s4", "a-000000000000-00000000"), allow)
+	if _, err := ask(send(boss, "s4", "a-000000000000-00000000")); errors.Is(err, ErrStopped) {
+		t.Fatal("no message can start an agent that doesn't exist:", err)
+	}
 
 	// Eight open messages from agents, whoever they are, fill the agents' part of
 	// a queue. The user's eight stay the user's, and don't count against it.
@@ -285,6 +288,9 @@ func TestSaveAgentRequest(t *testing.T) {
 	stop(helper)
 	again(one, helper)
 	refused(ErrNotRunning, send(boss, "s7", helper), allow)
+	// The stand-in keeps no record to go on from. With one, the user can start it.
+	exec("UPDATE box_drivers SET resume_job=job WHERE agent=?", helper)
+	refused(ErrStopped, send(boss, "s7", helper), allow)
 
 	// An agent that is stopped while allow looks at its request writes nothing.
 	for i, q := range []AgentRequest{{Name: "late"}, {To: third.Agent}} {

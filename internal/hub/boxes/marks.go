@@ -8,7 +8,9 @@ package boxes
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"slices"
@@ -36,6 +38,8 @@ type promptRecord struct {
 	files        []transcript.File
 	words        string // the user's own, of a message with comments
 	comments     []transcript.Comment
+	// of the first message of a run: who cut off the work before it
+	interrupted string
 }
 
 // mark is what a reading of a conversation adds to its entries, which are copies.
@@ -101,6 +105,9 @@ func (m *Manager) markAgentsWithin(ctx context.Context, k viewKey, entries []con
 			notTheUsers = notTheUsers || err != nil && !ok ||
 				strings.HasPrefix(r.source, agentSource) || strings.HasPrefix(r.source, noclipSource)
 		}
+		if len(u.Sends) > 0 {
+			u.Interrupted = known[u.Sends[0]].interrupted
+		}
 		switch {
 		case notTheUsers:
 			u.From = &transcript.From{Mixed: len(u.Sends) > 1}
@@ -164,6 +171,12 @@ func splitJoined(events []transcript.Event, records map[string]promptRecord) (ou
 	return out
 }
 
+// firstMessage is the line of the first message that the run ?2 of box ?1 was written.
+const firstMessage = `SELECT coalesce(f.line_id,'') FROM box_requests f INDEXED BY box_request_job
+	WHERE f.box=?1 AND f.job=?2 AND f.kind='message' AND f.state='dispatched' AND NOT EXISTS
+	(SELECT 1 FROM box_inputs i WHERE i.box=f.box AND i.source=f.source AND i.request_key=f.request_key AND i.outcome='notWritten')
+	ORDER BY f.hub_id LIMIT 1`
+
 // promptRecords reads what the records say of the lines with these IDs in a box.
 func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (map[string]promptRecord, error) {
 	list, err := json.Marshal(ids)
@@ -173,7 +186,7 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	// Lines are indexed within their run, so this looks each up in each of the
 	// box's runs, and doesn't grow with all that was ever sent.
 	rows, err := m.store.DB.QueryContext(ctx, `SELECT r.line_id,r.source,r.request_key,r.kind,r.body_sha,
-		coalesce(c.words,''),coalesce(c.comments,'null')
+		coalesce(c.words,''),coalesce(c.comments,'null'),r.job
 		FROM box_starts s CROSS JOIN box_requests r INDEXED BY box_request_line ON r.box=s.box AND r.job=s.job
 		LEFT JOIN send_comments c ON c.box=r.box AND c.source=r.source AND c.request_key=r.request_key
 		WHERE s.box=?1 AND r.line_id IS NOT NULL AND r.line_id IN (SELECT value FROM json_each(?2))`,
@@ -183,10 +196,12 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 	}
 	defer rows.Close()
 	records := map[string]promptRecord{}
+	runs := map[string]bool{} // that the lines are of
 	for rows.Next() {
 		var line, key, comments string
 		var r promptRecord
-		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.words, &comments); err != nil {
+		var job string
+		if err := rows.Scan(&line, &r.source, &key, &r.kind, &r.sum, &r.words, &comments, &job); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(comments), &r.comments); err != nil {
@@ -196,9 +211,26 @@ func (m *Manager) promptRecords(ctx context.Context, box string, ids []string) (
 			r.event, _, _ = strings.Cut(about, "/")
 		}
 		records[line] = r
+		runs[job] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// Once a run, however many of its messages are asked about.
+	for job := range runs {
+		var line string
+		err := m.store.DB.QueryRowContext(ctx, firstMessage, box, job).Scan(&line)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if r, ok := records[line]; ok {
+			if r.interrupted, err = cutBefore(ctx, m.store, box, job, true); err != nil {
+				return nil, err
+			}
+			records[line] = r
+		}
 	}
 	// A record without its files would replace a good one.
 	if err := m.sentFiles(ctx, box, string(list), records); err != nil {

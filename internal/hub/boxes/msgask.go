@@ -84,6 +84,7 @@ var refusals = []struct {
 }{
 	{ErrNotOpen, msgwire.Busy, "noclip can't reach the agents here right now"},
 	{ErrStarting, msgwire.Busy, "that agent is still starting"},
+	{ErrStopped, "not_running", "That agent isn't running, so nothing was sent. Only a message from the user can start it again."},
 	{ErrNotRunning, "not_running", "That agent isn't running, so nothing was sent."},
 	{ErrQueueFull, "limit", "8 messages from agents already wait for that agent, so this one wasn't sent. End your turn instead of sending it again."},
 	{ErrNotOffered, "bad_request", "That name, harness or model can't be used. Nothing was started."},

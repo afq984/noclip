@@ -48,6 +48,8 @@ var (
 	ErrNotRunning = errors.New("the agent isn't running, so this wasn't saved")
 	ErrQueueFull  = errors.New("8 messages from agents already wait for that agent, so this one wasn't saved; " +
 		"end your turn instead of sending it again")
+	// ErrStopped is ErrNotRunning where the user can still start the agent again.
+	ErrStopped = fmt.Errorf("%w, and a message from the user can start it again", ErrNotRunning)
 )
 
 // An agent's open messages from other agents, counted apart from the user's.
@@ -191,7 +193,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 	if err != nil {
 		return err
 	}
-	return db.db.Tx(ctx, func(c *sql.Conn) error {
+	err = db.db.Tx(ctx, func(c *sql.Conn) error {
 		if err := callerRuns(ctx, c, q); err != nil {
 			return err
 		}
@@ -226,6 +228,13 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 		_, err = saveSend(ctx, c, msg, k, "", line)
 		return err
 	})
+	if errors.Is(err, ErrNotRunning) {
+		// Not for one that is gone from the list, can't be resumed, or was stopped by noclip.
+		if a, e := readAgent(ctx, db.db, q.Box, q.To); e == nil && !a.Removed && a.Driver != nil && a.Driver.Resume && a.Driver.CutOff == "" {
+			return ErrStopped
+		}
+	}
+	return err
 }
 
 // A new agent gets its starter's harness, folder and mode, and the model that was
