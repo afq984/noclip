@@ -1,9 +1,9 @@
 # Build and verification
 
 Run `bazel test //...` on Linux x86_64 to verify changes. Bazelisk reads `.bazelversion`;
-no system Go, Node, npm, JDK, C compiler, or herdr installation is needed.
+no system Go, Node, npm, JDK or C compiler is needed.
 The Go module is `github.com/afq984/noclip`. The Bazel module is `noclip`.
-Bazel and the remote-shell protocol assume Bash/sh and basic Unix utilities;
+Bazel and the tests use Bash/sh and basic Unix utilities.
 a literal glibc-only userland is not supported.
 The pinned Node binary also needs the host's `libstdc++.so.6` and `libgcc_s.so.1`.
 Browser tests additionally need Chromium's host shared libraries listed below.
@@ -24,25 +24,14 @@ The Codex settings test builds local repositories, submodules and worktrees with
 test uses GNU diffutils (`diff`). The default suite needs neither jj nor an installed
 Codex. Checks named `TestInstalledCodex…` require an explicit test selection and
 `/usr/bin/codex`.
-The gate also needs OpenSSH (`sshd`, `ssh`, `ssh-keygen`).
 Browser tests also need fonts that the system's fontconfig can find, at least a
-sans-serif and a monospace face. The app ships its interface font only; code and
-terminal text use the system's. On Arch Linux, `noto-fonts` and `ttf-liberation` are
+sans-serif and a monospace face. The app ships its interface font. Code uses the
+system's monospace font. On Arch Linux, `noto-fonts` and `ttf-liberation` are
 installed on the development machine.
 
 - `bazel run //:gazelle` regenerates every Go package's BUILD file.
 - `//:gazelle_test` fails on stale/missing BUILD files. Gazelle's upstream test
   reads the checkout and is deliberately unsandboxed and never cached.
-- `//internal/transport:sshd_test` runs the isolated real-sshd smoke test in the
-  gate. The daemon uses stdio through an SSH ProxyCommand.
-- `bazel build //cmd/coord` builds the native coordinator.
-- `bazel build //:coordinators` produces static Linux amd64 and arm64 binaries
-  through rules_go platform transitions. `bazel cquery //:coordinators
-  --output=files` lists their paths. `//cmd/noclip` embeds this filegroup under stable
-  names using a generated `embedsrcs` target.
-- `//tools/coordcheck:coordcheck_test` checks both ELF architectures and rejects
-  dynamic loaders/segments as part of `bazel test //...`.
-- Bazel supplies the coordinator and herdr test binaries from runfiles.
 - `bazel run //internal/transcript:transcript_test -- -test.run=^TestGoldensAndSuffixP2$ -update`
   regenerates transcript event goldens.
 - `bazel run //tools/fixturegen` regenerates frontend fixtures.
@@ -50,14 +39,7 @@ installed on the development machine.
 
 ## noclip binaries and startup
 
-`bazel build //cmd/noclip` produces a noclip binary with both static coordinators embedded.
-`.bazelrc` supplies the `bazel` Go build tag; Gazelle uses the same tag. On startup,
-the hub writes private content-addressed copies below its state directory. Transport
-probes the target's `uname -sm`, selects linux/amd64 or linux/arm64, uploads on a
-cache miss and negotiates protocol 3. A per-connection marker separates up to 64 KiB
-of login shell stdout from each probe and the coordinator stream.
-Both binary hash and reported architecture
-must match. Closing stdin lets an operation already typing finish (12 s grace).
+`bazel build //cmd/noclip` builds the hub with the box and messaging programs embedded.
 
 For an operator-provided configuration and PWA asset directory:
 
@@ -69,30 +51,12 @@ bazel run //cmd/noclip -- serve \
 The default bind is `127.0.0.1:8787`; configure `public_url` for the HTTPS proxy's
 origin. `listen = "127.0.0.1:0"` chooses a temporary port; `noclip doctor` reports the
 actual `listen` address. State/admin flags may follow `serve` or precede the command.
-The machine catalog merges Local, `herdr machine list --json`, and the `[[machines]]`
-tables in `noclip.toml`. Add one table per configured machine:
-
-```toml
-[[machines]]
-id = "build"
-name = "Build machine"
-target = "builder@build-host"
-```
-
-Each table requires a unique ID, a display name, and one SSH destination such as a
-host alias or `user@host`. IDs use ASCII letters, digits, dots, underscores and
-hyphens. The IDs `.`, `..` and `local` are reserved. A configured entry overrides the
-herdr profile with the same ID. The hub still connects to configured machines when
-herdr discovery fails.
-
-Normal coordinator methods run without `--debug`. A non-default herdr session can be set
-with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
 
 ### Settings, state and devices
 
 `serve` reads `$XDG_CONFIG_HOME/noclip/noclip.toml` (`--config`). It keeps its state in
 `$XDG_STATE_HOME/noclip` (`--state`) and its admin socket at
-`$XDG_RUNTIME_DIR/noclip/admin.sock` (`--admin`). Besides the settings above:
+`$XDG_RUNTIME_DIR/noclip/admin.sock` (`--admin`).
 
 - `assets` is the folder with the built web app. `--assets` overrides it.
 - `host_agents = true` lets agents run on the host itself, outside every box.
@@ -101,34 +65,6 @@ with root-level `coordinator_args = ["--herdr-session", "work"]` in noclip.toml.
 `noclip pair` prints JSON with the `url` to open and an 8-character `code`, valid for 10
 minutes. `noclip devices list` lists the paired devices, and `noclip devices revoke ID`
 revokes one. All three need a running hub.
-
-### Agents in herdr
-
-The hub can also show agents that run in [herdr](https://herdr.dev) panes, on its own computer
-and on others it reaches over SSH. This is separate from Host and boxes. It needs the herdr
-TUI on each machine, installed separately. `herdr-core` (`hc`) isn't supported. The tests pin
-the herdr version in `MODULE.bazel`. Other machines need `/bin/sh`, basic Unix utilities and an
-SSH login. They can be Linux x86_64 or arm64; the arm64 coordinator is only cross-built and
-ELF-checked.
-
-The hub finds machines as described above and runs a coordinator on each. With the agents'
-hooks installed, agents on one machine can also message each other, and the user where the
-agent's chat is on. Install the hooks on each machine whose agents use this:
-
-```sh
-noclip integrations install --claude --dry-run
-noclip integrations install --claude
-```
-
-`--codex` and `--agy` do the same for Codex and Antigravity. `noclip integrations status` and
-`noclip integrations uninstall` take the same options. For Antigravity, turn its terminal
-sandbox off, as it hides the socket that the hooks use. `noclip agents manage PANE --by PANE`
-links two panes for `noclip msg`. What gets installed is in [channel.md](design/channel.md),
-[channel-v2.md](design/channel-v2.md) and [channel-agy.md](design/channel-agy.md).
-
-Known limits are listed at the end of [integrations.md](design/integrations.md). Besides those,
-messages don't go through Codex's shared app-server daemon, and Antigravity has no chat with the
-user and no held approvals.
 
 ### Host resolver for boxes
 
@@ -186,44 +122,6 @@ log the presented login (or `none`) and `X-Forwarded-For`. Pairing and device si
 still apply. The Lit app requires a secure browser context, including in mock mode;
 localhost and 127.0.0.1 remain suitable for local development.
 
-`--coord PATH` overrides the embedded coordinator for the hub's architecture.
-
-`bazel test //cmd/noclip:noclip_test` verifies both embedded ELF architectures and starts
-an actual hub process, two real coordinator processes and two isolated herdr servers.
-It pairs/authenticates a Go WebSocket phone, opens a pid-discovered transcript,
-watches a screen, answers a captured Claude Ask, checks stale text aims, exercises
-working → blocked → idle queue release and operates the second machine independently.
-Only machine-list discovery and the second host's SSH prefix are replaced. Tests
-never inherit HERDR_* or live HOME/XDG paths. Use `--test_arg=-test.v` for end-to-end
-latency samples. The same test covers assets and WebSocket startup of the shipped
-binary.
-
-## Real Claude Code regression
-
-On Linux x86_64, with `/usr/bin/bwrap`, `/usr/bin/strace`, and unprivileged user,
-mount, PID and network namespaces available:
-
-```sh
-bazel test //cmd/noclip:real_agent_test
-```
-
-This default test target pins official Claude Code 2.1.332 through Bazel and talks only
-to a local Go Messages API stub. It starts real isolated herdr, hub and embedded
-coordinator processes and pairs a Go phone. The harness runs inside the Bazel Linux
-sandbox. Bubblewrap hides the host home, configuration, sockets and network.
-Missing isolation support fails the test.
-All listeners use port zero. No installed Claude binary or credentials are used.
-The target covers generated dim suggestions, permission approval, question options
-and typed answers, Stop during streamed output, queued text delivery, and backward
-paging through sixty large real tool results. All are tagged `realagent` and run in
-`bazel test //...` with the pinned CLI runfiles.
-For stability checks, add `--runs_per_test=10 --nocache_test_results`.
-The default target also covers the complete 643-byte wrapped question and its described options.
-Request summaries appear in the test log. Each scenario saves its network trace,
-ANSI screen, CLI debug log, bounded stub log, phone frames and hub log under
-`test.outputs/TestRealAgent…/`. See [integrations.md](design/integrations.md#real-agent-test-harness)
-for isolation details, stub behaviour, verified findings, and fixture limitations.
-
 ## The end-to-end test
 
 `bazel test //web/verify:verify_test` runs the built hub, a host agent, the pinned Claude Code,
@@ -248,14 +146,11 @@ access, DNS and an internet connection. See [the box tests](design/boxes.md).
 
 Pins: [Bazel 9.3.1](https://bazel.build/release), rules_go 0.65.0, Gazelle 0.54.0
 (latest stable, avoiding 2.0 beta), Go SDK 1.27.3 (matches `go.mod`'s Go 1.27).
-The [herdr updater manifest](https://herdr.dev/latest.json) identifies 0.9.5's
-[official Linux x86_64 binary](https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64), pinned by `http_file` with SHA-256
-`14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d`.
 `MODULE.bazel.lock` records module resolution and SDK archive checksums.
 `.bazelrc` enables pure Go builds and enables cgo and race instrumentation for Go
 tests. The Linux x86_64 test toolchain uses pinned Chromium Clang and a Debian
 sysroot via [toolchains_chromium](https://github.com/google/toolchains_chromium).
-Standalone Go binaries, including both coordinator architectures, build in pure
+Standalone Go binaries build in pure
 mode without race instrumentation even when used by a test.
 Bazel expands `~` in these path options (verified): output user root
 `~/.cache/bazel`, disk cache `~/.cache/bazel/disk`, repository cache
@@ -266,14 +161,12 @@ Ignored `user.bazelrc` can override local paths. Output bases are distinct per c
 download of 166 MB, and 326 MB on disk, once for all checkouts: Bazel keeps it in the
 repository cache. `//internal/hub/boxes:boxes_test`, `//internal/hub/boxes/claude:claude_test`
 and `//internal/hub/boxes/claude/live:live_test` run their tests with the real program once
-with each. `//cmd/noclip:real_agent_test` uses 2.1.332 only.
+with each.
 
 ## Building inside a restricted sandbox
 
 - When `~/.cache` is read-only, set `BAZELISK_HOME` to a writable directory.
-- PTY tests need a writable `/dev/pts`.
 - Use short Unix socket paths under `/tmp`.
-- Bazel cross-builds and ELF-checks arm64 coordinators. Local PTY and SSH integration tests run amd64 coordinators.
 
 ## Web checks
 
@@ -391,8 +284,8 @@ HOME, XDG directories, reports and Playwright's cache are private to TEST_TMPDIR
 Chromium profiles/SingletonSockets and the hub admin socket use a private short
 `/tmp/hbw-*` directory, removed on completion. Servers listen on port zero and keep
 the listener open, so concurrent tests never reserve and release a guessed port.
-The hub fixture retains isolated discovery/configuration; it never accesses the
-user's herdr state or transcripts. Child process groups and fixture processes are
+The hub fixture runs with a private home and its own transcripts.
+Child process groups and fixture processes are
 terminated on completion; failure reports/traces go to Bazel's undeclared outputs.
 
 Chromium uses host shared libraries.

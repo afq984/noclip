@@ -114,11 +114,6 @@ Agents keep running.
 
 **If something is wrong,** try `noclip doctor` and `journalctl --user -u noclip.service`.
 
-## Agents in herdr
-
-noclip began as a way to watch agents in [herdr](https://herdr.dev) terminal panes, on this computer and on others over
-SSH. That still works, and is separate from Host and boxes. See [Agents in herdr](docs/build.md#agents-in-herdr).
-
 ## Development
 
 `bazel test //...` checks everything. It needs a few system packages, listed in
@@ -130,14 +125,12 @@ SSH. That still works, and is separate from Host and boxes. See [Agents in herdr
 noclip is under the [MIT License](LICENSE). It includes or builds on:
 
 - **[collie](https://github.com/AltanS/collie)** (MIT, Copyright (c) 2026 Altan Sarisin): Markdown parser
-  (`web/lit/markdown.ts`), screen and transcript fixtures (`testdata/collie/`, `internal/transcript/testdata/collie/`),
+  (`web/lit/markdown.ts`), transcript fixtures (`internal/transcript/testdata/collie/`),
   and design ideas.
 - **[T3 Code](https://github.com/pingdotgg/t3code)** (MIT, Copyright (c) 2026 T3 Tools Inc.): design tokens and
   measurements, re-implemented in `web/lit/tokens.css` and `web/lit/style.css`. Its palette steps are those of
   [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) v4 (MIT, Copyright (c) Tailwind Labs, Inc.).
 - **[Inter](https://github.com/rsms/inter)** 4.1 (SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project
   Authors): the UI font, in `web/lit/fonts/`.
-- **[Unicode](https://www.unicode.org/)** 16.0.0 data (Unicode License v3, Copyright © 1991-2026 Unicode, Inc.):
-  character tables in `internal/coordapi` and `internal/screen`. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).
 
 The licenses of collie, T3 Code, Tailwind CSS and Inter are in `web/lit/public/` and ship with the app.

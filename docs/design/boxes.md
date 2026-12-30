@@ -141,9 +141,7 @@ The hub unit in `cmd/noclip/noclip.service` uses these settings (`systemd.unit(5
   reads `$XDG_CONFIG_HOME/noclip/noclip.toml` and uses the same defaults as a manual start (`cmd/noclip/main.go`,
   `run`). Use the same HOME and XDG paths as the user manager. `WorkingDirectory=%h` gives relative paths such
   as `assets` a stable base across deploys.
-- `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` finds the user's herdr for machine discovery
-  and the system tools including ssh, even when the manager starts before a login shell
-  (`internal/hub/machines/machines.go:80`, `internal/transport/transport.go:63`).
+- `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` finds the user's programs and system tools before a login shell runs.
   This replaces the manager's PATH, so to add folders use `systemctl --user edit noclip.service` and set the
   full `Environment=PATH=…` under `[Service]` (`Environment=` leaves `$PATH` literal).
 - `Restart=on-failure` recovers from a crash and respects a clean exit. `RestartSec=5s` spaces out retries.

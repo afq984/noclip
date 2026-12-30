@@ -168,8 +168,8 @@ each side of a commit, send, reply and confirmation. Keep the box running. These
 acceptance tests for the transactions below.
 
 - **Live rollback.** Interrupt installation before the marker. Retry, leave a pending
-  start and write, a session claim and a checkpoint, then run the pre-box store and
-  machine operations. Reopen with the new hub. All evidence survives and recovery
+  start and write, a session claim and a checkpoint, then run the previous hub.
+  Reopen with the new hub. All evidence survives and recovery
   sends only queries for those IDs.
 - **Startup cuts.** Retry a Create before and after saving its generated ID. Lose
   the start reply, restart after binding the child, then lose the initialize write
@@ -255,22 +255,8 @@ calls and reload. Only the caller with a definite fresh allocation may send.
 
 ### Installation and compatibility
 
-The **first box-aware deployment waits for the whole first slice**. Land all
-definition changes in 4b.1, 4b.2, 4c and 4d before starting part 6. Each part edits
-unreleased box schema 1 in place, updates the box SQL golden once and extends
-the rollback fixture. Keep base SQL byte-identical to version 12, `user_version`
-at 12 and `meta['box_schema']` at `1`.
-
-Test the pre-box version-12 fallback on one database, one writer at a time.
-Populate the new fields through `OpenWithBoxes` fixtures. Exercise the pre-box path with
-`openBase` and the existing store tests. Run the machine tests on populated
-`StoreWithBoxes` fixtures too. Finish each with a fresh `Open` and compare all
-box records, including pending IDs, claims, events and checkpoints.
-
-An older development schema with marker 1 fails the definition check at startup.
-Only for disposable development data, stop the hub and test boxes, back up the
-store, drop the box tables and remove the marker together, then reopen. This
-discards all box history. Never do this on a deployed store.
+Test both versions on one populated database, one writer at a time. Finish each
+pass with a fresh `Open` and compare pending IDs, claims, events and checkpoints.
 
 First box-aware deployment freezes these definitions, including indexes. Ship a compatible
 reader before enabling new writes or moving either version. For independent additions

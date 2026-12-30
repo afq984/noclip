@@ -1,77 +1,24 @@
 # Hub data model and APIs
 
-Inputs:
-- `docs/working-decisions.md`;
-- `docs/design/ux.md` (cited `ux §5.2`);
-- `docs/design/transcript-events.md` (cited `te §3.3`);
-- [integrations.md](integrations.md) (herdr, Claude Code and Codex behaviour), plus `internal/proto`,
-  `cmd/coord` and `internal/transport`.
-
-herdr facts come from `herdr api schema` 0.9.5 (protocol 22) and collie's `HERDR_API.md`. Collie's
-`pairing.ts`, `push.ts` and ADR 0010 were read for ideas only.
-
-## 0. Key decisions and conventions
-
-- **K1. One WebSocket.** The client uses one WebSocket (`/v1/ws`, permessage-deflate) plus two
-  plain HTTPS endpoints (§2.1).
-- **K2. Device credential.** A non-extractable WebCrypto ECDSA P-256 key signs a per-connection
-  nonce. There are no cookies, no bearer tokens and no WebAuthn (§3).
-- **K3. Screen work runs on the coordinator.** It converts `ansi` reads to styled runs,
-  hashes and detects dialogs with per-agent profiles. The hub holds what needs state: dialog ids,
-  per-viewer diffs and the send log (§5).
-- **K4. One path for typing.** Every byte typed into a pane goes through one coordinator method,
-  `input.send`. Under a machine-wide lock per terminal, it re-reads the screen, checks the aim, types
-  and verifies. Other herdr mutation is debug-only (§5.5).
-- **K5. One table for the send log and the queue: `sends`.** Queued text is the only user text at
-  rest on the hub. It is bounded, and wiped at the final outcome (§1.4).
-- **K6. Input is serialized per agent.** Each agent has an in-memory lane that runs one input
-  operation at a time. Every row transition is a conditional `UPDATE` made under the lane's lock
-  (§2.6).
-
-**Conventions.**
-- **Times:** integer Unix milliseconds on the hub clock, except `clientAt`.
-- **Wire JSON:** lowerCamel keys; optional fields are omitted.
-- **Identity:**
-  - `m` is the machine: the herdr machine profile id, or `local`.
-  - `term` is the herdr `terminal_id`; an agent is `m/term`.
-  - `key` is a transcript stream key (`te §3.1`); a conversation is `(m, key)`.
-- **Screen and dialog hashes:** hex of the first 16 bytes of SHA-256.
-- **`textSha`:** the full SHA-256 of `coordapi.Normalize(text)`, where `Normalize` applies NFC,
-  turns `\r\n` into `\n` and trims trailing whitespace. Both sides use the same function.
-- **Ids:** a prefix plus lowercase unpadded base32 of `crypto/rand` bytes: `dev_` (16 bytes), `dlg_`
-  (10 bytes) and `hub_` (16 bytes).
+The app pairs with one hub. The hub manages Host and box agents, reads local conversation files
+and sends notifications. See [boxes](boxes.md), [messages](agent-messages.md) and
+[transcript events](transcript-events.md), abbreviated here as te.
 
 ## 1. Hub storage
 
-### 1.1 Files and the invariant
+The state directory is private (0700). `serve.lock` admits one writer. The hub keeps
+device credentials, push subscriptions and rules, notification decisions and upload metadata
+in `hub.db`. Uploaded files live in `blobs/`. Agent records and message delivery are described
+in [the box store](box-hub.md).
 
-| File | Default path | Mode |
-|---|---|---|
-| Database | `$XDG_STATE_HOME/noclip/hub.db` (+ `-wal`, `-shm`) | 0600, directory 0700 |
-| Secrets | `$XDG_STATE_HOME/noclip/secrets.json` | 0600 |
-| Settings | `$XDG_CONFIG_HOME/noclip/noclip.toml`: public URL, push subject, delays, limits, retention | hand-edited |
-| Admin socket | `$XDG_RUNTIME_DIR/noclip/admin.sock` (§6) | 0600, directory 0700 |
-
-**Invariant: no transcript or screen text at rest on the hub.**
-- **Never written** to SQLite, logs, crash output or temp files: transcript text, screen rows,
-  dialog titles, subjects and option labels, first prompts, and activity lines.
-- **What the hub stores:** metadata (herdr's terminal title, pane label and cwd, per docs/working-decisions.md, UX decision 7), hashes, event ids and dialog ids.
-- **In memory only:** the last frame per viewed agent, the current Ask, and `line2`.
-- **The one exception:** queued and in-flight send text (§1.4).
-- **Logs:** byte counts and 8-character sha prefixes only. A send test captures every log line and
-  greps it for the sent text.
-- **Coordinator stderr:** goes through a writer that caps lines at 512 bytes and 20 lines a minute
-  per machine. The coordinator never logs params or screen text.
-
-### 1.2 Driver and pragmas
+### Driver and pragmas
 
 - **Driver:** `modernc.org/sqlite` (pure Go), pinned.
 - **Connections:** one `*sql.DB` with `SetMaxOpenConns(1)`. Writes use `BEGIN IMMEDIATE`. Only
-  `noclip serve` opens the database (§6).
+  `noclip serve` opens the database.
 - **Pragmas, set on open:**
   - `journal_mode=WAL`;
-  - `synchronous=FULL`: an accepted send must survive power loss, or a retry could repeat it
-    (§7.3);
+  - `synchronous=FULL` for durable sends,
   - `foreign_keys=ON`;
   - `busy_timeout=5000`;
   - `secure_delete=ON`: wiped text is zeroed in freed pages;
@@ -79,175 +26,15 @@ herdr facts come from `herdr api schema` 0.9.5 (protocol 22) and collie's `HERDR
 - **Checkpoint:** after a transaction that wipes text, run `PRAGMA wal_checkpoint(TRUNCATE)`, at
   most once a minute.
 
-### 1.3 Schema (`internal/hub/store/migrations/0001_init.sql`)
+### Schema and retention
 
-```sql
-CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
-INSERT INTO meta VALUES ('send_version', '0');   -- sync counter for the sends stream (§2.2)
+The base tables in `internal/hub/store/schema.sql` are installed on an empty database.
+The base version is 12. Additional tables have independent markers. See the
+[migration rule](box-hub.md#migration-rule). The hub periodically removes expired
+pairing codes and notification decisions older than the retention period (30 days by
+default). Upload lifetimes are in §2.9.
 
-CREATE TABLE devices (
-  id           TEXT PRIMARY KEY,                 -- dev_…
-  name         TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
-  pubkey_spki  BLOB NOT NULL,                    -- ECDSA P-256 SubjectPublicKeyInfo, DER
-  pubkey_sha   BLOB NOT NULL UNIQUE,             -- sha256(pubkey_spki)
-  user_agent   TEXT,                             -- ≤ 160 chars, display only
-  created_at   INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL,                 -- written at most once per 5 min
-  revoked_at   INTEGER                           -- set ⇒ refused forever; row kept for the audit
-);
-
-CREATE TABLE pairing (                            -- at most one pending code
-  id         INTEGER PRIMARY KEY CHECK (id = 1),
-  code_mac   BLOB NOT NULL,                      -- HMAC-SHA256(hmacKey, normalised code)
-  expires_at INTEGER NOT NULL,                   -- created + 10 min
-  tries_left INTEGER NOT NULL                    -- starts at 5
-);
-
-CREATE TABLE push_subscriptions (
-  endpoint   TEXT PRIMARY KEY CHECK (length(endpoint) <= 2048),
-  device_id  TEXT NOT NULL REFERENCES devices(id),
-  p256dh     BLOB NOT NULL,                      -- 65 bytes, uncompressed point
-  auth       BLOB NOT NULL,                      -- 16 bytes
-  vapid_sha  BLOB NOT NULL,                      -- sha256 of the VAPID public key it was made for
-  created_at INTEGER NOT NULL,
-  last_ok_at INTEGER,
-  fail_count INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX push_by_device ON push_subscriptions(device_id);
-
-CREATE TABLE notify_rules (                       -- one row per device, created at pairing
-  device_id     TEXT PRIMARY KEY REFERENCES devices(id),
-  needs_you     INTEGER NOT NULL DEFAULT 1,
-  finished      INTEGER NOT NULL DEFAULT 1,
-  errors        INTEGER NOT NULL DEFAULT 1,      -- for herdr-core; nothing fires it on 0.9.5
-  unreachable   INTEGER NOT NULL DEFAULT 0,
-  show_text     INTEGER NOT NULL DEFAULT 1,
-  snooze_until  INTEGER,
-  snoozed_n     INTEGER NOT NULL DEFAULT 0,      -- pushes swallowed by the current snooze
-  snoozed_names TEXT,                            -- JSON array of ≤ 5 agent display names
-  updated_at    INTEGER NOT NULL
-);
-
-CREATE TABLE sends (                              -- the send log, the queue and the audit trail
-  id          INTEGER PRIMARY KEY,               -- hub send id; "s<id>" towards the coordinator
-  device_id   TEXT NOT NULL REFERENCES devices(id),
-  rid         TEXT NOT NULL CHECK (length(rid) BETWEEN 8 AND 64),  -- client request id
-  req_sha     BLOB NOT NULL,                     -- sha256 of the canonical request (§2.6)
-  machine     TEXT NOT NULL,
-  terminal    TEXT NOT NULL,
-  conv_key    TEXT,                              -- stream key the aim names, if any
-  kind        TEXT NOT NULL CHECK (kind IN ('text','ask','keys','raw','interrupt')),
-  aim         TEXT NOT NULL,                     -- JSON as received: ids and hashes only
-  dialog_id   TEXT,                              -- ask, or keys aimed at a dialog
-  keys        TEXT,                              -- JSON {keys,count} | {option} | {key}; ask text lives only in text
-  text        TEXT,                              -- text/raw only; NULL once state = 'done'
-  text_sha    BLOB,                              -- kept after the wipe (allow list, reconciliation)
-  text_bytes  INTEGER,
-  state       TEXT NOT NULL CHECK (state IN ('accepted','queued','sending','done')),
-  outcome     TEXT CHECK (outcome IN
-                ('delivered','refused','unconfirmed','mismatch','cancelled','expired','unknown','failed')),
-  reason      TEXT,                              -- refusal/failure code (§2.5)
-  detail      TEXT,                              -- JSON for the client; no screen text
-  prompt_id   TEXT,                              -- transcript event id of the delivered prompt
-  queued_completion INTEGER,                     -- herdr completion_seq when last (re)queued
-  held_ms     INTEGER NOT NULL DEFAULT 0,        -- time spent in the device outbox, client-reported
-  client_at   INTEGER NOT NULL,                  -- client clock, display only
-  accepted_at INTEGER NOT NULL,
-  started_at  INTEGER,
-  finished_at INTEGER,
-  version     INTEGER NOT NULL,                  -- meta.send_version at the last change
-  UNIQUE (device_id, rid),
-  CHECK ((state = 'done') = (outcome IS NOT NULL)),
-  CHECK (state <> 'done' OR text IS NULL)
-);
-CREATE INDEX sends_open ON sends(machine, terminal, accepted_at, id) WHERE state <> 'done';
-CREATE INDEX sends_sync ON sends(device_id, version);
-CREATE INDEX sends_done ON sends(finished_at) WHERE state = 'done';
-
-CREATE TABLE asks (                               -- dialog episodes: id ↔ (block_seq, hash)
-  id          TEXT PRIMARY KEY,                  -- dlg_…
-  machine     TEXT NOT NULL,
-  terminal    TEXT NOT NULL,
-  conv_key    TEXT,
-  block_seq   INTEGER NOT NULL,                  -- herdr state_change_seq on entering blocked
-  dialog_hash TEXT NOT NULL,                     -- Dialog.Hash; '' when the screen was unreadable
-  call_id     TEXT,                              -- pending tool call, when the transcript names one
-  kind        TEXT NOT NULL,                     -- permission|question|plan|trust|unknown
-  opened_at   INTEGER NOT NULL,
-  closed_at   INTEGER,
-  spent_by    INTEGER REFERENCES sends(id)       -- a hub send that may have pressed its commit key
-);
-CREATE UNIQUE INDEX asks_open ON asks(machine, terminal, block_seq, dialog_hash) WHERE closed_at IS NULL;
-
-CREATE TABLE sightings (                          -- History; herdr forgets closed panes
-  machine       TEXT NOT NULL,
-  conv_key      TEXT NOT NULL,
-  kind          TEXT NOT NULL,                   -- claude|codex
-  terminal      TEXT NOT NULL,                   -- last terminal it was live in
-  title         TEXT,                            -- herdr terminal_title_stripped, ≤ 200 chars
-  label         TEXT,                            -- herdr pane label
-  cwd           TEXT,
-  first_seen_at INTEGER NOT NULL,
-  last_seen_at  INTEGER NOT NULL,                -- written at most once per 60 s
-  settled_at    INTEGER,                         -- last working→idle/done (unseen, ux §2.2)
-  ended_at      INTEGER,
-  PRIMARY KEY (machine, conv_key)
-) WITHOUT ROWID;
-CREATE INDEX sightings_recent ON sightings(last_seen_at DESC, machine, conv_key);
-
-CREATE TABLE notifications (                      -- push dedup and audit
-  machine    TEXT NOT NULL,
-  terminal   TEXT NOT NULL,                      -- '' for machine-level kinds (unreachable)
-  episode    TEXT NOT NULL,                      -- 'b<block_seq>'|'c<completion_seq>'|'s<state_change_seq>'|'u<down_since>'
-  kind       TEXT NOT NULL,                      -- needs_you|reminder|finished|unreachable
-  conv_key   TEXT,                               -- informational, not part of the key
-  decided_at INTEGER NOT NULL,
-  result     TEXT NOT NULL,                      -- pending|sent|suppressed|snoozed|disabled|failed
-  pushed     INTEGER NOT NULL DEFAULT 0,         -- subscriptions that answered 201
-  PRIMARY KEY (machine, terminal, episode, kind)
-) WITHOUT ROWID;
-```
-
-### 1.4 Queued text: counted and bounded
-
-Queued text counts against the invariant, so the schema enforces its life:
-1. it is written once, at accept;
-2. it is read at delivery;
-3. it is set to `NULL` together with `state='done'`, which the `CHECK` enforces.
-
-Limits, from `noclip.toml [limits]`:
-
-| Limit | Default | Refusal |
-|---|---|---|
-| Text per send | ≤ 16 KiB of UTF-8 | `too_large` |
-| Non-done sends per agent | ≤ 8 | `queue_full` |
-| Non-done sends per device | ≤ 32 | `queue_full` |
-| Text in non-done rows, hub-wide | ≤ 4 MiB | `queue_full` |
-| Time queued | 24 h (`queue_expiry_hours`) | `expired/queued_too_long` |
-
-### 1.5 Retention and migrations
-
-**Retention.** An hourly job, which takes each lane's lock for that lane's sends (§2.6), deletes:
-- `done` sends after 90 days;
-- closed asks after 30 days, before their sends;
-- notifications after 30 days;
-- an expired `pairing` row;
-- migration backups after 24 h.
-
-It also expires queued sends. Session sightings and revoked devices stay. `PRAGMA optimize` runs daily.
-
-**Migrations.** Files are `migrations/NNNN_name.sql`: embedded, forward-only, and never edited once
-applied. `noclip serve` on startup:
-1. take the `serve.lock` flock (§6);
-2. read `PRAGMA user_version`, and refuse if it is newer than the newest file;
-3. if it is older, write `VACUUM INTO 'hub.db.pre-<N>'` at 0600. It may hold queued text, so
-   retention deletes it after 24 h;
-4. apply each newer file in its own `BEGIN IMMEDIATE`, which also sets `user_version`.
-
-A test migrates an empty database to the latest version and compares it with the golden
-`schema.sql`.
-
-### 1.6 Secrets file
+### Secrets file
 
 ```json
 {"version":1,"hubId":"hub_…","createdAt":1762100000000,
@@ -257,8 +44,7 @@ A test migrates an empty database to the latest version and compares it with the
 - **Creation:** on first start: a temp file at 0600, fsync, rename, then fsync the directory.
 - **Permissions:** the hub refuses to start if the file or its directory is group- or
   world-accessible.
-- **`hmacKey`:** working-decisions.md's "session key", renamed because this design has no sessions (K2).
-  It keys the pairing-code MAC, so a copy of `hub.db` can't brute-force a pending code offline.
+- `hmacKey` keys the pairing-code MAC.
 - **`hubId`:** signed in every auth (§3.2).
 - **Rotation:** `noclip secrets rotate-vapid` goes through the admin socket. It replaces `vapid` and
   deletes every subscription; clients see the new `welcome.vapidKey` and subscribe again.
@@ -267,14 +53,7 @@ A test migrates an empty database to the latest version and compares it with the
 
 ### 2.1 Transport
 
-**Recommendation: HTTPS for the shell, pairing and metadata, plus one WebSocket for everything
-live.** Over SSE plus POST it saves:
-- **round trips:** one TLS connection and one reconnect, instead of a stream plus a request per
-  send, key and presence change;
-- **a second channel:** acks and key-pad round trips are naturally two-way;
-- **bytes:** permessage-deflate with context takeover compresses repeated keys and names *across*
-  messages. SSE gets only per-response gzip, which proxies tend to buffer. gzip alone already gives
-  about 3.3× on transcript JSON (`te §4.1`).
+The app uses HTTPS and a single WebSocket for live requests and updates.
 
 **Server.**
 - **Library:** `github.com/coder/websocket`, with `CompressionContextTakeover` and a 128-byte
@@ -313,13 +92,11 @@ the existing endpoint authentication behavior.
   30 s.
 
 **Outbound priorities**, highest first:
-1. `pong`, `err`, replies and `send.state`;
+1. `pong`, `err`, replies and `box.send.state`;
 2. `agents.*`;
-3. `conv.*` and `history.*`;
-4. `screen.*`.
+3. `conv.*` and `history.*`.
 
-A new screen message for an agent replaces the queued one. Over 4 MiB queued, the hub closes the
-socket with 4408.
+Over 4 MiB queued, the hub closes the socket with 4408.
 
 | Close code | Meaning | Client action |
 |---|---|---|
@@ -336,41 +113,31 @@ hub → {"t":"hello","proto":3,"hubId":"hub_…","nonce":"<b64url 32 bytes>","no
 cli → {"t":"auth","proto":3,"device":"dev_…","sig":"<b64url 64-byte r||s>","shell":"<build>"}
 hub → {"t":"welcome","device":{"id":"dev_…","name":"Sam's iPhone"},"epoch":"e_…","now":…,"vapidKey":"…",
        "limits":{"textBytes":16384,"queuePerAgent":8},"settings":{"delays":{"needsYouS":20}}}
-cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"sends":{"since":88231},
-       "presence":{"m":"devbox","term":"t7","view":"transcript","visible":true,"active":true}}
+cli → {"t":"resume","id":"1","agents":{"epoch":"e_…","v":5512},"boxSends":{"since":88231},
+       "presence":{"m":"box:host","term":"a-1","view":"transcript","visible":true,"active":true}}
 ```
 
 **Before `welcome`** the hub accepts only `auth`, and explicitly closes with 4400 (`auth timeout`)
 after 10 s, so a slow valid device reconnects rather than being sent to Pairing. Invalid credentials
 still close with 4401. `proto` is the
-hub↔client protocol version (3), independent of the coordinator protocol (3, §5). A version
+hub↔client protocol version (3). A version
 mismatch closes with 4426 so the cached web shell updates. The WebSocket subprotocol remains `hub.v1`
 so older shells can reach that update path.
 `shell` names the app. The hub also closes `"lit"`, the app from before Codex, with 4426: its page
 could send a Codex draft to Claude Code. The app now sends `"lit-2"`; `proto` stays 3, so that it
 still works with the earlier hub. A page with no `shell` is let in.
 
-**On `resume`** the hub **first registers the connection** for live agent deltas and `send.state`,
+**On `resume`** the hub **first registers the connection** for live agent deltas and `box.send.state`,
 then computes the catch-up. Registration and the agents journal read happen under the state lock,
 so nothing commits unseen in between.
 
 | Stream | Sequence | Resume |
 |---|---|---|
 | `agents` | `(epoch, v)`: `epoch` is random per hub process; `v` rises by 1 per change | Same epoch and `v` still in the journal (the last 1024 deltas): the deltas after `v`. Otherwise an `agents.snapshot`, in pages when long (§2.9). |
-| `sends` (own device) | `version` (`meta.send_version`, persistent) | The oldest 500 rows with `version > since`, in order, then `{"t":"sends.more","since":<last>}` if more remain. The client asks again with that value. `since` is the highest version the client has stored. |
 | `boxSends` (own device) | `version` of `box.send.state` | Every box message changed since, up to 100 (§2.9). |
 | `conv` | the transcript `cursor` (`te §3.3`) | `conv.open` with the cached cursor (§2.3) |
-| `screen` | `rev` per agent, in memory | `screen.view` |
 
-**A later `resume`** on a connection can overtake what is still queued, so it moves no cursor back: an older `(epoch, v)`
-in the same epoch is ignored. Its `sends.since` and `chat.since` aren't taken at all, as the hub keeps its own place:
-the reply to a new message can put the app's ahead of pages still to come. An app that wants a list again leaves `agents`
-or `sends` out. Leaving `chat` out changes nothing. A `resume` while a list is arriving in pages (§2.9) drops the pages
-not yet queued, and the hub answers from where this one says the app is. The app keeps its old list until a new one is
-whole.
-
-**Ordering.** One publisher per connection emits `send.state` by re-reading `sends` in `version`
-order after each commit, so a device never sees version N+1 before N.
+A later resume never moves a cursor backwards. Message recovery is in §2.9.
 
 **Client IndexedDB.**
 
@@ -380,157 +147,38 @@ order after each commit, so a device never sees version N+1 before N.
 | `agents` | singleton | `{epoch, v, snapshot}` |
 | `streams` | `[m, key]` | header `{gen, pv}`, cursor, `start`, `fromStart`, last-open time |
 | `events` | `[m, key, off, n]` | transcript events (`te §1.3.5`) |
-| `sends` | `rid` | `{rid, m, term, conv, kind, aim, payload, state, outcome, reason, clientAt, version}`. The outbox is the rows with `state:"held"`. |
 | `drafts`, `marks`, `prefs`, `summaries` | | ux §5.3, §2.2, §4.5, §4.3 |
 
 **Cache limits.**
 - `events` is capped at 50 MB and evicts whole streams, least recently opened first.
-- Never evicted: `cred`, unfinished `sends` and `drafts`.
-- Screen frames are never persisted.
+- Never evicted: `cred`, unfinished messages and `drafts`.
 - Unpair and revocation delete the database, the notifications shown and the push subscription.
   One that is cut off is finished before the phone pairs again, and other open pages stop first.
 - The database records its hub's ID. A phone paired with a hub that has another ID deletes what is
   stored before any of it is read or sent.
 
-### 2.3 Agents, Ask cards, conversations
-
-```json
-{"t":"agents.snapshot","epoch":"e_…","v":5512,
- "machines":[{"m":"local","label":"Local","state":"up"},
-             {"m":"devbox","label":"devbox","state":"down","since":1762099000000,"error":"ssh: exit 255"}],
- "agents":[Agent,…]}
-{"t":"agents.delta","epoch":"e_…","v":5513,"upsert":[Agent],"remove":[{"m":"devbox","term":"t3","at":…}],"machines":[…]}
-
-Agent = {"m":"devbox","term":"t7","kind":"claude","name":"api-refactor","label":"api-refactor",
-  "harnessName":"Claude","capabilities":{"hold":true,"typedAnswers":true,"holdShowsDialog":true},
-  "title":"Fix flaky auth test","cwd":"~/src/api","status":"blocked","since":…,"turnStartedAt":…,
-  "settledAt":…,"completionSeq":12,"line2":{"text":"Allow Bash: go test ./auth/...","src":"dialog"},
-  "conv":{"key":"claude/0b5f…","liveness":"live"},"ask":Ask,
-  "answered":{"dialog":"dlg_…","by":"Work laptop","label":"Yes","at":…},"queued":1,"stale":false,"asOf":…}
-```
-
-**Machines and deltas.**
-- **Machine `state`:** `up | connecting | down | incompatible`.
-- **`machines`:** a snapshot lists the machines the hub has registered by then, possibly none, ordered
-  by `m` and over all its pages (§2.9), and replaces the app's list. `agents.delta` has only the
-  machines that changed, each whole: the app replaces or adds by `m` and keeps the others. A delta
-  never removes one.
-- **`remove`:** the pane is gone ("Ended", ux §4.1).
-- **Deltas** carry whole records. Status and Ask changes go at once; other changes are coalesced to
-  at most one per agent per second.
-
-**Harness capabilities.** Clients use `capabilities.hold` for Hold availability and
-`capabilities.typedAnswers` for typed answers. `hold` describes harness support, while
-`approvals.hold` describes the agent's current setting. `capabilities.holdShowsDialog`
-indicates that the terminal may show an approval during a hold. Missing capabilities
-default to false. Use `harnessName` in prose and `kind` as a display identifier.
-A permission Ask may carry a hub-supplied `badge` for its heading.
-
-**Hold settings.** The authenticated agent stream includes `approvalDefaults` in
-`agents.snapshot` and when the settings change in `agents.delta`. Each entry has
-`kind`, `name`, `hold`, and `holdShowsDialog`. Entries follow the harness table order
-and include only harnesses that support Hold. The entry's `hold` is the effective
-default: the owner's explicit choice, or `holdShowsDialog` when no choice is stored.
-A paired device stores an explicit on or off with `approvals.default.set{id,kind,hold}`.
-An agent's `approvals.hold` is its effective setting, `defaultHold` is the effective
-harness default and `overridden` marks a process override.
-Omitted flags are false. `approvals.set{id,m,term,hold}` takes a boolean to set
-an override or `null` to follow the default. Both mutations reply `ok{re}`.
-An agent whose live process cannot be identified has `approvals.processUnavailable`
-and an effective Hold of false. An override request for that process returns
-`approval_process_unavailable`.
-
-**Ended holds.** A screen fallback issues a new screen-bound Ask with `state:"fallback"`
-and its previous held ID in `prev`. `fallbackCause:"interrupted"` means the hook closed
-early or the keepalive failed. `"disconnected"` means a fresh screen observation followed a
-lost link. `state:"unknown"` locks the Ask while the link is unavailable or while it is
-unclear whether the harness received a decision. A possibly answered Ask keeps its original
-binding until a fresh live-screen read shows the prompt has cleared or the hub observes
-a different live session.
-
-**Explicit management.** An Agent carries `managed: { by: { m, term }, away?: true }`
-when the owner has assigned a manager. The hub persists the link and its Unix
-millisecond timestamp in `managed_agents`. Links survive pane reuse and hub restarts.
-
-An authenticated request
-`{"t":"agent.manage","id":"m1","m":"local","term":"t7","managed":true,"by":{"m":"local","term":"t3"}}`
-assigns or replaces the manager. Send `managed:false` and omit `by` to clear the link. Success replies with
-`{"t":"ok","re":"m1"}` and publishes the changed Agent through `agents.delta`.
-An omitted manager on assignment returns `manager_required`. An unmark with
-`by` returns `bad_request`. Cross-machine, self and cyclic links return
-`other_machine`, `self` and `cycle` respectively. A missing manager or one on
-a machine awaiting its first fresh snapshot returns `unknown_manager`.
-The same-user local admin commands are `noclip agents manage <pane-or-terminal>
---by <pane-or-terminal> [--machine <m>]` and `noclip agents unmanage
-<pane-or-terminal> [--machine <m>]`; machine defaults to `local`. Pane IDs resolve
-from the coordinator snapshot on that machine. Results print the resolved
-`m`, `term`, `managed` boolean, and `by` for an assignment. A worker's terminal
-ID can be assigned before it appears, with a current manager.
-
-The hub removes a link after the worker is continuously absent for 60 seconds
-on an up machine with a fresh snapshot. If the manager is continuously absent
-for that long, the hub derives `managed.away: true` and publishes the change
-through `agents.delta`. Disconnects reset pending absence clocks. The worker
-counts as yours while its manager is away, including during a reconnect.
-It goes quiet when the manager is seen again on an up, ready machine.
-Quiet agents stay out of attention counts, non-chat pushes and
-Alt+N/↑/↓ navigation. They remain interactive when opened.
-
-**Agent fields.**
-
-| Field | Values and source |
-|---|---|
-| `status` | herdr's `idle \| working \| blocked \| done \| unknown` |
-| `name` | label, else title, else the cwd basename |
-| `line2.src` | `dialog \| step \| reply` |
-| `ask` | present exactly while `status == "blocked"`, parsed or not |
-| `answered` | the last episode a hub send answered, kept for 10 min; `typed:true` has an empty `label` and displays “You typed an answer” or “<device> typed an answer” |
-| `queued` | non-done sends of all devices |
-| `stale` and `asOf` | `stale` is true while the machine isn't `up`; `asOf` freezes then |
-
-```json
-Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission","parsed":true,"title":"Bash command",
-  "subject":"rm -rf build/ && make\nClean and rebuild the project","question":"Do you want to proceed?",
-  "options":[{"n":"1","key":"1","label":"Yes","role":"approve","def":true},
-             {"n":"2","key":"2","label":"Yes, and don't ask again for rm -rf build/*","role":"approve_always"},
-             {"n":"3","key":"3","label":"No, and tell Claude what to do differently","role":"deny_feedback"}],
-  "footerKeys":["Escape","Tab"],"multi":[1,3],"callId":"toolu_01…","openedAt":…,"asOf":…}
-```
-
-**Ask fields.**
-
-| Field | Values and limits |
-|---|---|
-| `kind` | `permission \| question \| plan \| trust \| unknown` |
-| `role` | `approve \| approve_always \| deny \| deny_feedback \| answer \| submit \| other`. `approve_always` identifies permission widening; every option selects, then Send confirms. |
-| `multi` | `[i, n]`: question *i* of *n* in a multi-question dialog (ux §6.2) |
-| `needsText` | `true` marks a field; only measured Claude question fields accept Ask text (docs/working-decisions.md, UX decision 4) |
-| unparsed | `parsed:false` and `options:[]`; `title` is the last non-blank row above the input box |
-| size | `subject` ≤ 1 KiB; `title` and `question` ≤ 200 chars; ≤ 12 options with labels and hints ≤ 200 chars; ≤ 3 KiB total, shrinking hints before labels |
-| `clipped` | an option label or hint was shortened; typed sends to that field refuse with `answer_field_busy` because the full desk value was not shown |
-| text | every string is shown as the agent wrote it |
+### 2.3 Local conversations and History
 
 **Conversations** pass the transcript model through unchanged (`te §1`, `te §4.4`). The hub adds
 `m` and its envelope.
 
 | Client → hub | Hub does | Reply |
 |---|---|---|
-| `{"t":"conv.open","id","m","key"\|"parent":{"key","toolUseId"},"cursor"?,"budget"?:{"bytes","turns"}}` | `transcript.open` (§5.2), then `read since cursor` or `read tail` | `conv.page` |
+| `{"t":"conv.open","id","m","key"\|"parent":{"key","toolUseId"},"cursor"?,"budget"?:{"bytes","turns"}}` | resolve the session, then `read since cursor` or `read tail` | `conv.page` |
 | `{"t":"conv.more","id","m","key","cursor"}` | `read since`: catch-up paging, paced by the client | `conv.page` |
 | `{"t":"conv.before","id","m","key","before":"<Pos>","budget"?}` | `read before` | `conv.page` |
 | `{"t":"conv.fetch","id","m","key","handle","offset"?,"limit"?}` | `transcript.fetch` (≤ 20 KiB) | `{"t":"conv.text","re",…}` |
 | `{"t":"conv.close","m","key"}` | cancels the live watch | — |
 
 ```json
-{"t":"conv.page","re":"7","m":"devbox","key":"claude/0b5f…","stream":{"key":"…","gen":"…","pv":"…"},
- "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","previousPrompt":"18734:0","cursor":"c3:…","fromStart":false,
+{"t":"conv.page","re":"7","m":"local","key":"claude/0b5f…","stream":{"key":"…","gen":"…","pv":"…"},
+ "liveness":{"state":"live"},"events":[…],"agents":{…},"start":"<Pos>","cursor":"c3:…","fromStart":false,
  "more":false,"reset":{"reason":"rewritten"}}
-{"t":"conv.events","m":"devbox","key":"…","events":[…],"cursor":"c3:…","agents":{…},"liveness":{…}}
-{"t":"conv.moved","m":"devbox","key":"claude/old","to":"claude/new"}
+{"t":"conv.events","m":"local","key":"…","events":[…],"cursor":"c3:…","agents":{…},"liveness":{…}}
 ```
 
 **Live watch.**
-- **When it starts:** after a page with `more:false`, the hub starts a coordinator
+- **When it starts:** after a page with `more:false`, the hub starts a local
   `transcript.watch` **for this connection and conversation**, from that page's cursor. There is no
   gap and no shared cursor.
 - **Merging:** watch pages within 250 ms merge into one `conv.events` of at most 64 KiB. They never
@@ -539,20 +187,10 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
 - **Limit:** at most 8 watches per connection; a ninth closes the one opened least recently.
 - **Budget:** defaults to 3 turns, with a hard 64 KiB limit on the complete marshalled
   `conv.page`/`conv.events` reply (including `conv.before` results and watch resets).
-  The hub passes the measured JSON cost of `t`, `m`, `key`, and optional `re` to the
-  coordinator; the coordinator counts events, agents, stream, cursor, start, liveness,
-  and reset metadata before accepting each row. Direct coordinator callers reserve
-  1 KiB for routing. `conv.text` has the same guarantee at 20 KiB, including escaping.
+  This includes the envelope, all metadata and the cursor.
+  `conv.text` has the same guarantee at 20 KiB, including escaping.
   Slow mode sends `turns:1`. A requested smaller byte target yields to one row for
   progress; the full frame limit always applies.
-- **Agent message facts:** optional `peerChat` maps transcript message IDs to hub records
-  with direction, sender and recipient labels, delivery state and reply flags. The hub
-  includes only same-machine messages sent from or read in that conversation, and reserves
-  up to 4 KiB for the records. It sends excess references in `chat.peerRefs` before the
-  associated transcript frame. Match them by `m`, `key`, `forCursor` and optional
-  `forRequest`, and save the IDs with the page. Fetch those IDs with `chat.get` and a
-  `peer` object containing `m` and `key`. The `chat.page` reply includes the same
-  scoped `peerChat` map.
 - **Partial turns:** bytes take precedence over prompt boundaries. A page can start
   with assistant text or an orphan tool result. `start` is the first included row's
   byte position and `fromStart` is true only at offset zero; `more` means forward
@@ -560,11 +198,6 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   The client prepends these events while retaining its latest live cursor, and
   merges agent maps across pages. Agent maps contain only calls referenced on a page;
   type/description previews are capped at 80/160 characters.
-- **Prompt anchor:** a prompt-free tail or reset page includes `previousPrompt` when
-  an earlier prompt exists, except in a subagent's own conversation, which nobody writes to. It is the latest prompt ID before `start` in the same
-  file snapshot. The client keeps this ID alongside its events and uses the
-  newest of the two sources. Earlier pages and watch updates can advance this
-  knowledge. A reset or new stream generation discards the old anchor.
 - **Oversized rows:** previews are deterministic across paging directions. Rows over
   40 KiB (events plus referenced agents) shorten body previews to 512, 128, then zero
   bytes and replace diff hunks with existing `More` handles. Original bodies
@@ -579,318 +212,38 @@ Ask = {"id":"dlg_7kq2…","hash":"9f1c…","exact":"77ab…","kind":"permission"
   `{"t":"history.query","id","q"?,"m"?,"live"?,"kind"?,"open"?,"before"?:"<cursor>","limit"?:50}`
   returns `history.page{rows:[{m,key,kind,term,title,label,cwd,firstSeenAt,lastSeenAt,endedAt,live,open}],next}`.
   Pass the opaque `next` cursor unchanged as `before` to get the following page. An empty `next` marks the last page.
-  Rows are ordered by `last_seen_at DESC, machine, conv_key`, and those without a key by `term`. `q` is a case-insensitive `LIKE` over
+  Rows are ordered by `lastSeenAt DESC, m, key`, and those without a key by `term`. `q` is a case-insensitive search over
   title, label, cwd and key.
-- **`cwd`:** of this computer's and host agents' rows, the home is written `~`, as for agents; other machines' are as
-  sighted. `q` finds a folder both ways, but that of a box's agent only as it's shown.
-- **`open`:** a row's says that `conv.open` of `m` and `key` would give the conversation now: the machine is linked,
-  or the hub reads it itself. `"open":true` in the query asks for only those.
-- **What the hub adds** to what it has seen in terminals, with no writes:
+- **`cwd`** abbreviates the user's home to `~` for Host and local files.
+  Search finds both forms. Box folders match as shown.
+- **`open`** says the conversation can be read. Pass `"open":true` to list only those.
+- **Sources**
   - Host agents' conversations (`m` is `box:host`, Claude Code and Codex), from the hub's records, `live` while the agent runs
-    and then `term` is its ID. Other boxes' aren't listed. One also seen in a terminal is that one row: the
-    terminal's while it runs there, else the host agent's. With boxes off, host agents' conversations aren't listed as this computer's.
+    and then `term` is its ID. A session with a Host row is listed only once.
+    Other boxes contribute only the agents removed from the list.
   - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
     agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
     one that never started. A conversation that has a host agent's row has no second one.
-  - This computer's Claude Code and Codex conversations from their files (`~/.claude/projects`,
-    `~/.codex/sessions`), with `local` linked or not. A conversation also seen in a terminal is one row, under that
-    sighting's key (of a rewound Codex session's, the one that runs, or was last seen), with what the link says of it;
-    one from its file only has `term` empty and isn't `live`. `lastSeenAt` is the later of the sighting and when the
-    file was last written, `title` the first thing the user wrote in it, and a file with
-    none, or of a subagent, isn't listed. Without the link no row of this computer is
-    `live`: nothing says whether its session still runs. Titles and
+  - Local Claude Code and Codex files in `~/.claude/projects` and `~/.codex/sessions` (`m: "local"`). A file on its own has no agent ID and isn't live. The first prompt supplies its title. Titles and
     folders are kept in memory only. `q` searches those of the latest 500 files that had to be read, and older files
     by key.
 - **Summaries:** `{"t":"history.summaries","id","items":[{m,key}]}` (≤ 32 items) returns
   `{items:[{m,key,firstPrompt,prompts,state:"ok"|"missing"|"unreachable"}]}`. These come from the
-  coordinators (§5.6) and are never stored on the hub.
+  local reader and are cached only in memory.
 
-### 2.4 Screen snapshots
-
-**Requests.**
-- **View:** `{"t":"screen.view","m","term","on":true,"rate":"normal"|"slow"}` starts or updates a
-  view, and is answered with a full frame. `on:false` or a disconnect stops it; "Paused" is
-  `on:false`.
-- **Refresh:** `{"t":"screen.refresh","id","m","term"}` (⟳) forces a read and returns a full frame.
-
-**Polling and rates.**
-- **Polling:** the hub runs one coordinator `screen.watch` per viewed agent. It polls every 1000 ms
-  if any viewer is `normal`, else every 3000 ms, and stops 5 s after the last viewer leaves.
-- **Per viewer:** each viewer gets at most one message per its own interval.
-
-```json
-{"t":"screen.frame","m":"devbox","term":"t7","rev":4182,"hash":"…","stable":"…","dialogExact":"…","scrolled":false,
- "asOf":…,"styles":[{},{"fg":2,"b":1},{"fg":"#d7875f","bg":236,"r":1}],"lines":[[["╭─ Bash ",0],["rm",1]],[["…",0]]]}
-{"t":"screen.diff","m":"devbox","term":"t7","rev":4183,"base":4182,"hash":"…","stable":"…","dialogExact":"…",
- "scrolled":false,"asOf":…,"styles":[…],"set":[[3,[["❯ 2. Yes",1]]],[4,[["  1. Yes",0]]]]}
-```
-
-**Encoding.**
-- **Runs:** `[text, styleIndex]`, or `[text, styleIndex, cells]` when the display width differs from
-  the rune count.
-- **Styles:** each message carries its own `styles` table:
-
-  | Key | Meaning |
-  |---|---|
-  | `fg`, `bg` | 0–255 for a palette index, `"#rrggbb"` for RGB; absent means the default |
-  | `b`, `d`, `i`, `u`, `r`, `s` | bold, dim, italic, underline, reverse, strike |
-
-- **`scrolled`:** the operator has scrolled the pane at the terminal. The frame still shows the live
-  screen (§5.4).
-
-**Diffs.**
-- **Hub side:** for each viewer the hub keeps the `rev`, `rowHashes` and row count of the last
-  message actually written to that viewer. It computes a diff **when the message leaves the outbound
-  queue**, against that state. A changed row count produces a full frame.
-- **Client side:** the client applies a diff only if its rev equals `base`; otherwise it sends
-  `screen.view` again.
-
-**Aim material.** `hash`, `stable` and `dialogExact` are what keys and raw text aim at (§2.5).
-`dialogExact` is `""` when no dialog is up.
-
-### 2.5 Sends, aims, refusals, queue state
-
-```json
-{"t":"send","id":"9","rid":"01JBX7Q3…","m":"devbox","term":"t7","kind":"text",
- "aim":{…},"payload":{…},"clientAt":1762100000000,"heldMs":0}
-```
-
-**`rid`** is `crypto.randomUUID()` or a ULID, made at the tap and stored in the outbox. **Every
-retry resends the identical message.** The reply is `send.state` with `re`; later changes arrive as
-`send.state` without `re`.
-
-| `kind` | `aim` (ux §2.3) | `payload` | May queue |
-|---|---|---|---|
-| `text` (composer) | `{"conv":"<key>","lastPrompt":"<eventId>"\|null,"dialog":null\|"dlg_…"}` | `{"text":"…"}` | yes: while `working`, or `blocked` on exactly `aim.dialog` |
-| `ask` | `{"dialog":"dlg_…","hash":"<Ask.hash>"}` | `{"option":"2","text":"…"?}` (text only for `needsText`) | no |
-| `keys`, dialog up | `{"dialog":"dlg_…","exact":"<dialogExact>"}` | `{"keys":["Down"],"count":3}`. `count` is 1–20; above 1 only for a single arrow key. | no |
-| `keys`, no dialog | `{"stable":"<stable>"}` | same | no |
-| `raw` (Type mode) | `{"stable":"<stable>"}` | `{"text":"…","submit":true}`: one line; `submit` presses Enter after it | no |
-| `interrupt` | `{"conv":"<key>"}`, or `{}` when no session is known | `{"key":"Escape"\|"ctrl+c"}` | no |
-
-Optional Ask `text` has the composer's 16,384-byte UTF-8/control-character limit.
-The phone trims leading/trailing whitespace; the hub rejects untrimmed or multiline Ask text
-with `bad_request`. The single-line answer field uses Enter to Send. It is
-allowed only for a Claude AskUserQuestion `NeedsText` option on a single-choice question or
-wizard step. Store it in `sends.text`, never `keys`; wipe it on every final outcome and retain
-`text_sha`. Wrapped field contents (`options[].hint`) are shown alongside the label.
-
-**Aim fields.**
-- **`lastPrompt`:** the newest prompt ID the client knows for the stream, from
-  `user{source:"prompt"}` events or `previousPrompt` in a conversation page.
-  `null` means the client has neither.
-- **`aim.dialog` on `text`:** the Ask on screen when the user tapped Send.
-- **`aim.confirmMoved` on `text`:** set to `true` after the owner taps **Send anyway** on a
-  `conversation_moved` refusal. Use a fresh `rid` for the same text and stream, re-aiming at
-  `detail.latest` when present. The retry may queue behind an active turn. The live session,
-  dialog and input checks still apply.
-
-**Validation.**
-- **Characters:** `text` may contain `\n` and `\t`, but no other C0 control, no DEL and no ESC.
-  `raw` allows only `\t`. Anything else is `bad_request`, so a payload can't end a bracketed paste
-  early.
-- **Key names** follow herdr's grammar: `Up`, `Down`, `Left`, `Right`, `Tab`, `shift+tab`, `Enter`,
-  `Escape`, `Backspace`, `ctrl+c` and the digits `1`–`9`. Ask keys come from the profile, never from
-  the client. A herdr 0.9.5 integration test sends every name.
-
-```json
-{"t":"send.state","re":"9","rid":"01JBX7Q3…","m":"devbox","term":"t7","kind":"text","version":88232,
- "state":"queued","queuePos":1,"at":…}
-{"t":"send.state","rid":"01JBX7Q3…","version":88240,"state":"done","outcome":"refused","reason":"conversation_moved",
- "detail":{"prompts":2,"from":["Work laptop"],"latest":"20511:0"},"at":…}
-```
-
-**States.**
-- **`accepted`:** recorded, not routed yet.
-- **`queued`:** waiting for the turn to end. `queuePos` is 1-based within the agent, and is re-sent
-  whenever it changes.
-- **`sending`:** `input.send` is in flight.
-- **`done`:** finished, plus an outcome.
-
-Two states exist only on the client: `held` (the outbox) and "no reply" (no `send.state` within
-10 s).
-
-**A `refused` outcome means no byte reached the pane.**
-
-| Outcome | Reason | Meaning and `detail` |
-|---|---|---|
-| `delivered` | — | text: submitted and confirmed (`promptId` when the row was seen). ask: the dialog closed or changed after the key (`next`: the new Ask's id). keys, raw, interrupt: sent (`rev`, `hash`, `stable` and `dialogExact` to aim the next key). |
-| `refused` | `dialog_open` | an Ask the user didn't aim at is open: `{dialog}` |
-| | `conversation_moved` | prompts after `lastPrompt` that didn't come from this device: `{prompts, from:[device name \| "terminal"], latest}`. The owner can use **Send anyway** to confirm delivery even if more prompts arrive. |
-| | `session_changed` | the pane runs another stream now: `{key}` |
-| | `agent_gone` | the pane closed |
-| | `dialog_changed` | the hash or the episode differs: `{dialog}`, the current Ask |
-| | `dialog_gone` | no dialog, or the episode was answered or closed: `{by?, at?}` |
-| | `screen_changed` | the stable or exact hash differs, or the input box can't be found: `{rev}` |
-| | `input_busy` | the agent's input box holds text typed at the terminal |
-| | `status_unknown` | `text` while the status is `unknown`; use `raw` |
-| | `no_session` | the aim needs a conversation, and the pane has none |
-| | `machine_unreachable` | `{since}` |
-| | `queue_full`, `too_large` | §1.4 |
-| | `not_supported` | unsupported field kind, missing text for `needsText`, or text for an ordinary option |
-| `refused` / `unconfirmed` | `answer_field_busy` | the field no longer holds exactly the desk text shown to the person; never clear it |
-| | `answer_not_focused` | the verified walk/focus failed; no paste or committing Enter |
-| | `answer_not_cleared` | no clear progress or the 26-round cap was reached |
-| | `answer_not_echoed` | the exact typed text was not visible, including the final read before Enter |
-| | `answer_not_visible` | unreadable token, grammar-like text (`[ ]`, `[✔]`, option/footer/rule fragments), whitespace/placeholder/checkmark ambiguity, or the conservative 20-row bound; refused before any byte |
-| | `answer_not_settled` | no two consecutive matching screen reads within the 1.5 s step budget; no further input |
-| `expired` | `held_too_long`, `queued_too_long` | `heldMs` over 30 min (text, raw) or 5 min (ask); queued over 24 h (configurable) |
-| `cancelled` | — | `send.cancel` won |
-| `mismatch` | — | Ask walk: the pointer missed the row; arrows were sent, Enter was not |
-| `unconfirmed` | `not_echoed`, `not_submitted` | text was typed; there is no proof it was submitted (§5.5) |
-| `unknown` | `coordinator_lost`, `hub_restart`, `timeout` | typing may have started (§7.2) |
-| `failed` | `herdr_error`, `lock_timeout`, `timeout_before_typing` | nothing was typed, for a reason other than the aim |
-
-**Cancel and query.**
-- **`send.cancel`:** `{"t":"send.cancel","id","rid"}` turns `accepted` or `queued` into
-  `cancelled`; otherwise it returns `err{too_late}`.
-- **`send.query`:** `{"t":"send.query","id","rids":[…]}` (≤ 50) returns each current `send.state`,
-  or `state:"none"` for an unknown rid.
-
-### 2.6 The send pipeline (`internal/hub/sendq`)
-
-**Lanes.** Each agent `(m, term)` has a lane with:
-- an in-memory **lock**;
-- a **run FIFO** that executes one operation at a time, in `(accepted_at, id)` order;
-- a **queue FIFO** of queued text, which never blocks the run FIFO.
-
-**Interrupts** jump to the front of the run FIFO, but still wait for an operation already in flight,
-which is bounded (§5.5).
-
-**Every transition runs under the lane lock** as `UPDATE sends SET … WHERE id=? AND state IN (…)`
-and bumps `version`. A zero row count means a race was lost, and the attempt is dropped.
-
-| From | To | By |
-|---|---|---|
-| — | `accepted` | accept (insert) |
-| `accepted` | `queued` | decide |
-| `accepted`, `queued` | `sending` | decide, release |
-| `sending` | `queued` | `busy` reply (nothing typed) |
-| `accepted`, `queued` | `done` (refused, expired, cancelled) | decide, cancel, expiry job, agent gone |
-| `sending` | `done` | coordinator reply, channel loss, timeout, restart |
-| `done/unknown` | `done/<other>` | a late `input.send` reply, or `input.verify` found (§7.2); at most once |
-
-**The steps.**
-1. **Validate** shape, characters, key names and sizes. Compute
-   `req_sha = sha256(canonical JSON {m, term, kind, aim, payload})` with sorted keys and no spaces.
-2. **Insert or look up** `(device_id, rid)` in one `BEGIN IMMEDIATE`:
-   - **same `req_sha`:** return the stored state; nothing reruns;
-   - **different `req_sha`:** `err{rid_conflict}`;
-   - **new rid:** apply the §1.4 limits and the `heldMs` expiry. A `keys` send with `heldMs > 0` is
-     `refused/screen_changed`, because keys are never held (ux §5.4). Otherwise insert `accepted`.
-3. **Decide** at the head of the run FIFO, from the hub's agent state. The first match wins:
-
-   | Situation | Result |
-   |---|---|
-   | machine not `up` | `refused/machine_unreachable` |
-   | agent absent | `refused/agent_gone` |
-   | `text` and no `agent.conv`, or `interrupt` with `aim.conv` and no `agent.conv` | `refused/no_session` |
-   | `text` or `interrupt` with `aim.conv` ≠ `agent.conv.key` | `refused/session_changed` |
-   | `interrupt` | execute |
-   | `text` while `working`, **or while the queue FIFO is non-empty** (keeps the order) | `queued`: `queued_completion = completionSeq`, appended to the queue FIFO |
-   | `text`, `blocked`, `aim.dialog == ask.id` | `queued`, as above |
-   | `text`, `blocked`, any other aim | `refused/dialog_open` |
-   | `text`, `unknown` | `refused/status_unknown` |
-   | `keys{stable}` or `raw` while `blocked` | `refused/dialog_open` |
-   | `ask` or `keys{dialog}` with `aim.dialog` ≠ the current `ask.id` | `refused/dialog_changed` if an Ask is open, else `refused/dialog_gone{by}` |
-   | `ask` whose `asks` row has `spent_by` | `refused/dialog_gone{by}` |
-   | otherwise | execute |
-
-4. **Execute.**
-   1. Move the row to `sending` and **commit before calling the coordinator**.
-   2. Call `input.send` (§5.5) with a 30 s deadline.
-   3. A `busy` reply returns a `text` send to the **front** of the queue FIFO, with
-      `queued_completion` taken from the reply.
-   4. Any other reply writes `done`, the outcome and `text=NULL`.
-   5. For an `ask`, any outcome reached after the first byte (`delivered`, `unconfirmed`,
-      `unknown`) also sets `asks.spent_by`, in the same transaction. A spent dialog id is never
-      used again (ux §6.1).
-   6. If the hub's deadline passes, it writes `unknown/timeout` and **keeps the lane held** until
-      the reply arrives or the channel drops. A late reply replaces `unknown`.
-5. **Release** (§5.7). The head of the queue FIFO moves to the run FIFO when **all** of these hold:
-   - `status ∈ {idle, done}`;
-   - the lane isn't `awaitWorking`;
-   - either `completionSeq > head.queued_completion`, or a **2 s timer** has seen idle or done held
-     continuously. The timer covers interrupts, which may not bump `completion_seq`.
-
-   **`awaitWorking`** is set when a `text` send is delivered. It clears when `working` is observed,
-   or 10 s after delivery without it (a slash command that starts no turn). So each queued message
-   waits for the turn its predecessor started to end (ux §5.2). After a refusal, the next head is
-   tried at once.
-6. **Allow list for `conversation_moved`.**
-   - **Receipts:** up to 32 retained `text` receipts in the same `(m, conv)` with
-     `prompt_id` after the requested anchor. Each carries the ID, SHA, and whether
-     it belongs to the requesting device. A matching receipt resolves that prompt
-     before any hash fallback applies. Only an own receipt allows it.
-   - **Fallback:** separately, up to 32 of this device's most recent `text` sends in
-     the same conversation with outcome `delivered`, `unconfirmed`, or `unknown` and
-     no prompt ID, accepted within 24 h. Their captured anchors must be at or
-     after the requested anchor, with `null` ordered before any prompt. The hub
-     excludes sends whose verification says `not_found`. Each SHA can match one
-     otherwise unclaimed prompt strictly after that send's captured anchor.
-   - **Attribution:** `detail.from` prefers the offending prompt's receipt when
-     available, then uses receiptless send hashes. An unmatched prompt is attributed
-     to `"terminal"`.
-
-**Presence.** `{"t":"presence","m"?,"term"?,"view"?,"visible":bool,"active":bool}`. `m` and `term`
-are omitted when no conversation is on screen. `active` means a tap, scroll or key in the last
-2 min.
-- **When the client sends it:** on a route change, on `visibilitychange`, when `active` flips, and
-  every 10 s while visible.
-- **Hub side:** kept per connection, in memory. It is dropped on disconnect, or after 25 s without a
-  `presence` or `ping`.
-
-**Errors.**
-
-| Code | Meaning |
-|---|---|
-| `bad_request`, `rid_conflict`, `too_late`, `not_found`, `too_large`, `internal` | as named |
-| `machine_unreachable`, `coordinator` | the latter carries `detail.code` |
-| `rate_limited` | over 10 sends per second or 30 per 10 s per device; over 20 `conv.*` per second |
-
-### 2.6.1 Verification and explicit resend
-
-An unknown text send carries `verification: "pending" | "not_found" | "exhausted" |
-"failed"` in `send.state`, with the same status in its metadata-only `detail`.
-An older unknown row without this metadata is pending. This field survives omission
-of a large `detail` or optional m/term routing fields to fit the outbound budget. Unknown never means no bytes typed.
-
-After reconnect the hub verifies asynchronously, leaving agent updates live. On the
-coordinator's protocol error `in_progress`, it waits 0.5, 1, 2, 4, 4 and 4 seconds
-before retrying (15.5 s total, plus RPC time; 25 s overall bound). It never resends
-input. A successful `found:true` marks the original delivered; `found:false` keeps
-unknown with `verification:"not_found"`. Exhaustion or RPC failure remains gated.
-
-`send.verify{id,rid}` explicitly checks an own-device unknown text send again and
-returns its `send.state`; committed results follow in the usual sends stream.
-Repeated checks share an active probe. Disconnecting a phone does not cancel it.
-
-The hub rejects a matching normalized text SHA under a fresh rid, including raw
-Type and other devices, while verification is pending or unresolved. Errors are
-`verification_pending` or `verification_required`; an already accepted duplicate is
-refused with the same reason at execution. Original-rid retries remain idempotent.
-After a completed negative check, the owner may explicitly confirm Send again and
-submit a fresh request/aim with `resendOf:<original rid>`. The hub validates the
-reference and content; a stale reference cannot resend an already delivered row.
-The SHA allow list in §2.6 is unchanged. Another device's completed negative check
-can permit fresh input; it never supplies an allow-list entry for that device.
-
-The web app disables Send again until eligible and require confirmation; Check
-screen and Check delivery remain available. Unconfirmed/not_submitted is shown as
-typed without confirmation, not as “not sent”. Occupied composers/fields retain
-`input_busy` and point to Screen/Keys; unsupported fields retain `not_supported`.
-Fallback dialogs retain their exact aims. Every Ask option, including `approve_always`,
-selects first and requires Send to confirm.
 
 ### 2.7 Settings, devices, push subscriptions
 
 | Client → hub | Reply |
 |---|---|
-| `rules.get`, `rules.set{rules:{needsYou?,finished?,errors?,unreachable?,showText?,snoozeUntil?}}` | `rules{…}` |
+| `rules.get`, `rules.set{rules:{needsYou?,finished?,errors?,showText?,snoozeUntil?}}` | `rules{…}` |
 | `push.subscribe{endpoint,keys:{p256dh,auth},replaces?}` | `ok`. Upserts by endpoint for this device, drops `replaces` if it is this device's, and resets `fail_count`. |
 | `push.unsubscribe{endpoint}`, `push.test` | `ok` |
 | `devices.list` | `devices[{id,name,createdAt,lastSeenAt,current}]`, revoked devices omitted |
 | `devices.revoke{device}` | `ok`, then revocation (§3.2). Revoking yourself is Unpair. |
+
+Per device, over 10 sends per second or 30 per 10 s, or over 20 conversation requests
+per second, get `rate_limited`.
 
 ### 2.8 Bandwidth budgets
 
@@ -899,13 +252,8 @@ Uncompressed JSON; deflate typically divides these by 3 to 5.
 | Message | Budget | Rate |
 |---|---|---|
 | `welcome` | ≤ 3 KiB | per connect |
-| `agents.snapshot` | ≤ 250 B per agent + ≤ 3 KiB per Ask; cap 128 KiB | connect, epoch change |
-| `agents.delta` | ≤ 400 B, or ≤ 3.5 KiB with an Ask | ≤ 1/s per agent, except status and Ask |
 | `conv.page`, `conv.events` | ≤ 64 KiB | on request / coalesced over 250 ms |
 | `conv.text` | ≤ 20 KiB | on request |
-| `screen.frame` | ≤ 48 KiB (typically 8–20 KiB at 120×40) | view, ⟳, key ack, resize |
-| `screen.diff` | changed rows, typically < 1 KiB | ≤ 1/s normal, ≤ 1 per 3 s slow, never hidden |
-| `send.state` | ≤ 300 B | per change |
 | `presence` | ≤ 120 B | every 10 s while visible, plus changes |
 | `ping`, `pong` | ≤ 60 B | every 20 s |
 | Push payload | ≤ 3,800 B plaintext | §4.2 |
@@ -926,10 +274,6 @@ to catch a big library added by accident.
 |---|---:|---:|---:|---|
 | Cold Lit shell | — | 146,076 gzip | 300,000 gzip | `TestColdAppLoadBudget` |
 | Cold Lit shell fonts (Inter 4.1, two variable WOFF2 files) | 740,216 | already compressed | 762,423 | `TestColdAppLoadBudget` |
-| Agent list, 50 agents across three machines | 32,311 | 5,557 | 6,668 | `TestAgentListLoadBudget` |
-| Opening a long transcript with 50 chat messages, including hydration | 98,905 | 6,789 | 8,146 | `TestOpenAgentLoadBudget` |
-| First Chat page of 500 messages with attachments | 30,583 | 3,717 | 4,460 | `TestChatHistoryLoadBudget` |
-| Same-epoch resume after an hour, 50 agent changes and 200 finished sends | 71,695 | 17,391 | 20,869 | `TestReconnectLoadBudget` |
 
 ### 2.9 Boxes
 
@@ -1000,7 +344,7 @@ or `agent.resume` on the host that the hub's host refused to start it for.
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
 **After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,
-so `resume.sends.since` and `resume.boxSends.since` still work. Boxes and agents are listed again, running
+so `resume.boxSends.since` still works. Boxes and agents are listed again, running
 boxes as recovering until the hub has caught up, and held prompts stay held. A creation that was under way is listed
 `incomplete`, and one that was starting or stopping `start_unconfirmed` or `stop_unconfirmed` until the hub checks it.
 
@@ -1285,9 +629,8 @@ Behind these, in `internal/hub/boxes`: a hold needs a bound, live driver (`input
 Initialize written and answered (`inputs.go:377–416`); Resume's target moves only for a ready driver (`starts.go:350–355`);
 the session-move bar (`starts.go:225–241`); the two scan outcomes (`claude.go:29–37,88–102`).
 
-**Addresses.** A box agent's `m` is `box:<box ID>` and its `term` the agent's ID. `:` is outside the alphabet of
-machine IDs (`internal/hub/adapters.go:26–38`), so no terminal can have that address, and it keys routes, watches,
-presence and cached pages apart from terminals. Input doesn't use it: `box.send` names `box` and `agent`.
+**Addresses.** An agent's `m` is `box:<box ID>` and its `term` the agent's ID. They key routes, watches,
+presence and cached pages. `box.send` names `box` and `agent`.
 
 `transcript` is true for a box agent whose conversation the hub reads itself. A client
 opens it with `conv.open` of `m` and `conv.key`, once it has a `conv`; where `transcript` is false it opens none.
@@ -1306,20 +649,11 @@ listed with its state, and `agent.stop` ends it. Its `transcript` is false and i
 message, an Interrupt and a Resume are refused `not_supported`. A message that waited for it still waits, for the
 next version, and can be cancelled ([adapter-codex.md](adapter-codex.md)).
 
-- The hub dispatches on `box.send`, and on the `box:` prefix, before it looks up or validates anything as a terminal.
-  A box request that fails is refused; it is never retried as a terminal's.
 - `box.send` with an `m` or `term` is `bad_request`.
-- A `send` with a `box` or `agent` member, whatever its value, is `bad_request`, checked before anything is looked up:
-  its `m` and `term` may be a real terminal's, which would otherwise get the input. The hub decodes requests leniently
-  (`internal/hub/api/api.go`, `handle`), so it has to look for the two members itself.
-- A box address takes `presence` and the `conv.*` messages. Any other message naming one anywhere (`m`, `by.m`,
-  `peer.m`, `items[].m`), a `send` included, is refused `not_supported`. A
-  box agent has no screen (`screen.view` sends no frame), Hold, dialog or delivery verification (`send.verify`).
-- A terminal send with `aim.turn` is `bad_request`, as today (`internal/hub/sendq/sendq.go:154–167`).
 
 **Prompts and Interrupt** are `box.send{rid,box,agent,kind,aim,clientAt,heldMs,payload}`. The hub saves one record per
-device and `rid`, apart from the terminal queue. A box message's state is
-`box.send.state{rid,kind,version,at,state,…}`, never `send.state`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
+device and `rid`. A message's state is
+`box.send.state{rid,kind,version,at,state,…}`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
 `reason`) or `none`, with `receipt` and `promptUid`: the `uid` of the conversation's event for the message, from its
 first state on. The app hides its own copy once the conversation shows an event with that `uid`.
 
@@ -1331,8 +665,7 @@ first state on. The app hides its own copy once the conversation shows an event 
   app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind
   the conversation's own updates, which usually show the message by then.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
-  posted. A terminal's is 8–64 bytes, so the two never meet: `send.query` and `send.cancel` take either, and answer a
-  box `rid` with `box.send.state`. Any other form on `box.send`, or `send.verify` of a box `rid`, is an error.
+  posted. `send.query` and `send.cancel` take these IDs and answer with `box.send.state`.
 - **While Antigravity's question waits** for the next message, only one that the user or the agent's starter wrote since
   it was asked goes. All else waits, in its order, until a turn ends without a question. For that one there is room
   behind a full queue. A Resume leaves no question open.
@@ -1358,7 +691,7 @@ first state on. The app hides its own copy once the conversation shows an event 
   Antigravity says nothing of an Interrupt but in the turn's result, so it reads `sending` until then, and a turn gets
   only one.
 - **An answer:** `kind: "ask"`, with a question's `id` as `aim.question`. `payload` is `{answers}`, one `{q, picks, text?}`
-  for each part of the question, as for a terminal's: `q` is the part's place, `picks` are the options' places, more than
+  for each part of the question: `q` is the part's place, `picks` are the options' places, more than
   one only where `multiple` says so, and `text` is the user's own words. Or it is `{text}`, one reply to the whole
   question. The hub takes the labels from its own record, so a card that was cut to fit can be answered. Own words are at
   most `welcome.limits.textBytes` in all, with the control characters a prompt may have. Answers that don't fit the
@@ -1441,7 +774,7 @@ message written offline comes back `agent_gone` or `run_changed`. After `unknown
 that it could arrive twice (`boxRecoveryText`).
 
 Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of text, 8 open per agent) hold for box
-prompts, counted apart from terminal sends, with 32 open per device and 4 MiB of encoded input in all. Open is every one
+prompts, with 32 open per device and 4 MiB of encoded input in all. Open is every one
 that isn't `done`: held, being written, or written with no word from the agent yet. The rate counts both kinds together.
 
 **What a saved message says.** A write can't be taken back, and may happen before the hub knows what came of it.
@@ -1478,7 +811,7 @@ After `unknown` or `unconfirmed` the app says that sending the text again could 
 **After the first trial,** though the types and this section have them: the 24-hour limit, the 32 per device and 4 MiB
 limits, `queuePos`, and the receipts `still_queued` and `conflict`.
 
-**Box messages have their own stream,** and `send.state`, `sends.more` and the `sends` cursor stay as they are.
+**Message recovery**
 
 - `version` is a number from 1 to 9,007,199,254,740,991, and no two box messages of a device share one. A change takes a
   higher version and is sent again; gaps are normal. `welcome.boxes.sendVersion` is the device's highest, 0 with none. A
@@ -1517,7 +850,7 @@ diagnostic, attribution or capability a box supplies routes a request, names a t
 | `model`, `effort` | The name of the model that the harness says it uses, and its effort where the model has levels ("Models", below). Only while `status` isn't `unknown`, and where the harness tells it. |
 | `nextModel` | `{model, effort?}`: what the user picked for the agent's next turn, in the words of `model` and `effort`. Only with `modelNextTurn`, and left out when nothing waits. |
 | `background` | `{agents?, commands?, tasks?, unlisted?}`: the work Claude Code lists as running beside or after its main turn (`system/background_tasks_changed`, the whole list each time), and the subagents that the turn itself waits for, which aren't in that list. `commands` counts `local_bash` (the Monitor tool's too), `monitor_ws`, `monitor_mcp` and `mcp_task`; `agents` counts every other type, ones the hub doesn't know included. `ambient` tasks aren't counted. A zero is left out, and the field when both are. Only while `status` isn't `unknown`. `tasks` is each of them, `{id, kind: "agent"\|"command", type?, description?, startedAt?, call?}`, in the order they came: one that still runs never moves. `id` is Claude Code's, `type` a subagent's ("Explore"), `description` the model's words, or a command that it gave none; the two are cut to 80 and 200 B. `startedAt` is in ms, by the clock of Claude Code's machine, and left out where Claude Code doesn't say it (2.1.332). `call` is the tool use that started a subagent the turn waits for: its step has no result yet to name it. What doesn't fit is left out ("Hard limits", below). `unlisted: true`: that includes a subagent the turn waits for, which isn't counted either; until the turn ends. |
-| `context` | `{used, limit}`, in tokens: how full the agent's context is. Both are figures that the harness gives, never worked out from a model's name. `used` is the last request of the main conversation and its answer; a subagent's don't count. At `limit` the harness compacts by itself, as far as it says where that is: Claude Code does, and with automatic compaction off its `limit` is the model's window; for Codex it's the window, and it compacts a little before that. `used` can be above `limit`. Told at each step of a turn. Left out until both are known, and again after a compaction, a `/clear`, a change of the model and in a new run, until the harness reports anew. An agent that has stopped keeps its last one. Left out too with a `driver.reason`, for agents in a terminal, and for Antigravity, which compacts far below the window it reports and doesn't say where. |
+| `context` | `{used, limit}`, in tokens: how full the agent's context is. Both are figures that the harness gives, never worked out from a model's name. `used` is the last request of the main conversation and its answer; a subagent's don't count. At `limit` the harness compacts by itself, as far as it says where that is: Claude Code does, and with automatic compaction off its `limit` is the model's window; for Codex it's the window, and it compacts a little before that. `used` can be above `limit`. Told at each step of a turn. Left out until both are known, and again after a compaction, a `/clear`, a change of the model and in a new run, until the harness reports anew. An agent that has stopped keeps its last one. Left out too with a `driver.reason`, and for Antigravity, which compacts far below the window it reports and doesn't say where. |
 | `elsewhere` | `{state, both?, said?, terminal?, since?, pid?}`: another program has the session of a host agent, or had it ("Another program in the session"). From Claude Code's own list of its live sessions and the session's file. `open` and `written` only while the driver is `live`, `both` always. |
 | `stale` | True while the hub can't watch the box (`router` set, closed, or in any phase but `running`), and while it can't read the agent's records; `asOf` is its last contact. Never for an agent whose driver is `stopped` or `failed`: nothing about it can change unseen. |
 | `conv.liveness` | From `driver.state`: `pending` before the driver is live, `live` while live or stopping, `exited` once it ends or fails, `stale` while unconfirmed. |
@@ -1665,15 +998,14 @@ the agent no message meanwhile. It never ends the other program, nor the agent.
 `since`, when it was asked, or 0 where the hub doesn't know: after a restart it is the time of the call that asks, in
 the session's file, once that is read. One asked while no hub ran can instead have the time the new hub first saw it.
 Their words are the harness's, with control characters and direction marks made visible. The harness's word that it
-took an answer or withdrew the question removes one; the turn's result, or the end of the run, removes them all. They
-never appear as `ask`, which has the fields a terminal answer is aimed with. `kind` says what one takes: an `ask` is answered
+took an answer or withdrew the question removes one. The turn's result or the end of the run removes them all.
+The `kind` determines how to answer. An `ask` is answered
 with `box.send{kind: "ask"}`, above, and a `plan` approved or sent back with it. One without a `kind`, something else
 that waits for the user, can't be answered: the user interrupts, and then writes to the agent.
 
 `clipped` says that something of a question was left out to fit, if only an option's description or its `preview`, which
 the list never has. `ask.fetch{box, agent, dialog}`, with the question's `id` as `dialog`, gets the whole while it's
-open, a plan's text too: an `ask.detail` as for a terminal's, with an empty `input` and `inputSha`, at most 64 KiB, cut
-as those are and then marked `truncated`. It's `not_found` once the question is gone.
+open, including the plan text. The reply is `ask.detail`, capped at 64 KiB with `truncated` if cut, or `not_found` once the question is gone.
 
 **Permission requests** are not passed on yet. The hub refuses each at once, so the turn goes on and nothing waits for
 the user: no question, no `blocked`, no push. The conversation shows the step as failed with the hub's words and Claude
@@ -1682,8 +1014,8 @@ Code's reason ([adapter](adapter-claude.md), "Refusing").
 **Files on Host and in boxes.** `welcome.boxes.attach` is what a message can take: `imageBytes` and `textBytes` a
 file, `messageBytes` a message, `storeBytes` in all, and `perMessage` files. Without it the hub takes none.
 
-- A file is uploaded before its message, by `blob.begin` and `PUT /v1/blob/<id>` ([channel-v2](channel-v2.md), "Device
-  upload"). A full store refuses it `storage_full`; nothing sent is evicted to make room. A finished upload that isn't
+- Before sending, `blob.begin{name,media,bytes,sha256}` gives `blob.ready{blob,put}`. Upload the bytes by PUT to that URL.
+  A full store replies `storage_full`. A finished upload that isn't
   sent is kept 7 days, an unfinished one an hour.
 - `blob.query{id, blobs:[…]}`, at most 20, answers `blob.states{blobs:[{blob, state, name, media, bytes, width?,
   height?, url?}]}`, `state` `ready`, `pending` or `gone`. A sent file answers any paired device, an unsent one only
@@ -1863,7 +1195,7 @@ shows a card, the app opens the change beside it, and comments on its lines go w
   same heading as comments on files, each with its path, line, change and revision. Mark removed lines as old. Use
   `moveTo` when present, otherwise `path`.
 
-**Files a host agent names.** The hub reads the host's files itself; no coordinator is needed.
+**Files a host agent names.** The hub reads them itself.
 
 - A finished `text` event of a host agent has `links: [{target, path, line?, column?, endLine?, heading?}]`, in every
   page and update. `target` is what the text has: a Markdown link's destination, or a code span's content. `path` is
@@ -1873,9 +1205,9 @@ shows a card, the app opens the change beside it, and comments on its lines go w
 - The looks for those files have 4 places of their own, none of the file view's, 500 ms and 500 paths a page, or a
   reading of new entries; past that a code span stays code. A past page's row that is over 40 KiB with its links goes
   without them, so that they never push out its text.
-- `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on, as for a machine
+- `file.open`, `file.ticket` and `GET /v1/file` take `m: "box:host"` while host agents are on
   ([File links](file-view.md)). Text up to 1 MiB is in `data`; a picture up to 10 MiB is `kind: "image"`, loaded from
-  the download URL. Besides the errors of a machine's file there are `folder` and `denied`. A `file.open` may be answered
+  the download URL. Errors include `folder` and `denied`. A `file.open` may be answered
   after later messages; with 8 under way on a connection the next is answered `busy`.
 
 **Files in a box.** With `welcome.boxes.filesOut`, these requests also take `m: "box:<id>"` for a listed box.
@@ -1885,7 +1217,7 @@ span or picture size on the page's own connection, from the agent's start folder
 When those checks cannot run, Markdown links still open the file view. A Read step can show the picture
 from the file on disk. Nothing is fetched from a box session for it.
 Only a running, ready box can read a file. It resolves the path inside the box, including links
-([box protocol](boxes.md#protocol)). A request never starts the box or goes to a coordinator.
+([box protocol](boxes.md#protocol)). A request never starts the box.
 A preview has five seconds. A growing text gets one more read, cut at its original size.
 A reported size of zero allows up to 1 MiB, then `unknown_large` without Download.
 Pictures must also have known dimensions of at most 50 million pixels within the first 256 KiB.
@@ -1904,12 +1236,12 @@ Renew a picture download with its `v` in `file.ticket`. A changed version gives 
 Errors also include `special`, `changed`, `timeout`, `box_reply`, `box_old` and `box_offline` (see the box's status
 or `reason` when boxes are off).
 
-**Past and subagent conversations** that the hub reads itself (`m: "local"`, no coordinator linked, host agents on)
+**Past and subagent conversations** that the hub reads itself (`m: "local"`, host agents on)
 have the same `links`, relative ones from the folder their own file started in, and `file.open`, `file.ticket` and
 `GET /v1/file` take `m: "local"` for them. Their tool results have no pictures' `url`, and links no `seen`. A host
 agent's messages have the same `files`, `comments` and `from` there as on its own page, and an event for each prompt
-("Conversations", below), in every page, update and fetched text. On a page that a coordinator reads they have none of
-these: an agent's message stands there with noclip's line above it. A subagent's messages have no `from`.
+("Conversations", below), in every page, update and fetched text.
+A subagent's messages have no `from`.
 
 **Long texts and pictures from disk.**
 
@@ -1977,8 +1309,6 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   the conversation stays open, and its page comes, without `re`, as soon as the hub can read it.
   `not_found`, `queue_full` and `rate_limited` can pass by themselves: while the conversation is on screen the app
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
-- **No agent messages (`channel`, `peerChat`, `chat.peerRefs`).** The box writes its own transcript, so an ID in it proves
-  nothing.
 - **`mid?: true`** on a `user` event: the harness took the message while a turn ran, so it starts no turn. Claude Code's
   file says so (a `queued_command` attachment). Codex's rows don't, and Antigravity takes a message only between turns,
   so neither marks any. Without it the message counts as one that starts a turn.
@@ -2024,12 +1354,11 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
     file there, from its next step on. Until then the hub answers for the new key with the part before. Then it sends a
     `conv.page` without `re` and with another `gen`, which has only the new part. Its `cleared.before` is the key of the
     part before. A subagent that began after the `/clear` has no `cleared`.
-- History ends at a refused session move, and a reconnect gets the same end. The hub never sends `conv.moved` on a box's
-  word; the move shows as `driver.reason: "session_moved"`.
+- History ends at a refused session move. A reconnect gets the same end.
+  The hub reports `driver.reason: "session_moved"`.
 
 **Budgets.** Sizes are of the whole frame as the hub encodes it (`web/shared/box-budget.ts`): Go's encoder spends six
-bytes on `<`, `>`, `&` and two line separators, and text limits count that. §2.8's 250 B an agent and 400 B a delta
-don't fit a box agent, whose real IDs alone come to more; these figures are this section's own.
+bytes on `<`, `>`, `&` and two line separators, and text limits count that.
 
 **Hard limits.** The hub never passes one:
 
@@ -2047,7 +1376,7 @@ don't fit a box agent, whose real IDs alone come to more; these figures are this
 
 The hub bounds every other string of a record too, so one record never fills a page.
 
-**Targets**, measured with IDs of real length, and gated by the load tests as §2.8's are:
+**Targets**, measured with IDs of real length, and gated by the load tests as the other budgets are:
 
 | What | Target |
 |---|---|
@@ -2058,14 +1387,14 @@ The hub bounds every other string of a record too, so one record never fills a p
 
 **The whole list, in pages.** Every agent in every box is listed, ended ones included, until its box is deleted
 (`docs/decisions.md`: "Every agent in every box, showing which ones need the user"). So the list has no fixed size, and
-from protocol 3 any snapshot can come in pages, terminal agents and machines included:
+any snapshot can come in pages.
 
-- The first page is `agents.snapshot`, each later one `agents.page{epoch,v,machines?,boxes?,agents?,more?}`. Every page
+- The first page is `agents.snapshot`, each later one `agents.page{epoch,v,boxes?,agents?,more?}`. Every page
   but the last has `more: true`. All carry one `epoch` and `v`: together they are the state at `v`.
 - The hub copies that state at once, under its state lock, and sends the connection no `agents.delta` until the last page
   is queued; the deltas after `v` follow. Pages count against the 4 MiB outbound queue (§2.1), so a long list is queued
   as the socket drains.
-- Pages take whole records: machines and boxes first, then agents whose run hasn't ended or whose turn is unknown, then
+- Pages take whole records: boxes first, then agents whose run hasn't ended or whose turn is unknown, then
   ended ones. A record too big for a page is alone on one.
 - Boxes are listed oldest first, by creation time and then ID, so a new one goes last and none moves.
 - The app collects the pages aside, and replaces its lists and saves `(epoch, v)` when the page without `more` arrives. A
@@ -2074,7 +1403,7 @@ from protocol 3 any snapshot can come in pages, terminal agents and machines inc
   stays connected holds what a new one gets.
 
 - **Catching up** sends a snapshot instead of deltas once the deltas owed are bigger than it, and than 65,536 B.
-- Status and question changes go out at once, as §2.8 has for an Ask; other changes are coalesced to one delta a second
+- Status and question changes go out at once,; other changes are coalesced to one delta a second
   per agent.
 
 **Deletion.** Where `welcome.boxes.delete` is true, the app asks before sending `box.delete{box}` over a live
@@ -2235,46 +1564,13 @@ Apple requires a length ≤ 32 that isn't ≡ 1 mod 4; 24 qualifies.
 Plaintext JSON, ≤ 3,800 bytes. The 4096-byte record leaves 3,993 bytes after the 86-byte header,
 the 16-byte tag and the delimiter.
 
-```json
-{"v":1,"type":"needs_you","tag":"agent:devbox:t7","title":"api-refactor needs approval",
- "body":"Bash: rm -rf build/ && make · devbox","url":"/a/devbox/t7?s=claude%2F0b5f…&d=dlg_7kq2…",
- "agent":{"m":"devbox","term":"t7","key":"claude/0b5f…"},
- "ask":{"id":"dlg_7kq2…","hash":"9f1c…","kind":"permission","title":"Bash command","subject":"rm -rf build/ && make",
-        "question":"Do you want to proceed?","options":[{"n":"1","label":"Yes","role":"approve","def":true},…],"asOf":…},
- "badge":2,"resolved":["agent:devbox:t3"],"ts":…}
-```
-
-**Fields.**
-- **`type`:** `needs_you | reminder | finished | error | unreachable | summary`.
-- **`title` and `body`:** use the ux §9 wording. The body is at most 120 characters.
-- **`badge`:** the *Needs you* count.
-- **`resolved`:** up to 20 tags of agents whose latest push asked for you (`needs_you`, `reminder`,
-  `chat_question`) and who no longer need you, the newest first; the SW closes their notifications.
-  A `finished` or `error` notification stays until it is opened or dismissed.
-
-**`ask`.**
-- **Budget:** at most 2,048 bytes, filled in priority order:
-  1. ids, hash, kind and options;
-  2. `title`;
-  3. `question`;
-  4. `subject`, cut with `…`.
-- **If it doesn't fit:** drop `ask` and set `askDropped:true`; the card waits for the hub (ux
-  §4.6).
-- **With `show_text` off:** no `ask`, the body is only "devbox · Claude Code", and the title reads
-  "‹name› needs you".
+The payload names the event, its title and body, a notification tag and the current badge.
+`resolved` lists tags to close. With message text hidden, the question stays out of the push.
 
 **No silent "clear" pushes:** iOS must show every push, so clearing rides on `resolved` and on app
 open.
 
 ### 4.3 When to push, dedup, presence
-
-| Kind | Episode | Fires when |
-|---|---|---|
-| `needs_you` | `b<block_seq>`: one per blocked period, across dialog-id changes | still blocked with the same `block_seq` 20 s after entering it |
-| `reminder` | the same `b<block_seq>` | still blocked 15 min after the `needs_you` decision; ignores presence |
-| `finished` | `c<completionSeq>`, or `s<state_change_seq>` when null | a turn that began ≥ 60 s before it settled (`turnStartedAt` seen by this hub process) is still idle or done 20 s later |
-| `unreachable` | `u<down_since>` | a machine has been `down` for 5 min |
-| errors | — | nothing on herdr 0.9.5, which has no `error` status |
 
 **Box and host agents** are pushed from the hub's records. One that another agent started
 (`startedBy`) gets no push, though the badge counts it as the app's *Needs you* does, and one the hub doesn't see now waits. `needs_you`:
@@ -2325,457 +1621,3 @@ and was cut while the hub was off isn't counted.
   in that window become one `summary`, sent when the window closes. It reads "3 agents need you",
   or "3 agents have news" if one of them isn't a question, the body lists the names, and `resolved` lists the tags it covers.
 - **Snooze:** a snooze that ends with `snoozed_n > 0` sends one summary and resets the counters.
-
-## 5. Hub ↔ coordinator protocol 3
-
-**Wire format.** Newline-delimited `proto.Request` and `proto.Frame`, concurrent requests,
-`stream`, `seq` and `done`, cancellation, and an 8 MiB `MaxFrame`. Both sides share typed
-parameters and results in `internal/coordapi`.
-
-### 5.1 Versioning and process rules
-
-**`proto.Version` is 3.** The hub sends `hello` with `{"protocols":[3]}`; a coordinator that
-speaks none of the offered versions answers `incompatible_protocol`. `hello` returns:
-
-```json
-{"build_id":"…","protocol":3,"herdr":{…},"parsers":{"claude":"…","codex":"…"},"profiles":"…","arch":"linux/amd64"}
-```
-
-**Version checks.**
-- **Build:** the hub embeds linux/amd64 and linux/arm64 coordinators built from its own commit.
-  Content addressing makes an equal `build_id` imply matching parsers and profiles.
-- **Protocol:** the hub also refuses `protocol ≠ 3`, and treats an `incompatible_protocol` answer
-  the same way: the machine is `incompatible` and is never marked up. Version 3 relays agent text
-  attachments chunk by chunk, so a hub and coordinator from either side of that change refuse each
-  other, including with a single coordinator override whose hash the transport accepts.
-- **herdr:** a herdr `protocol ≠ 22` marks the machine `incompatible`.
-- **Bootstrap:** accepts `Linux x86_64` and `Linux aarch64`.
-
-**Process rules.**
-- **Signals:** the coordinator ignores `SIGPIPE` and `SIGHUP`, so an `input.send` already typing
-  can finish after the channel drops.
-- **Local close:** for `local`, `transport.Close` closes stdin, waits up to 12 s, and only then
-  SIGKILLs the group.
-- **Hub shutdown:** waits up to 12 s for lanes in `sending`.
-
-### 5.2 Methods
-
-| Method | v1 | current (3) |
-|---|---|---|
-| `hello`, `cancel` | ✓ | `hello` extended |
-| `herdr.call`, `herdr.watch`, `file.tail` | ✓ | **only with `--debug`**, which the hub passes only in tests; otherwise `forbidden`. They expose raw herdr output and can mutate. |
-| `agents.watch`, `agents.check_screen`, `agents.process` | — | §5.3 |
-| `screen.read`, `screen.watch` | — | §5.4 |
-| `input.send`, `input.verify` | — | §5.5 |
-| `transcript.open` | — | `te §4.4`, but takes `{terminal?, agent?, key?, parent?}`: `terminal` is resolved to a pane for discovery. The hub passes `terminal` when `Agent.conv.key == key`, else just `key` (an ended sighting). |
-| `transcript.read`, `.fetch`, `.watch` | — | exactly `te §4.4` |
-| `transcript.summaries` | — | §5.6 |
-
-**Addressing by terminal.**
-- **Coordinator methods take `terminal`,** never `pane_id`, which moves.
-- **Resolution:** the coordinator maps terminal → pane through `agent.list` at the start of each
-  operation. An unknown terminal is `terminal_not_found`.
-- **No lasting state:** in-process maps tied to a running stream are allowed; nothing outlives the
-  channel.
-
-### 5.3 `agents.watch` and Ask detection
-
-**Stream.** First `{"type":"snapshot","agents":[CAgent…]}`. Then
-`{"type":"agent","agent":CAgent}`, the full record on any change, and
-`{"type":"gone","terminal":"t7"}`.
-
-```json
-CAgent = {"terminal":"t7","pane":"w1:p3","agent":"claude","label":"api-refactor","title":"Fix flaky auth test",
-  "cwd":"/home/u/src/api","status":"blocked","stateSeq":41,"completionSeq":12,"ready":true,"scrolled":false,
-  "conv":{"key":"claude/0b5f…","liveness":"live","pid":12345},"dialog":Dialog|null,"line2":{"text":"…","src":"step"}|null}
-```
-
-**Field sources.**
-
-| Field | herdr source |
-|---|---|
-| `stateSeq` | `AgentInfo.state_change_seq` |
-| `completionSeq` | `AgentInfo.completion_seq` |
-| `title` | `terminal_title_stripped`, else `title` |
-| `label` | `PaneInfo.label`, else `AgentInfo.name` |
-| `ready` | `interactive_ready` |
-| `scrolled` | `PaneInfo.scroll.offset_from_bottom > 0` |
-
-**Subscriptions and reconciliation.**
-- **Lifecycle events:** `pane.created`, `pane.closed`, `pane.moved`, `pane.updated` and
-  `pane.agent_detected`. On `pane.moved` the pane id changes, so the status subscription is redone
-  at once.
-- **Status:** one `pane.agent_status_changed` subscription per pane.
-- **Enrichment:** status events carry no sequence numbers, so each one triggers an `agent.list`.
-- **Reconciliation:** a full `agent.list` and `pane.list` every 10 s catches missed events.
-
-**Discovery and `line2`.**
-- **Discovery** (`te §3.6`, `pane.process_info`) runs when an agent appears, on every status change,
-  and every 5 s. It fills `conv`. A new key is just a changed `conv.key`, which the hub treats as a
-  move.
-- The watch can also carry `process{boot,pid,start}`, even before `conv` is available. This
-  identifies the foreground process using the same selection as hook attribution.
-  `agents.process{terminal}` reads that identity again before the hub writes an override.
-  The hub compares the result with the watch and applies overrides only to that process.
-- **`line2`** is the newest `call` title while working, else the first line of the newest `text`.
-  It is read on status change, and every 2 s while working if the file grew. It is cut
-  to 120 characters.
-
-**Ask detection** runs on the coordinator: it already reads the screen for `input.send`, screen text
-stays on the machine unless viewed.
-- **When:** on a change into `blocked`, the coordinator reads the screen (§5.4) and runs the profile,
-  retrying up to 3 times in 1 s if the read fails.
-- **While blocked:** it re-reads every 1 s and emits when `dialog.hash` or `dialog.exact` changes.
-- When a hold ends, `agents.check_screen{terminal,id}` asks the running watch to publish a fresh
-  read even if the screen is unchanged. The watch echoes the hold ID in `screenCheck`.
-  It sets `screenClear` when the live, unscrolled screen shows a composer with no dialog and
-  herdr reports a non-blocked running or idle agent. Reads continue until that evidence arrives.
-- **`dialog` is never null while blocked:**
-
-  | Situation | `dialog` |
-  |---|---|
-  | no dialog region found | `{Parsed:false, Hash: Analysis.Stable, Exact: full-screen hash}` |
-  | the screen is unreadable | `{Parsed:false, Hash:"", Exact:""}` |
-  | not blocked | `null` |
-
-- **`callId`:** the newest `call` in the live stream without a `result`, when exactly one exists.
-
-**Episode minting** happens on the hub, in one function: `state.ObserveDialog(m, term, status,
-stateSeq, dialog)`. It is called for every `agent` frame and for every `input.send` reply that
-carries `next`.
-- **Not blocked, or `gone`:** close every open ask of the agent.
-- **Blocked:** find the open ask with `(stateSeq, dialog.Hash)`, or insert a new `dlg_`, and close
-  every other open ask of the agent.
-- **Closed or spent ids** are never reopened. A recurring `(stateSeq, hash)` gets a new id, which
-  the partial unique index allows.
-- **`Agent.ask`** always shows the result.
-
-**Profiles** live in `internal/screen/profile`: pure functions, one per kind (`claude`, `codex`,
-`generic`).
-
-```go
-type Profile interface {
-	Name() string
-	Analyze(s screen.Text) Analysis           // s: live rows
-	PasteMatches(text string, p Paste) bool   // §5.5 read-back
-	PasteMode() (bracketed bool, threshold int)
-}
-type Analysis struct {
-	Stable string; Volatile []int // stable hash = rows with Volatile rows replaced by ""
-	Dialog *Dialog; Input Input
-}
-type Dialog struct {
-	Parsed bool; Kind, Title, Subject, Question string
-	Options []Option; FooterKeys []string; Multi *[2]int
-	Hash  string // dialog rows with the pointer column blanked: pointer moves don't change it
-	Exact string // dialog rows as shown
-	Rows  [2]int; Walk, Enter bool // Walk: no keys, answer by arrows; Enter: a digit selects, Enter commits
-}
-type Option struct{ N, Key, Label, Hint, Role string; Def, NeedsText, Pointer bool }
-type Input struct{ Found, Empty bool; Text string; Rows [2]int; Paste *Paste } // Text never leaves the machine
-type Paste struct{ Lines, Chars int } // a placeholder in the input box
-```
-
-**Volatile rows** are ignored by the stable hash; a test asserts that no dialog row is ever
-volatile:
-- **Claude:** the spinner and status row (`^[✻✶✳✢·*] \S+… \(`), the footer under the input box, and
-  the input box rows.
-- **Codex:** the `Working (…s • esc to interrupt)` row, the footer and status line, and the composer
-  rows.
-- **generic:** none.
-
-**Hashes** cover the screen text and never leave the machine as text.
-
-**Fixtures.**
-- **Format:** `testdata/collie/<agent>/<case>.txt` (screen captures adapted from Collie, MIT,
-  see [fixture credits](../../testdata/collie/README.md)) plus an `.analysis.json` golden.
-- **Cases:** every row of ux §6.2; a spinner tick; a moved pointer; empty, drafted and
-  paste-placeholder input boxes.
-- **Versioning:** any profile change bumps `profiles`.
-
-### 5.4 Screen reads
-
-**Methods.**
-- **`screen.read{terminal}`** returns a `CFrame`.
-- **`screen.watch{terminal, intervalMs ≥ 250}`** streams a `CFrame` whenever the full-screen hash
-  changes.
-
-**The live-screen read** is used by every method, `input.send` included:
-1. Call `pane.get` and check `scroll`. This is cached for at most 1 s within one stream.
-2. **Pane at the bottom** (`offset_from_bottom == 0`): read
-   `pane.read{source:"visible", format:"ansi", strip_ansi:false}`.
-3. **Pane scrolled:** read with `source:"recent"` and `lines = viewport_rows`, **never more**.
-   `visible` follows the operator's scroll, while `recent` ends at the live screen (collie
-   `HERDR_API.md`). Profiles tolerate one extra scrollback row on top.
-
-Integration tests cover a scrolled shell pane, and SGR escapes coming back.
-
-**From the read to a frame.**
-- **Hashes and runs come from that one read,** with the text derived by stripping escapes.
-- **ANSI parsing:** the parser keeps SGR (16, 256 and truecolor; bold, dim, italic, underline,
-  reverse, strike) and drops all other CSI, OSC and DCS sequences. Widths come from an embedded East
-  Asian Width table.
-- **Runs:** after `Analyze`, each row is split back into runs, so columns hold.
-
-```json
-CFrame = {"terminal":"t7","hash":"…","stable":"…","dialogExact":"…"|"","scrolled":false,"at":…,"styles":[…],
-  "lines":[[["text",0]]],"rowHashes":["…"],"analysis":{"dialog":Dialog|null,"input":{"found":true,"empty":true}}}
-```
-
-**Where each step runs.**
-- **Conversion runs on the coordinator.** It is simple on run text but fragile on ANSI bytes, and
-  the profile needs the same read.
-- **Diffing runs on the hub** (§2.4), using `rowHashes` (16 hex characters each). The hub strips
-  `rowHashes` and `analysis` before sending to clients.
-
-### 5.5 `input.send` and `input.verify`: atomic on the machine
-
-```json
-{"terminal":"t7","sendId":"s4411","op":"text"|"ask"|"keys"|"raw"|"interrupt","agent":"claude",
- "conv":{"key":"claude/0b5f…","after":"18734:0"|null,
-         "receipts":[{"id":"19200:0","sha":"<textSha hex>","own":true},…],
-         "allow":[{"after":"18734:0"|null,"sha":"<textSha hex>"},…]},
- "dialog":{"blockSeq":41,"hash":"…"},"exact":"…","stable":"…",
- "text":"…","confirmMoved":true,"submit":true,"keys":["Down"],"count":3,"option":"2"}
-```
-
-The fields present depend on `op`, as in §2.5. The hub translates a dialog id into `blockSeq` and
-`hash` through the `asks` row. The coordinator re-validates the characters (§2.5).
-
-**The lock.** The coordinator takes a **machine-wide lock per terminal**:
-- **Lock file:** `flock(LOCK_EX)` on
-  `$XDG_RUNTIME_DIR/noclip/locks/term-<hex(sha256(socket path + terminal))[:16]>.lock`, falling back to
-  `~/.cache/noclip/locks`.
-- **Acquiring:** polled with `LOCK_NB` every 50 ms for up to 3 s, else `failed/lock_timeout`.
-- **Holding:** from step 1 until the reply.
-
-So a coordinator still finishing after its channel dropped, its replacement, and one started by a
-stale hub can't interleave typing.
-
-1. **Resolve** terminal → pane, then call `agent.list`:
-   - the terminal is missing → `refused/agent_gone`;
-   - `agent` differs from the pane's → `refused/session_changed`.
-2. **Read** the live screen once (§5.4) and run `Analyze`.
-3. **Check the aim.** Nothing has been typed yet. Steps 1–3 share a 5 s budget; past it the result is
-   `failed/timeout_before_typing`. Cancellation is checked again immediately before the first byte.
-
-   | op | Checks in order → refusal |
-   |---|---|
-   | `text` | `conv.key` ≠ the live discovered key → `session_changed`. `status == working` → **`busy`**, with `completionSeq`. A dialog on screen → `dialog_open`. No input box → `screen_changed`; a non-empty one → `input_busy`. A missing anchor, more than 16 prompts after `conv.after`, or a later prompt left unmatched by `receipts` and `allow` (§2.6) → `conversation_moved`. When available, details include the offending prompts and the latest prompt ID. A confirmed retry skips this check and still uses the pre-send prompts to distinguish an echo from an older prompt. |
-   | `ask` | no dialog → `dialog_gone`. `stateSeq ≠ blockSeq` or `Dialog.Hash ≠ hash` → `dialog_changed`. Option `n` absent → `dialog_changed`. `NeedsText` requires text, Claude and a parsed single-choice question; all other field kinds → `not_supported`. Text on an ordinary option → `not_supported`. |
-   | `keys` | with `exact`: no dialog, or `Dialog.Exact ≠ exact` → `screen_changed`. With `stable`: a dialog → `dialog_open`; `Analysis.Stable ≠ stable` → `screen_changed`. |
-   | `raw` | a dialog → `dialog_open`. `Analysis.Stable ≠ stable` → `screen_changed`. |
-   | `interrupt` | `conv.key` given and ≠ the live key → `session_changed` |
-
-4. **Act.** From the first byte written, the operation **runs to completion under its own 10 s
-   deadline**, ignoring cancellation and a closed stdin. Stopping halfway would strand text in the
-   box.
-   - **`text`:**
-     1. **Type.** If `PasteMode` is bracketed and the text contains `\n` or exceeds the threshold
-        (Claude: 800 bytes), send `ESC[200~` + text + `ESC[201~` in one `pane.send_text`.
-        Otherwise send it bare. Never chunk (collie ADR 0010).
-     2. **Read back** every 50 ms for up to 1.5 s. Accept when the input box text (whitespace
-        normalised, wrapped rows joined) equals ours, or when `PasteMatches(text, Input.Paste)`.
-        - Claude's `[Pasted text #N( +M lines)?]` matches when M equals `count("\n")` (no suffix
-          means 0) and any literal fragment beside it occurs in our text.
-        - Codex's `[Pasted Content N chars]` matches when N equals `utf8.RuneCountInString(text)`.
-
-        If neither holds, the result is `unconfirmed/not_echoed`, **and Enter is not sent**.
-     3. **Submit** with `send_keys ["Enter"]`.
-     4. **Confirm** every 100 ms for up to 3 s. The box must be empty, **and** the status must be
-        `working` or `PromptShas` must show a new prompt with our sha. That gives `delivered`
-        (with `promptId` if seen); otherwise `unconfirmed/not_submitted`.
-   - **Typed `ask`** (Collie ADR 0113 / ASK_FIELD_NOTES.md, MIT):
-     1. Bind the initial field value to the phone's dialog id, block sequence and hash. Refuse
-        clipped desk values. Receipt identity retains the question, ordinary options and footer,
-        excluding field contents and the editor hint; recheck pane, agent and sequence on each read.
-     2. Empty, unmarked field: send its digit once. Filled or empty marked (`✔`) field: one verified arrow per fresh read toward
-        the field, at most 12; never send its digit. Verify pointer/focus and unchanged desk text.
-     3. Clear only that exact seen value: `ctrl+u ctrl+k`, read each round, require deletion-only
-        progress, at most 26 rounds. Re-read to prove focus and emptiness before typing.
-     4. Paste once. Re-read to prove exact reconstructed text (no whitespace normalization or paste
-        summaries), then read again and verify focus/text/identity before the committing Enter.
-        Refuse ambiguous whitespace/placeholders, over-wide tokens, grammar-like fragments and
-        answers over 20 conservative visual rows before any byte. After every key/paste, require
-        two consecutive matching reads (at most 1.5 s). A partial paste prefix may keep drawing.
-     5. Use the ordinary Ask close/next-dialog receipt below. Every failed check stops immediately.
-        These reasons are `refused` only before any byte; after arrows/clear/type they are
-        `unconfirmed`, and the episode is spent. No automatic retry.
-   - **Ordinary `ask`:**
-     1. **If the option prints a key:** `send_keys [Key]`, plus `"Enter"` if `Dialog.Enter`.
-     2. **If `Walk`:** send `Up` or `Down` × the distance in one call, then read back. The pointer
-        must be on the target with `Hash` unchanged, else the result is `mismatch`. Then send
-        `Enter`.
-     3. **Wait** up to 3 s for the dialog to close or its hash to change: `delivered{next?: Dialog,
-        stateSeq}`, else `unconfirmed`.
-   - **`keys`:** `send_keys` with the key repeated `count` times. After 150 ms, read the screen; the
-     reply carries the `CFrame`.
-   - **`raw`:** `send_text` with the line, then `["Enter"]` if `submit`. The reply carries the
-     `CFrame`.
-   - **`interrupt`:** `send_keys [key]`.
-5. **Reply**
-   `{"outcome":"delivered"|"refused"|"busy"|"mismatch"|"unconfirmed"|"failed","reason"?,"detail"?,"completionSeq"?,"next"?,"frame"?}`.
-   A herdr error before the first byte is `failed/herdr_error`; after it, `unconfirmed`.
-
-**Paste details.** The Codex placeholder wording and threshold, and Claude's 800-byte threshold,
-are pinned by profile fixtures captured from the real agents.
-
-**`PromptShas`** lives in `internal/transcript/conv`: `PromptShas(stream, after) → []{ID, Sha}`.
-- **What it reads:** rows decoded in full, classified as in `te §2` (including paste
-  unwrapping). It keeps only `user{source:"prompt"}` events after `after`.
-- **What it returns:** `Sha = sha256(coordapi.Normalize(text))`, never the text.
-- **Goldens:** multi-line and pasted prompts for both agents, each asserting the sha equals the sha
-  of the string we sent.
-
-**`input.verify`** takes `{terminal, conv:{key, after}, sha, exclude:[promptIds]}` and returns
-`{found, promptId?}`. In `exclude` the hub passes the `prompt_id`s already recorded for this
-conversation. It is used in §7.2.
-
-### 5.6 `transcript.summaries`
-
-- **Request:** `{keys:[…]}`, at most 32 keys.
-- **Reply:** `{items:[{key, firstPrompt, prompts, lastTs, state:"ok"|"missing"}]}`.
-- **`firstPrompt`:** the first `user{prompt}`, cut to 160 characters.
-- **`prompts`:** the number of `user{prompt}` events; a file over 64 MiB gives `-1`.
-- **Path rules:** keys resolve through the containment rules of `transcript.open{key}`
-  (`te §3.6`).
-
-### 5.7 Turn end
-
-**The signal.** A turn ends when an `agent` frame's `status` leaves `working` for `idle` or `done`.
-The frame carries `completionSeq`, read with `agent.list` right after the status event; herdr
-documents it as "the current idle transition completed work".
-
-**Queue release** (§2.6, step 5) happens:
-- **at once** when `completionSeq` has passed `queued_completion`;
-- **otherwise** after the 2 s idle timer;
-- **never** while the lane is `awaitWorking` or the status is `working`, `blocked` or `unknown`.
-
-The Finished push (§4.3) uses the same frame.
-
-## 6. Go packages
-
-| Package | Side | Contents |
-|---|---|---|
-| `cmd/noclip` | hub | `serve` and the admin clients `pair`, `devices list\|revoke`, `secrets rotate-vapid`, `doctor`. The admin clients require a running `serve` process. |
-| `cmd/coord` | coord | handlers delegate to the packages below |
-| `internal/proto` | both | framing and `Version = 3` |
-| `internal/coordapi` | both | typed params and results (`CAgent`, `CFrame`, `SendParams`, `SendResult`, …), `Normalize`, JSON goldens |
-| `internal/transport` | hub | arm64 bootstrap, the `local` prefix (`sh -c`) with graceful close, and a capped stderr writer |
-| `internal/herdrsock` | coord | herdr socket client with typed `AgentList`, `PaneGet`, `PaneRead`, `SendText`, `SendKeys`, `ProcessInfo`. It is the only package that knows herdr's wire. |
-| `internal/transcript/...` | coord | `te §4.3`, `te §6`, plus `PromptShas` |
-| `internal/screen`, `internal/screen/profile` | coord | the live-screen read, ANSI → runs, widths, row hashes; profiles and fixtures |
-| `internal/input` | coord | `input.send`, `input.verify`, flock-based terminal locks; herdr calls injected |
-| `internal/agentswatch` | coord | `agents.watch` |
-| `internal/hub/store` | hub | migrations, pragmas, typed queries, retention |
-| `internal/hub/secrets` | hub | load, generate, permission check |
-| `internal/hub/admin` | hub | the admin socket: `SO_PEERCRED` same-uid check, one JSON line per request |
-| `internal/hub/machines` | hub | the merged machine list (`herdr machine list --json` every 60 s, `noclip.toml` profiles, and `local`); a `transport.Client` per machine; backoff from 1 s to 30 s; the embedded coordinators (`//go:embed`) |
-| `internal/hub/state` | hub | the agent registry, the `(epoch, v)` journal, `ObserveDialog`, the sightings writer, frames in memory |
-| `internal/hub/sendq` | hub | §2.6 lanes and transitions, release timers, §7 reconciliation |
-| `internal/hub/notify` | hub | §4.3 timers, presence, dedup, summaries, snooze |
-| `internal/hub/webpush` | hub | VAPID, RFC 8291, delivery, pruning |
-| `internal/hub/auth` | hub | pairing, the signature check, the revocation mutex |
-| `internal/hub/api` | hub | HTTP; Host and Origin checks; headers; WebSocket handshake; priority queue; per-viewer diffs; `send.state` publisher; presence |
-| `web/` | client | PWA source. `noclip serve --assets <dir>` serves the built `web/lit/dist` |
-
-**Dependency direction.**
-- `api` depends on `sendq`, `state`, `notify` and `auth`, which depend on `store`. `machines`
-  depends on `transport` and `coordapi`.
-- Coordinator packages never import `internal/hub/...`.
-- The hub never imports `herdrsock`. All herdr access goes through a coordinator, the local one
-  included. The `herdr machine list` CLI call is the only exception.
-
-**Tests.**
-- `sendq` runs against an in-process fake `coordapi` server.
-- `input` runs against a real herdr in an isolated `HOME`, under the herdr isolation rules in [integrations.md](integrations.md#real-agent-test-harness).
-
-## 7. Failure cases
-
-### 7.1 The hub restarts with sends in the queue
-
-1. **On start,** the hub loads every row with `state <> 'done'`:
-   - **Expiry first:** rows queued over 24 h (configurable), and held asks over 5 min, expire.
-   - **`queued` rows** rebuild the queue FIFOs in `(accepted_at, id)` order.
-   - **`accepted` rows** re-enter their run FIFOs as if new; their aims protect them.
-   - **`sending` rows** become `done/unknown` (`hub_restart`). Text sends among them are scheduled
-     for `input.verify` (§7.2).
-2. **No lane runs** until its machine's first `agents.watch` snapshot arrives, or until the machine
-   has been down for 30 s.
-   - **Agent missing from a successful snapshot:** its `accepted` and `queued` sends become
-     `refused/agent_gone`.
-   - **Machine down:** its sends wait, and expire on schedule.
-3. **Release.** `queued_completion` survives the restart, so a turn that ended while the hub was
-   down releases at once. Otherwise the 2 s timer applies. `awaitWorking` starts false.
-4. **Clients** see a new `epoch` and take an agents snapshot. `sends` resumes by `version`.
-
-### 7.2 The coordinator disconnects mid-send
-
-1. **`transport` returns `ErrDisconnected`** to the pending `input.send`. The row is already
-   `sending`.
-2. **No automatic retry.** The hub can't know how far the coordinator got. It writes `done/unknown`
-   (`coordinator_lost`) and frees the lane. The old coordinator, if it is still alive, finishes under
-   its flock, so a new coordinator's operation waits for it (§5.5).
-3. **Text sends are reconciled.** On reconnect, within 10 min, the hub calls
-   `input.verify{conv:{key, after}, sha, exclude}`.
-   - **Found:** the row moves to `delivered` with `promptId`, and `version` is bumped. The client
-     turns "No proof it went" into "✓ Sent".
-   - **Not found:** the row stays `unknown`. The client offers Check screen and Send again, which
-     uses a new rid.
-4. **Asks** stay `unknown` and spent. The agent snapshot shows whether the dialog is still open, and
-   the card shows "No proof the answer went. [Show screen]" (ux §6.4).
-5. **Keys and interrupts** stay `unknown`; the next aim check catches any change.
-6. **Queued sends** on that machine stay queued, because turn end can't be observed. They release
-   after the reconnect, or expire.
-
-### 7.3 The phone retries a send whose outcome it never saw
-
-1. **The outbox entry is resent unchanged:** same `rid`, aim and payload.
-2. **If the row exists,** the hub returns its current `send.state`, and later changes follow.
-   Nothing runs twice.
-3. **If there is no row** (the first attempt never arrived), the send runs now. Its aim is checked
-   against the current state, so a stale retry is refused, never misdelivered.
-4. **The insert is durable before any typing,** thanks to `synchronous=FULL`.
-5. **A different message under the same `rid`** gets `rid_conflict` and never runs.
-
-### 7.4 Two devices answer the same Ask
-
-1. **Both sends enter the agent's run FIFO,** which runs one at a time.
-2. **The first** passes its aim check and sends the key. Its outcome and `asks.spent_by` are
-   committed together.
-3. **The second** reaches the head and finds `spent_by` set, or finds its dialog id no longer
-   current (`ObserveDialog` closed it). It gets `refused/dialog_gone{by:"Sam's iPhone"}` with no
-   coordinator call, and `Agent.answered` tells every device.
-4. **If the first ended `refused` or `mismatch`** (no commit key was sent), the dialog stays unspent,
-   and the second runs its own aim check on the coordinator. The terminal flock keeps the two
-   coordinator operations sequential, even across processes.
-
-### 7.5 The agent pane closes while a send is queued
-
-1. **`agents.watch` emits `gone`.** A fresh snapshot without the terminal counts the same.
-2. **One transaction under the lane lock:**
-   - `accepted` and `queued` sends become `refused/agent_gone`, with `text = NULL`;
-   - the open asks close;
-   - the sighting gets `ended_at`.
-
-   A `sending` row is left alone. It waits for its coordinator reply, which will be `agent_gone` or
-   an outcome.
-3. **The device** shows "Not sent: the agent ended" with Copy and Discard; it still has the text in
-   its `sends` store. The agents stream emits `remove`.
-4. **A new session in the same pane** (a changed `conv.key`) is different: the queued text stays
-   queued. At release, the aim check refuses it with `session_changed{key}`, and the UX offers
-   "Send to the new session".
-
-## 8. Future work
-
-| Later | Why |
-|---|---|
-| Multi-select, plan feedback, permission amend notes, Codex free-text rows | different or unmeasured field/commit semantics; use Screen |
-| herdr-core backend (`error` status, `msg`, `progress`, revisions) | the current backend is herdr 0.9.5; `herdrsock` stays the seam |
-| Native output-change events | herdr doesn't implement `pane_output_changed`; replace the polling when it does |
-| Screen cursor position | `pane.read` doesn't return it |
-| `POST /v1/send` for notification action buttons (Android) | iOS has none |
-| Hub-owned read markers; full-text history search | docs/working-decisions.md, UX decisions 5 and 7 |
-| Image fetch through `conv.fetch` | `te §7` |
-| Session tickets; WebAuthn as a second factor | K2 needs neither |
-| Several hubs per device; send-log export | single operator |
