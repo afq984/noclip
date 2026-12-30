@@ -638,7 +638,7 @@ func startupBoxes(ctx context.Context, h hubServing) (used bool, off, err error)
 		return false, off, nil
 	}
 	var tcp error
-	if !h.Headless && !strings.HasPrefix(h.Cfg.Listen, "unix:") {
+	if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
 		_, _, tcp = h.boxPaths()
 		h.Cfg.Listen = "unix:" + h.Admin // the other paths still count
 	}

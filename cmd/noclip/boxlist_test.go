@@ -158,7 +158,6 @@ func TestStartupBoxesNeverUsed(t *testing.T) {
 	}{
 		{"unix socket", "", func(*hubServing) {}},
 		{"TCP", "unix: socket", func(h *hubServing) { h.Cfg.Listen = "127.0.0.1:8787" }},
-		{"headless", "", func(h *hubServing) { h.Headless, h.Cfg.Listen = true, "127.0.0.1:8787" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

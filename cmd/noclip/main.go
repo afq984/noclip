@@ -67,10 +67,6 @@ func defaults() settings {
 // The settings grammar is the TOML subset used by noclip: quoted strings, booleans,
 // positive integers, arrays of strings and machine tables, with sections and inline comments.
 func readSettings(path string, c *settings) error {
-	return readSettingsMode(path, c, nil)
-}
-
-func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 	f, e := os.Open(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
@@ -98,9 +94,6 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 				return errors.New("unsupported settings section")
 			}
 			section = strings.Trim(line, "[]")
-			if ignored != nil && section == "delays" {
-				ignored["[delays]"] = true
-			}
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
@@ -124,16 +117,6 @@ func readSettingsMode(path string, c *settings, ignored map[string]bool) error {
 			return errors.New("duplicate setting: " + k)
 		}
 		seen[k] = true
-		if ignored != nil {
-			if section == "delays" {
-				continue
-			}
-			switch k {
-			case "listen", "public_url", "tailscale_logins", "push_subject", "assets", "quick_replies", "host_agents":
-				ignored[k] = true
-				continue
-			}
-		}
 		switch k {
 		case "public_url", "push_subject", "listen", "coordinator", "assets":
 			value, e := strconv.Unquote(v)
@@ -402,9 +385,6 @@ func main() {
 	}
 	if e := run(); e != nil {
 		fmt.Fprintln(os.Stderr, e)
-		if errors.Is(e, admin.ErrHeadless) {
-			os.Exit(2)
-		}
 		os.Exit(1)
 	}
 }
@@ -417,7 +397,6 @@ func run() error {
 	}
 	socket := fs.String("admin", filepath.Join(runtime, "noclip", "admin.sock"), "admin socket")
 	config := fs.String("config", filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "noclip", "noclip.toml"), "settings file")
-	headless := fs.Bool("headless", false, "serve only the agent channel and admin socket")
 	assets := fs.String("assets", "", "PWA asset directory")
 	coord := fs.String("coord", "", "single native coordinator override")
 	arguments := os.Args[1:]
@@ -445,9 +424,6 @@ func run() error {
 		return setup(ctx)
 	}
 	if args[0] != "serve" {
-		if *headless {
-			return errors.New("--headless requires serve")
-		}
 		method := ""
 		params := map[string]string{}
 		switch {
@@ -487,38 +463,20 @@ func run() error {
 		return errors.New("unexpected arguments")
 	}
 	cfg := defaults()
-	if *headless {
-		ignored := map[string]bool{}
-		if e := readSettingsMode(*config, &cfg, ignored); e != nil {
-			return e
-		}
-		if *assets != "" {
-			ignored["assets"] = true
-		}
-		var names []string
-		for name := range ignored {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		if len(names) != 0 {
-			fmt.Fprintln(os.Stderr, "warning: headless ignores "+strings.Join(names, ", "))
-		}
-	} else {
-		if e := readSettings(*config, &cfg); e != nil {
-			return e
-		}
-		if *assets != "" {
-			cfg.Assets = *assets
-		}
-		if e := cfg.validate(); e != nil {
-			return e
-		}
+	if e := readSettings(*config, &cfg); e != nil {
+		return e
+	}
+	if *assets != "" {
+		cfg.Assets = *assets
+	}
+	if e := cfg.validate(); e != nil {
+		return e
 	}
 	if *coord != "" {
 		cfg.Coordinator = *coord
 	}
 	// Boxes are looked at before the store, the coordinators and any listener.
-	serving := hubServing{State: *dir, Admin: *socket, Config: *config, Headless: *headless, Cfg: cfg}
+	serving := hubServing{State: *dir, Admin: *socket, Config: *config, Cfg: cfg}
 	serving.Cwd, _ = os.Getwd() // box paths need both, and say so
 	serving.Exe, _ = os.Executable()
 	used, off, e := startupBoxes(ctx, serving)
@@ -531,7 +489,7 @@ func run() error {
 	}
 	registry := state.New(db)
 	// before anything changes a box
-	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents && !*headless}
+	host := &hubBoxes{db: db, off: off, hostAgents: cfg.HostAgents}
 	host.tell, host.read = tellBox(db, registry, host)
 	host.doing, host.elsewhere, host.left = registry.Doing, registry.Elsewhere, registry.Left
 	host.recalled = registry.Recalled
@@ -575,82 +533,71 @@ func run() error {
 		return e
 	}
 	channelService := channel.NewService(agentChannel, registry.All, cfg.Dev && os.Getenv("NOCLIP_TEST_FAULT") == "send.after_commit")
-	channelService.Headless = *headless
-	var approvalService *approvals.Service
-	registry.IgnoreApprovalSettings = *headless
 	manager.AgentSocket = channelService.Serve
 	manager.AgentGone = channelService.Gone
 	db.Retention = cfg.Retention
-	var web *webHub
 	unstoppable := off != nil // the app can't stop a box
-	if !*headless {
-		approvalService = approvals.New(db, registry, cfg.HoldDuration)
-		approvalService.CheckProcess = manager.ApprovalProcess
-		channelService.Approvals = approvalService
-		registry.ExactGone = approvalService.Gone
-		registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
-		manager.LinkLost = approvalService.LinkLost
-		web, e = prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService, approvalService)
-		if e != nil {
-			return e
+	approvalService := approvals.New(db, registry, cfg.HoldDuration)
+	approvalService.CheckProcess = manager.ApprovalProcess
+	channelService.Approvals = approvalService
+	registry.ExactGone = approvalService.Gone
+	registry.CheckScreen = func(ref hub.AgentRef, id string) { go manager.CheckScreen(ctx, ref, id) }
+	manager.LinkLost = approvalService.LinkLost
+	web, e := prepareWeb(ctx, cfg, *dir, db, registry, manager, files, channelService, approvalService)
+	if e != nil {
+		return e
+	}
+	defer web.close()
+	if host.runKey, e = base64.RawURLEncoding.DecodeString(web.auth.Info().HMACKey); e != nil {
+		return e
+	}
+	// With the host on, boxes that are off are refused one by one: telling
+	// the app that boxes are off would hide the host too.
+	shown := off
+	if host.usable() {
+		shown = nil
+	}
+	web.handler.Boxes = showBoxes(ctx, db, registry, shown, host.hostAgents)
+	web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
+	host.drain = web.handler.Notify.Drain
+	if off == nil {
+		web.handler.Boxes.CopyLogin = host.copyLogin(serving)
+		web.handler.Boxes.Delete = func(id string, leave bool) error {
+			m, s, err := host.ready(serving, id)
+			if err != nil {
+				return err
+			}
+			return m.Delete(id, s, leave)
 		}
-		defer web.close()
-		if host.runKey, e = base64.RawURLEncoding.DecodeString(web.auth.Info().HMACKey); e != nil {
-			return e
-		}
-		// With the host on, boxes that are off are refused one by one: telling
-		// the app that boxes are off would hide the host too.
-		shown := off
+	}
+	web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
+	web.handler.Boxes.Resume = host.resume(serving)
+	web.handler.Boxes.EndLeft = host.endLeft(serving)
+	web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
+	web.handler.Boxes.Rename, web.handler.Boxes.Commands, web.handler.Boxes.Remove = host.rename, host.commands, host.remove
+	web.handler.Boxes.Converse, web.handler.Boxes.Send, web.handler.Boxes.Cancel = host.converse, host.send, host.cancel
+	web.handler.Boxes.Changed = host.read
+	web.handler.Boxes.FileOut = host.fileOut
+	if host.hostAgents {
+		web.handler.Boxes.Files = &fileview.Pool{}
 		if host.usable() {
-			shown = nil
-		}
-		web.handler.Boxes = showBoxes(ctx, db, registry, shown, host.hostAgents)
-		web.handler.Boxes.Create, web.handler.Boxes.Power = host.create(serving), host.power(serving)
-		host.drain = web.handler.Notify.Drain
-		if off == nil {
-			web.handler.Boxes.CopyLogin = host.copyLogin(serving)
-			web.handler.Boxes.Delete = func(id string, leave bool) error {
-				m, s, err := host.ready(serving, id)
-				if err != nil {
-					return err
-				}
-				return m.Delete(id, s, leave)
+			picker := boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
+			web.handler.Boxes.Folders = picker
+			if off == nil { // the host alone has no box to mount anything into
+				web.handler.Boxes.Bind, web.handler.Boxes.Unbind = host.bind(serving, picker), host.unbind(serving)
 			}
 		}
-		web.handler.Boxes.Start, web.handler.Boxes.Stop = host.start(serving), host.stop(serving)
-		web.handler.Boxes.Resume = host.resume(serving)
-		web.handler.Boxes.EndLeft = host.endLeft(serving)
-		web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
-		web.handler.Boxes.Rename, web.handler.Boxes.Commands, web.handler.Boxes.Remove = host.rename, host.commands, host.remove
-		web.handler.Boxes.Converse, web.handler.Boxes.Send, web.handler.Boxes.Cancel = host.converse, host.send, host.cancel
-		web.handler.Boxes.Changed = host.read
-		web.handler.Boxes.FileOut = host.fileOut
-		if host.hostAgents {
-			web.handler.Boxes.Files = &fileview.Pool{}
-			if host.usable() {
-				picker := boxes.NewFolderBrowser(db, os.Getenv("HOME"), xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"), *dir)
-				web.handler.Boxes.Folders = picker
-				if off == nil { // the host alone has no box to mount anything into
-					web.handler.Boxes.Bind, web.handler.Boxes.Unbind = host.bind(serving, picker), host.unbind(serving)
-				}
-			}
-			web.handler.Boxes.Picture = host.picture
-			if computer, ok := web.handler.Local.(*history.Computer); ok {
-				computer.Mark(host.mark)
-			}
-		}
-		if host.files != nil {
-			web.handler.Boxes.Attach = &host.files.Limits
-		}
-		unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
-		host.supervise(ctx, serving)                             // once the app's list is filled
-	}
-	if *headless && host.manager != nil && off == nil {
-		if s, err := host.setups(serving); err == nil {
-			host.manager.ResumeDeletes(ctx, s)
+		web.handler.Boxes.Picture = host.picture
+		if computer, ok := web.handler.Local.(*history.Computer); ok {
+			computer.Mark(host.mark)
 		}
 	}
-	if used && unstoppable { // beside the start: a user manager that hangs mustn't delay it
+	if host.files != nil {
+		web.handler.Boxes.Attach = &host.files.Limits
+	}
+	unstoppable = unstoppable || web.handler.Boxes.Off != "" // box records that can't be listed turn boxes off too
+	host.supervise(ctx, serving)                             // once the app's list is filled
+	if used && unstoppable {                                 // beside the start: a user manager that hangs mustn't delay it
 		logCtx, stopLog := context.WithCancel(ctx)
 		var logged sync.WaitGroup
 		defer logged.Wait()
@@ -660,22 +607,12 @@ func run() error {
 	adm, e := admin.Listen(*socket, func(ctx context.Context, r admin.Request) (any, error) {
 		switch r.Method {
 		case "doctor":
-			info := map[string]any{
-				"headless": *headless, "listen": "", "tailscaleLogins": 0,
-			}
+			info := map[string]any{"hubId": web.auth.Info().HubID, "listen": web.address, "tailscaleLogins": len(cfg.TailscaleLogins)}
 			home, _ := os.UserHomeDir()
 			exe, _ := os.ReadFile("/proc/self/exe")
 			info["setup"] = readSetupStatus(ctx, home, xdg("XDG_CONFIG_HOME", ".config"), exe)
-			if web != nil {
-				info["hubId"] = web.auth.Info().HubID
-				info["listen"] = web.address
-				info["tailscaleLogins"] = len(cfg.TailscaleLogins)
-			}
 			return info, nil
 		case "pair", "devices.list", "devices.revoke", "secrets.rotate-vapid":
-			if web == nil {
-				return nil, admin.ErrHeadless
-			}
 			return web.admin(ctx, r)
 		}
 		return nil, errors.New("unknown command")
@@ -687,32 +624,24 @@ func run() error {
 	bg, stop := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	defer func() {
-		if approvalService != nil {
-			approvalService.ReleaseAgent(nil)
-		}
+		approvalService.ReleaseAgent(nil)
 		stop()
 		workers.Wait()
 	}()
 	workers.Go(func() { manager.Run(bg) })
 	workers.Go(func() { retention(bg, db, files, agentChannel) })
-	if web != nil {
-		workers.Go(func() {
-			t := time.NewTicker(500 * time.Millisecond)
-			defer t.Stop()
-			for {
-				web.handler.RefreshChat(bg)
-				select {
-				case <-bg.Done():
-					return
-				case <-t.C:
-				}
+	workers.Go(func() {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			web.handler.RefreshChat(bg)
+			select {
+			case <-bg.Done():
+				return
+			case <-t.C:
 			}
-		})
-	}
-	if web == nil {
-		<-ctx.Done()
-		return nil
-	}
+		}
+	})
 	workers.Go(func() { web.notify.Run(bg) })
 	errCh := make(chan error, 1)
 	go func() { errCh <- web.server.Serve(web.listener) }()

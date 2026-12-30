@@ -75,8 +75,6 @@ func TestBoxPaths(t *testing.T) {
 				"/h/.local/state/noclip/run/agent.sock", "/s s/a\nb", "/h/.gnupg", "/h/.cache/noclip", "/h/.local/share/noclip/box-staging")},
 		{name: "agent socket override", env: map[string]string{"XDG_RUNTIME_DIR": "/run/u", "NOCLIP_AGENT_SOCK": "/x/agent.sock"},
 			want: append(slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return strings.HasSuffix(p, "/agent.sock") }), "/x/agent.sock")},
-		{name: "headless", env: run, change: func(h *hubServing) { h.Headless = true; h.Cfg.Listen = "127.0.0.1:1" },
-			want: slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return p == "/run/u/noclip/web.sock" || p == "/srv/web" })},
 		{name: "relative paths", env: run, change: func(h *hubServing) {
 			h.Config, h.Cfg.Assets, h.Cfg.Coordinator = "conf/noclip.toml", "./web", "bin/coord"
 		}, want: append(slices.DeleteFunc(slices.Clone(defaultList), func(p string) bool { return p == "/srv/web" || strings.HasSuffix(p, "/noclip.toml") }),

@@ -30,9 +30,8 @@ import (
 // flags are applied. The hub serves with these values and protects them, so a
 // path it uses cannot be left out of a box's settings.
 type hubServing struct {
-	State, Admin, Config string // --state, --admin and --config
-	Exe, Cwd             string // the running hub's executable and working folder
-	Headless             bool
+	State, Admin, Config string   // --state, --admin and --config
+	Exe, Cwd             string   // the running hub's executable and working folder
 	Cfg                  settings // with --assets and --coord applied
 }
 
@@ -90,17 +89,15 @@ func (h hubServing) boxPaths() (state string, protect []string, err error) {
 	need("user manager environment", configHome+"/environment.d")
 	need("configuration file", h.Config)
 	socket("admin socket", h.Admin)
-	if !h.Headless {
-		if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
-			return "", nil, fmt.Errorf("boxes need the hub to listen on a unix: socket, not %q", h.Cfg.Listen)
-		}
-		path, err := unixListenPath(h.Cfg.Listen)
-		if err != nil {
-			return "", nil, err
-		}
-		need("listen socket", path)
-		add("assets folder", h.Cfg.Assets)
+	if !strings.HasPrefix(h.Cfg.Listen, "unix:") {
+		return "", nil, fmt.Errorf("boxes need the hub to listen on a unix: socket, not %q", h.Cfg.Listen)
 	}
+	path, err := unixListenPath(h.Cfg.Listen)
+	if err != nil {
+		return "", nil, err
+	}
+	need("listen socket", path)
+	add("assets folder", h.Cfg.Assets)
 	need("hub executable", h.Exe)
 	need("installed hub", home+"/.local/bin/noclip")
 	// The local coordinator is run from this cache, whatever its source.
