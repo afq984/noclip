@@ -230,8 +230,8 @@ export class HubChangesSheet extends SheetElement {
   private place() {
     const box = this.model.boxes.find((b) => b.box === this.box);
     return box && box.kind !== "host"
-      ? `Changes of box ${box.label}`
-      : "Changes on Host";
+      ? `Changes from box ${box.label}`
+      : "Changes from Host";
   }
 
   protected render() {

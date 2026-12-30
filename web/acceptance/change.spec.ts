@@ -343,7 +343,7 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   );
   // Theirs counts too: the room is of all Host has, where each revision takes 4 KiB at least.
   await expect(list.locator(".change-room")).toHaveText(
-    /^\s*Changes on Host: 1[2-9] KB of\s+100 MB\s+used\s*$/,
+    /^\s*Changes from Host: 1[2-9] KB of\s+100 MB\s+used\s*$/,
   );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();
@@ -2192,7 +2192,7 @@ test.describe("changes of another box than the one on screen", () => {
     await present(page, "host", "another", 3);
     await openList(page);
     await expect(list(page).locator(".change-room")).toHaveText(
-      /^\s*Changes of box agent-working: 4 KB of\s+100 MB\s+used\s*$/,
+      /^\s*Changes from box agent-working: 4 KB of\s+100 MB\s+used\s*$/,
     );
   });
 
