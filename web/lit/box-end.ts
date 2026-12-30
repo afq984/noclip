@@ -7,7 +7,7 @@ import { messagesWait } from "./agent-stop.ts";
 import { beforeSendResumes, boxOf } from "./boxes.ts";
 import { reportOf } from "./harness.ts";
 import { startTakesFiles } from "./box-files.ts";
-import { copiesLogins, neverCopied } from "./box-login.ts";
+import { copiesLogins } from "./box-login.ts";
 import type { HubStore } from "./model.ts";
 import { canStartAgents } from "./new-agent.ts";
 import { stepIcon } from "./icons.ts";
@@ -238,7 +238,7 @@ export function loginNotice(model: HubStore) {
                 }),
               )}
           >
-            ${neverCopied(model, box, a.kind) ? "Copy login…" : "Copy login again…"}
+            ${copied ? "Copy login again…" : "Copy login…"}
           </button>`
         : nothing
     }
