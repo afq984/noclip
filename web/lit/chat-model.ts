@@ -7,12 +7,7 @@ import type {
   ChatSlot,
   ChatWindow,
 } from "../shared/chat.ts";
-import type {
-  Agent,
-  ClientMessage,
-  HubMessage,
-  Page,
-} from "../shared/protocol.ts";
+import type { Agent, HubMessage, Page } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { transcriptRange, type HubStore } from "./model.ts";
 import { notSent } from "./storage.ts";
@@ -340,17 +335,7 @@ export class ChatModel {
       if (resolve) {
         this.requests.delete(m.re);
         resolve(m);
-        if (
-          m.t === "err" ||
-          m.t === "ok" ||
-          m.t === "blob.ready" ||
-          m.t === "file.content" ||
-          m.t === "file.ticket" ||
-          m.t === "change.content" ||
-          m.t === "change.listed" ||
-          m.t === "elsewhere.words"
-        )
-          return true;
+        if (m.t === "err" || m.t === "ok" || m.t === "blob.ready") return true;
       }
     }
     switch (m.t) {
@@ -400,31 +385,14 @@ export class ChatModel {
     this.rows.set(map);
   }
   request(
-    message:
-      | (ChatRequest & { id: string })
-      | Extract<
-          ClientMessage,
-          {
-            t:
-              | "elsewhere.fetch"
-              | "elsewhere.dismiss"
-              | "change.open"
-              | "change.list"
-              | "change.delete";
-          }
-        >,
-    /** A file is large, and a slow link may take long to bring it: its reply is waited for as
-     * long as the connection lives. */
-    patient = false,
+    message: ChatRequest & { id: string },
   ): Promise<RequestReply | undefined> {
     if (!this.host.online) return Promise.resolve(undefined);
     return new Promise((resolve) => {
-      const timeout = patient
-        ? undefined
-        : setTimeout(() => {
-            this.requests.delete(message.id);
-            resolve(undefined);
-          }, 10_000);
+      const timeout = setTimeout(() => {
+        this.requests.delete(message.id);
+        resolve(undefined);
+      }, 10_000);
       this.requests.set(message.id, (reply) => {
         clearTimeout(timeout);
         resolve(reply);

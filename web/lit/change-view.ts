@@ -480,10 +480,13 @@ export class HubChangeView extends SignalWatcher(LitElement) {
     // An older hub isn't asked for a box's, which it doesn't do: a kept link or entry may name one.
     if (this.model.online && !takesChanges(this.model, box))
       return Promise.resolve({ t: "err" as const, code: "not_supported" });
-    return this.model.chat.request(
-      { t: "change.open", id: this.model.id(), box, change, revision },
-      true,
-    );
+    return this.model.askRequest({
+      t: "change.open",
+      id: this.model.id(),
+      box,
+      change,
+      revision,
+    });
   }
 
   /** The hub has said which revision is the newest. The first time for this change, that one

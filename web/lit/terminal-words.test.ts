@@ -56,18 +56,16 @@ function store(said: () => string) {
     get agents() {
       return [agent()];
     },
-    chat: {
-      request: async (q: { t: string; said: string }) => {
-        if (q.t === "elsewhere.dismiss") {
-          dismissed.push(q.said);
-          return { t: "ok" };
-        }
-        return {
-          t: "elsewhere.words",
-          said: q.said,
-          words: [{ by: "user", text: q.said }],
-        };
-      },
+    askRequest: async (q: { t: string; said: string }) => {
+      if (q.t === "elsewhere.dismiss") {
+        dismissed.push(q.said);
+        return { t: "ok" };
+      }
+      return {
+        t: "elsewhere.words",
+        said: q.said,
+        words: [{ by: "user", text: q.said }],
+      };
     },
   } as unknown as HubStore;
   return {

@@ -188,17 +188,14 @@ export class HubPicture extends SignalWatcher(LitElement) {
       this.model.online;
     let answer: Opened | undefined;
     for (let tries = 0; still(); tries++) {
-      const reply = await this.model.chat.request(
-        {
-          t: "file.open",
-          id: this.model.id(),
-          m: machine,
-          path: this.link.path,
-          // A file that's no picture is shown as its name: its text isn't wanted.
-          fetch: true,
-        },
-        true,
-      );
+      const reply = await this.model.askRequest({
+        t: "file.open",
+        id: this.model.id(),
+        m: machine,
+        path: this.link.path,
+        // A file that's no picture is shown as its name: its text isn't wanted.
+        fetch: true,
+      });
       // No reply: the connection is gone, and it's asked again when it's back.
       if (!reply) break;
       answer =

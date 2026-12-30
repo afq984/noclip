@@ -440,10 +440,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     this.failed = false;
     this.awaitAnswer();
     const generation = this.generation;
-    const response = await this.model.chat.request(
-      { t: "file.open", id: this.model.id(), m: machine, path, fetch: true },
-      true,
-    );
+    const response = await this.model.askRequest({
+      t: "file.open",
+      id: this.model.id(),
+      m: machine,
+      path,
+      fetch: true,
+    });
     if (
       !this.isConnected ||
       this.selection !== selection ||
@@ -494,10 +497,13 @@ export class HubFileView extends SignalWatcher(LitElement) {
     const given = () => this.reloading !== reloading;
     const { machine, path } = selection.link;
     const started = performance.now();
-    const response = await this.model.chat.request(
-      { t: "file.open", id: this.model.id(), m: machine, path, fetch: true },
-      true,
-    );
+    const response = await this.model.askRequest({
+      t: "file.open",
+      id: this.model.id(),
+      m: machine,
+      path,
+      fetch: true,
+    });
     if (given()) return;
     let result: Opened | undefined =
       response?.t === "file.content" ? response : undefined;
@@ -788,7 +794,7 @@ export class HubFileView extends SignalWatcher(LitElement) {
       this.result.file.kind === "image"
         ? new URL(this.result.download, location.href).searchParams.get("v")
         : null;
-    const reply = await this.model.chat.request({
+    const reply = await this.model.askRequest({
       t: "file.ticket",
       ...(v ? { v } : {}),
       id: this.model.id(),

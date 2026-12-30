@@ -826,6 +826,7 @@ export class HubStore extends HubState {
     this.boxFiles.stop();
     this.stopScreen();
     this.stopPeerChat();
+    this.disconnectReads();
     this.chat.disconnect();
     this.push.dispose();
     for (const fn of this.cleanup) fn();
@@ -954,6 +955,7 @@ export class HubStore extends HubState {
           this.tasks.offline();
           this.before.set(undefined);
           this.stopPeerChat();
+          this.disconnectReads();
           this.chat.disconnect();
         }
       }),
@@ -1131,7 +1133,17 @@ export class HubStore extends HubState {
         if (n.tag.startsWith("agent:" + machine + ":")) n.close();
     } catch {}
   }
-  private askReplies = new Map<string, (m?: HubMessage) => void>();
+  private askReplies = new Map<
+    string,
+    { finish: (m?: HubMessage) => void; connectionBound: boolean }
+  >();
+  private disconnectReads() {
+    for (const [id, reply] of this.askReplies) {
+      if (!reply.connectionBound) continue;
+      this.askReplies.delete(id);
+      reply.finish();
+    }
+  }
   askRequest(message: ClientMessage & { id: string }) {
     return new Promise<HubMessage | undefined>((resolve) => {
       if (!this.online) {
@@ -1148,13 +1160,23 @@ export class HubStore extends HubState {
         message.t === "agent.endLeft"
           ? 35_000
           : 10_000;
-      const timeout = setTimeout(() => {
-        this.askReplies.delete(message.id);
-        resolve(undefined);
-      }, wait);
-      this.askReplies.set(message.id, (response) => {
-        clearTimeout(timeout);
-        resolve(response);
+      // Large files and diffs can take as long as the connection lasts.
+      const patient = message.t === "file.open" || message.t === "change.open";
+      const timeout = patient
+        ? undefined
+        : setTimeout(() => {
+            this.askReplies.delete(message.id);
+            resolve(undefined);
+          }, wait);
+      this.askReplies.set(message.id, {
+        connectionBound:
+          message.t.startsWith("file.") ||
+          message.t.startsWith("change.") ||
+          message.t.startsWith("elsewhere."),
+        finish: (response) => {
+          clearTimeout(timeout);
+          resolve(response);
+        },
       });
       try {
         this.send(message);
@@ -1176,10 +1198,10 @@ export class HubStore extends HubState {
   private receiveMessage(m: HubMessage) {
     if (this.chat.receive(m)) return;
     if ("re" in m && m.re) {
-      const finish = this.askReplies.get(m.re);
-      if (finish) {
+      const reply = this.askReplies.get(m.re);
+      if (reply) {
         this.askReplies.delete(m.re);
-        finish(m);
+        reply.finish(m);
         return;
       }
     }
@@ -2202,6 +2224,7 @@ export class HubStore extends HubState {
     this.agentsCursor = undefined;
     this.sendsSince = 0;
     this.device = undefined;
+    this.disconnectReads();
     this.chat.reset();
     this.drafts = {};
     this.held.clear();

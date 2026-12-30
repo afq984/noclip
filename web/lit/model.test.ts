@@ -1944,6 +1944,28 @@ test("a press shows until the box is listed differently, past an ok", async () =
   }
 });
 
+test("a file still loading when the connection goes away gets no reply", async (t) => {
+  const hub = new MockHub(fixtures);
+  const model = new HubStore();
+  t.after(() => model.dispose());
+  await model.start(new Session(hub.transport(), mockAuth, model.resume));
+  await settle();
+  model.send = () => {};
+  const file = model.askRequest({
+    t: "file.open",
+    id: model.id(),
+    m: "box:host",
+    path: "/file",
+    fetch: true,
+  });
+  hub.online(false);
+  await settle();
+  assert.equal(
+    await Promise.race([file, Promise.resolve("pending")]),
+    undefined,
+  );
+});
+
 test("a request that can't be sent counts as unanswered", async (t) => {
   const hub = new MockHub(fixtures);
   const model = new HubStore();

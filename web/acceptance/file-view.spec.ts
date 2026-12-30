@@ -340,9 +340,8 @@ test("a detached file view discards the open response and its ticket", async ({
         "/v1/file?t=detached",
       );
       const view = document.querySelector<HubFileView>("hub-file-view")!;
-      const chat = view.model.chat;
-      const request = chat.request.bind(chat);
-      chat.request = async (message) => {
+      const request = view.model.askRequest.bind(view.model);
+      view.model.askRequest = async (message) => {
         const response = await request(message);
         if (message.t === "file.open" && message.path === path) {
           view.remove();
@@ -391,10 +390,9 @@ test("file ticket renewal backs off and resumes when the page becomes visible", 
         120_000,
       );
       const view = document.querySelector<HubFileView>("hub-file-view")!;
-      const chat = view.model.chat;
-      const request = chat.request.bind(chat);
+      const request = view.model.askRequest.bind(view.model);
       let calls = 0;
-      chat.request = async (message) => {
+      view.model.askRequest = async (message) => {
         if (message.t === "file.ticket" && message.path === path) {
           document.body.dataset.ticketCalls = String(++calls);
           if (document.hidden || calls < 6) return undefined;

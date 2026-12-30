@@ -43,7 +43,7 @@ export class HubChangesSheet extends SheetElement {
     if (this.loading) return;
     this.loading = true;
     this.told = this.model.goneElsewhere;
-    const reply = await this.model.chat.request({
+    const reply = await this.model.askRequest({
       t: "change.list",
       id: this.model.id(),
       box: this.box,
@@ -72,7 +72,7 @@ export class HubChangesSheet extends SheetElement {
   private async deleteChange({ change }: ChangeSummary) {
     this.deleting = true;
     this.failed = "";
-    const reply = await this.model.chat.request({
+    const reply = await this.model.askRequest({
       t: "change.delete",
       id: this.model.id(),
       box: this.box,
