@@ -13,7 +13,7 @@ Match a result to that UUID before closing the turn. An RPC error fails the turn
 Results preserve the exact stop reason. `end_turn` reports completed, `cancelled`
 reports interrupted, and `max_tokens`, `max_turn_requests` and `refusal` report failed.
 A turn that an error stopped also has `end_turn`, and says the error only as its last
-message, which starts with `⚠ agent executor error: `: it reports failed, with those words.
+message, in one chunk of the form `\n⚠ …\n`: it reports failed, with those words.
 An unfamiliar reason suspends dispatch.
 EOF leaves an unanswered prompt unresolved.
 `ask_question` ends the turn, and the next prompt is the answer, whatever it says.

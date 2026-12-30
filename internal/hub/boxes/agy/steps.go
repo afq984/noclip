@@ -171,7 +171,11 @@ func (r record) decode(running bool) step {
 		}
 		s.Writing = s.active
 	case 17:
-		text := p.text(24, 3, 2)
+		// The first is for people, where Antigravity has words for the error. It says the same live.
+		text := p.text(24, 3, 1)
+		if text == "" || text == "Agent execution terminated due to error." {
+			text = p.text(24, 3, 2)
+		}
 		if text == "" {
 			return bad("damaged-row")
 		}
