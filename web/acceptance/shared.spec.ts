@@ -1,5 +1,7 @@
 import { test, expect } from "../shared/browser-test.ts";
 import claude from "../shared/fixtures/claude.json" with { type: "json" };
+import codex from "../shared/fixtures/codex.json" with { type: "json" };
+import fetches from "../shared/fixtures/fetch.json" with { type: "json" };
 import hostile from "../shared/fixtures/hostile.json" with { type: "json" };
 
 test("a task notification is a collapsed Background task step", async ({
@@ -70,8 +72,11 @@ test("hostile agent markup stays text and cannot create executable elements", as
 test("Show more fetches clipped output and updates its event immediately", async ({
   page,
 }) => {
-  await page.goto("/a/devbox/codex?mock=1");
-  const event = page.locator('[data-event-id="308:0"]');
+  await page.route("**/fixtures/claude.json", (route) =>
+    route.fulfill({ json: { ...claude, events: codex.events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  const event = page.locator('[data-event-id="u-308:0"]');
   await expect(event).toBeAttached();
   const folded = event.locator(
     "xpath=ancestor::details[contains(@class,'folded-steps')]",
@@ -79,6 +84,11 @@ test("Show more fetches clipped output and updates its event immediately", async
   if (await folded.count()) await folded.locator(":scope > summary").click();
   const call = event.locator("xpath=ancestor::hub-event[2]");
   if (await call.count()) await call.getByTestId("tool-toggle").click();
+  await page.evaluate((entries) => {
+    for (const [handle, { text }] of Object.entries(entries)) {
+      window.__mockHub!.setFetch(handle, "claude/a-2-idle", text);
+    }
+  }, fetches);
   await event.getByRole("button", { name: "Show more" }).click();
   await expect(event).toContainText("duplicate output\nsecond block");
   await expect(event.getByRole("button", { name: "Show more" })).toHaveCount(0);

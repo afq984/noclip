@@ -1159,3 +1159,165 @@ for (const size of sizes) {
     );
   });
 }
+
+test("tool-group tally uses ordered nonzero kinds, plural forms, chevron and failure count", async ({
+  page,
+}) => {
+  const tools = [
+    "exec",
+    "exec",
+    "edit",
+    "read",
+    "search",
+    "search",
+    "fetch",
+    "delete",
+    "move",
+    "task",
+    "plan",
+    "other",
+  ] as const;
+  const events: TranscriptEvent[] = tools.map((tool, i) => ({
+    kind: "call",
+    id: `${i}:0`,
+    callId: `call-${i}`,
+    tool,
+    name: tool,
+    title: tool,
+  }));
+  events.push(
+    { kind: "thinking", id: "20:0", text: "one" },
+    { kind: "thinking", id: "21:0", text: "two" },
+  );
+  events.push(
+    {
+      kind: "result",
+      id: "22:0",
+      callId: "call-0",
+      status: "error",
+      exit: 1,
+      lines: 1,
+      text: "failed",
+    },
+    {
+      kind: "result",
+      id: "23:0",
+      callId: "call-1",
+      status: "error",
+      exit: 1,
+      lines: 1,
+      text: "failed",
+    },
+  );
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  const summary = page.locator("summary.step--summary");
+  await expect(summary.locator(".tool")).toHaveText("14 steps");
+  await expect(summary.locator(".target")).toHaveText(
+    "2 commands, 1 edit, 1 read, 2 searches, 1 fetch, 1 delete, 1 move, 1 subagent, 2 others, 2 thoughts",
+  );
+  // Once, whole at any width, and quiet: a failed step is red on its own row.
+  await expect(summary.locator(".chip")).toHaveText("2 failed");
+  await expect(summary.locator(".chip--danger")).toHaveCount(0);
+  await summary.click();
+  await expect(summary).toHaveCSS("border-bottom-width", "0px");
+  expect(
+    await summary
+      .locator(".chev")
+      .evaluate((e) => getComputedStyle(e).transform),
+  ).not.toBe("none");
+  // Each row has a picture of its kind in the colour of its words, and its arrow at the end.
+  const rows = page.locator(".folded-steps .step");
+  await expect(rows).toHaveCount(15);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rows.last().locator(".chev")).toBeVisible();
+  const looks = await rows.evaluateAll((all) =>
+    all.map((row) => {
+      const picture = row.querySelector(".step-icon svg")!;
+      const arrow = row.querySelector(".chev")!.getBoundingClientRect();
+      return {
+        size: picture.getBoundingClientRect().width,
+        colour: getComputedStyle(picture).color === getComputedStyle(row).color,
+        // Turned or not, it's as far from the end.
+        end: Math.round(
+          row.getBoundingClientRect().right - (arrow.left + arrow.right) / 2,
+        ),
+        last: row.lastElementChild!.classList.contains("chev"),
+      };
+    }),
+  );
+  for (const look of looks)
+    expect(look).toEqual({ size: 16, colour: true, end: 15, last: true });
+  const count = summary.locator(".chip");
+  await expect(count).toBeInViewport({ ratio: 1 });
+  expect(await count.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+});
+
+/** Turns on "Show unsupported records" in Settings, and comes back. */
+async function showRecords(page: Page) {
+  const here = page.url();
+  await page.evaluate(() => {
+    const { hub } = document.querySelector("hub-app") as unknown as {
+      hub: { navigate(route: string): void };
+    };
+    hub.navigate("/settings");
+  });
+  await page
+    .getByRole("checkbox", { name: "Show unsupported records" })
+    .check();
+  await page.goBack();
+  await expect(page).toHaveURL(here);
+}
+
+test("system and orphan-result disclosures use step rows", async ({ page }) => {
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({
+      json: {
+        ...claude,
+        events: [
+          {
+            id: "0:0",
+            kind: "notice",
+            code: "background",
+            text: "background output",
+          },
+          {
+            id: "1:0",
+            kind: "result",
+            callId: "missing",
+            status: "ok",
+            lines: 1,
+            text: "orphan output",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  await expect(
+    page.locator("summary.step").filter({ hasText: "Background task" }),
+  ).toBeVisible();
+  // A result whose call isn't loaded is left out until ⋯ asks for it.
+  const orphan = page.locator("summary.step").filter({ hasText: "Result" });
+  await expect(orphan).toHaveCount(0);
+  await showRecords(page);
+  await orphan.click();
+  await expect(page.getByText("orphan output")).toBeVisible();
+});
+
+test("an oversized record is a plain system note", async ({ page }) => {
+  const events: TranscriptEvent[] = [
+    { id: "0:0", kind: "notice", code: "row-too-large", text: "" },
+  ];
+  await page.route("**/fixtures/claude.json", (r) =>
+    r.fulfill({ json: { ...claude, events } }),
+  );
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
+  await expect(page.locator("p.system-note")).toHaveText(
+    "Record too large to show",
+  );
+  await expect(page.locator("p.system-note")).toBeVisible();
+  await expect(page.locator("summary.step, .step.tool-toggle")).toHaveCount(0);
+});
