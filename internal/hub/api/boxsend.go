@@ -140,6 +140,9 @@ func (x *connection) saveBoxSend(ctx context.Context, id string, q boxes.Send) {
 // is answered. The app sends it again by itself only where that can help.
 func (s *Server) sendNotResumed(q boxes.Send, err error) map[string]any {
 	out := s.resumed(boxes.AgentResume{Box: q.Box, Agent: q.Agent}, "", err)
+	if _, ok := errors.AsType[boxes.LoggedOut](err); ok {
+		return out // which only the user can change
+	}
 	detail, _ := out["detail"].(map[string]string)
 	if code := out["code"]; code == "outcome_unknown" ||
 		code == "box_unavailable" && (detail["reason"] == "recovering" || detail["reason"] == "starting") {

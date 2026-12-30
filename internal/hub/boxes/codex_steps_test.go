@@ -425,6 +425,15 @@ func TestCodexInBox(t *testing.T) {
 	if d := f.ended(t, id, a.Agent); !d.Resume {
 		t.Errorf("can't go on: %+v", d)
 	}
+	// Without a login a message resumes nothing, and isn't kept.
+	login := filepath.Join(f.s.Home, ".codex/auth.json")
+	check(t, os.Rename(login, login+".away"))
+	_, err = f.m.Send(t.Context(), Send{Device: "dev_phone", RID: testRID(2), Box: id, Agent: a.Agent, Run: a.Run, Kind: "text", Text: "And now?",
+		Resume: func(ctx context.Context, q AgentResume) (string, error) { return f.m.ResumeAgent(ctx, f.s, q) }}, 1<<10, 8)
+	if _, ok := errors.AsType[LoggedOut](err); !ok || f.driverOf(t, id, a.Agent).Run != a.Run || f.appSays(t, "dev_phone")[testRID(2)].State != "" {
+		t.Errorf("without a login a message is answered with %v", err)
+	}
+	check(t, os.Rename(login+".away", login))
 	if _, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again", Box: id, Agent: a.Agent, Run: a.Run}); err != nil {
 		t.Fatal(err)
 	}

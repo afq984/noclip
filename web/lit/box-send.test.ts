@@ -15,6 +15,7 @@ import type {
 } from "../shared/protocol.ts";
 import { runOver, type SavedBoxSends } from "./box-send.ts";
 import { copied } from "./box-copies.ts";
+import { resumeRefused } from "./box-resume.ts";
 import { HubStore } from "./model.ts";
 import { boxHold, boxNote, conversationBoxNote } from "./boxes.ts";
 import { composerLine, resumeOffered } from "./composer-line.ts";
@@ -1195,6 +1196,25 @@ for (const [failure, why] of [
     assert.notEqual(listed(hub), before);
     assert.equal(hub.inspect().sends.length, 1);
   });
+
+test("a resume refused for want of a login leaves the message unsent, in the hub's words", async (t) => {
+  const { model } = await run(t, boxHub("ended"));
+  const msg = "box work has no Codex login. Copy it in the box's ⋯.";
+  assert.equal(
+    resumeRefused(
+      model,
+      { box: "b-scenario", agent: "a-scenario" },
+      {
+        t: "err",
+        re: "1",
+        code: "box_unavailable",
+        msg,
+        detail: { reason: "recovering" },
+      },
+    ),
+    `Not sent: ${msg}`,
+  );
+});
 
 test("after an incomplete check only Send anyway resumes", async (t) => {
   const hub = boxHub("ended");

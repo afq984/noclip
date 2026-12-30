@@ -579,6 +579,7 @@ func TestBoxSendResumes(t *testing.T) {
 		{boxes.ErrUnknown, `{"code":"outcome_unknown","retry":true,"t":"err"}`},
 		// The box is running and takes no work: it's recovering.
 		{boxes.ErrNotOpen, `{"code":"box_unavailable","detail":{"reason":"recovering"},"retry":true,"t":"err"}`},
+		{boxes.LoggedOut{Box: "work", Harness: "codex"}, `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
 	} {
 		fails = boxes.ResumeRefused{Err: e.err}
 		if got := ask(nil); got != e.want {
