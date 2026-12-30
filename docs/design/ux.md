@@ -93,6 +93,8 @@ Alt+↑/↓ moves between rows, Alt+N jumps to the next agent needing you.
 
 ### 4.2 Conversation
 
+On a phone, the back arrow counts the other agents in Needs you. The title stays in place when the count changes. On a subagent’s page the count includes its parent.
+
 When a box stops, show how much of the conversation this device has. Date the copy from the last page of the newest messages or live update. Reading earlier messages does not change that date. If only the messages are dated, say how far the copy goes. Warn that later messages may be missing. With no copy, say so and point to Start box below.
 
 Read what the agent did and reply in the same place. The current question appears above the field.

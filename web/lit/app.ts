@@ -1266,14 +1266,17 @@ export class HubApp extends SignalWatcher(LitElement) {
     const m = this.hub,
       sub = subagentOf(m),
       beside = this.beside,
-      shown = m.agent && identity(m.agent),
-      needs = beside
-        ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a)).length
-        : 0;
+      label = sub && !beside ? "Close subagent" : "Back to Agents",
+      shown = !sub && m.agent && identity(m.agent),
+      needs =
+        !this.width.matches || beside
+          ? m.agents.filter((a) => identity(a) !== shown && needsYou(m, a))
+              .length
+          : 0;
     return html`<button
       data-testid="back-agents"
       class="icon-btn back"
-      aria-label=${beside ? `Back to Agents${needs ? `, ${needWords(needs, shown ? "other " : "")}` : ""}` : sub ? "Close subagent" : "Back to Agents"}
+      aria-label=${needs ? `${label}, ${needWords(needs, shown ? "other " : "")}` : label}
       @click=${() => (beside ? m.closeOver() : sub ? this.leavePage() : this.navigate("/"))}
     >
       ${icon("back")}${needs ? html`<span class="back-count">${needs}</span>` : nothing}

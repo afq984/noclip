@@ -7727,3 +7727,17 @@ hub-mount-picker {
 .file-folder:hover {
   color: var(--text);
 }
+/* Keep the title in place when a count appears or gains a digit. */
+@media (width < 900px) {
+  .conv-header .back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    width: 48px;
+    padding: 0;
+  }
+  .conv-header .back-count {
+    padding-inline: 4px;
+    text-align: center;
+  }
+}
