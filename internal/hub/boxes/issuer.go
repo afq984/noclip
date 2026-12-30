@@ -107,12 +107,12 @@ func (r *router) admitTurn(ctx context.Context, slot *inputSlot, ticket *input, 
 	}
 }
 
-// prepare resolves only a fresh proposal and builds its command. It must
-// not issue a helper, which needs this same slot. A nil error returns a
-// durable record. Its outcome, including pending on retry, describes the job.
 // atStartSaved is where a test holds a start that is saved and not yet asked of the box.
 var atStartSaved = func(startIntent) {}
 
+// prepare resolves only a fresh proposal and builds its command. It must
+// not issue a helper, which needs this same slot. A nil error returns a
+// durable record. Its outcome, including pending on retry, describes the job.
 func (r *router) issueStart(ctx context.Context, intent startIntent, prepare func(*start) (client.Command, error)) (start, error) {
 	db := records{r.local.db}
 	var saved start

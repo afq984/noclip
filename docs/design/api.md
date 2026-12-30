@@ -1344,7 +1344,8 @@ first state on. The app hides its own copy once the conversation shows an event 
   resumes the agent from that run and holds the message for the new one, in one request: the `rid` is the resume's key,
   so a repeat finds what was done. A message that comes later with the same ended `run` is held for the run that was
   resumed from it, however the resume was asked, while that is the agent's last; after another one it is `run_changed`.
-  Of a run that hasn't ended, `resume` says nothing. The reply's `box.send.state` has `run`, the one that holds the
+  Of a run that hasn't ended, `resume` says nothing. The app sets it at the tap, only for an agent that was stopped
+  then, and keeps it with the message: one tapped while the agent ran mustn't revive it after a later Stop. The reply's `box.send.state` has `run`, the one that holds the
   message, also on a repeat; one refused at once has none. A refused resume is answered with an `err` as
   `agent.resume` answers it, and nothing is saved. It has `retry: true` only while the box is recovering or starting,
   or the hub can't tell whether the run is saved. Nothing is resumed for a message held over 30 minutes or too large.
