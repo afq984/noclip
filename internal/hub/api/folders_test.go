@@ -96,7 +96,11 @@ func TestBoxFolderRequests(t *testing.T) {
 	f := newAPI(t)
 	var listed folder.Query
 	var answer error
+	var stop func()
 	f.s.Boxes = &Boxes{ListFolder: func(_ context.Context, id string, q folder.Query) (folder.Page, error) {
+		if stop != nil {
+			stop()
+		}
 		listed = q
 		return folder.Page{Folder: "~", Rows: []folder.Row{{Name: "a"}}}, answer
 	}}
@@ -133,12 +137,15 @@ func TestBoxFolderRequests(t *testing.T) {
 			t.Fatal(err, got)
 		}
 	}
-	b.Phase, answer = "stopped", nil
-	f.s.State.Box(b)
-	for {
-		if got := ask("folder.list", b.Box); strings.Contains(got, `"reason":"stopped"`) {
-			break
-		} else if !strings.Contains(got, `"t":"state`) {
+	answer = errors.New("connection reset")
+	stop = func() { stopped := b; stopped.Phase = "stopped"; f.s.State.Box(stopped) }
+	// Both the interrupted listing and a later request report the stop.
+	for range 2 {
+		got := ask("folder.list", b.Box)
+		for strings.Contains(got, `"t":"state`) {
+			got = string(raw(read(t, c)))
+		}
+		if !strings.Contains(got, `"reason":"stopped"`) {
 			t.Fatal(got)
 		}
 	}

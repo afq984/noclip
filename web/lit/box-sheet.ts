@@ -20,7 +20,6 @@ import {
   copiesLogins,
   harnessName,
   loginTrouble,
-  neverCopied,
   rereads,
 } from "./box-login.ts";
 import { boxWarnings } from "../shared/box-status.ts";
@@ -462,11 +461,9 @@ export class HubBoxSheet extends SheetElement {
     );
     // The title covers every harness while none is ticked.
     const named = ticked.length ? ticked : kinds;
-    // The box never got any of these.
-    const first = named.every((kind) => neverCopied(m, box, kind));
-    const title = first
-      ? `Copy login${named.length > 1 ? "s" : ""} into box ${box.label}?`
-      : `Copy login${many ? "s" : ""} into box ${box.label} again?`;
+    // Only a recorded success tells us a copy has happened, including after a reload.
+    const repeat = named.every((kind) => box.loginCopied?.[kind]);
+    const title = `Copy login${named.length > 1 ? "s" : ""} into box ${box.label}${repeat ? " again" : ""}?`;
     const leave = () => {
       m.boxLogins.clear(box.box);
       this.close();
@@ -513,7 +510,7 @@ export class HubBoxSheet extends SheetElement {
           ${ticked.length ? boxWarnings.create(names(ticked), others) : boxWarnings.choose(others)}
         </p>
         <p>
-          ${first ? "" : many ? "They replace those in the box." : "It replaces the one in the box."}
+          ${named.length > 1 ? "They replace those in the box, if there are any." : "It replaces the one in the box, if there is one."}
           ${ticked.length ? `This helps only if ${new Intl.ListFormat("en").format(names(ticked))} still ${ticked.length > 1 ? "work" : "works"} on Host.` : "Only copy logins that still work on Host."}
         </p>
         ${
@@ -584,6 +581,7 @@ export class HubBoxSheet extends SheetElement {
       : nothing;
     // Off, with why, for a box that isn't running.
     const off = offer?.press === "start";
+    const repeat = box.harnesses.every((kind) => box.loginCopied?.[kind]);
     const copyRow = copiesLogins(m, box)
       ? html`<button
             type="button"
@@ -599,7 +597,7 @@ export class HubBoxSheet extends SheetElement {
               )?.focus();
             }}
           >
-            ${icon("copy")}${box.harnesses.length > 1 ? "Copy logins again…" : "Copy login again…"}
+            ${icon("copy")}${`Copy login${box.harnesses.length > 1 ? "s" : ""}${repeat ? " again" : ""}…`}
           </button>
           ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
       : nothing;

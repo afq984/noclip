@@ -65,6 +65,9 @@ test("the box's sheet copies its login, and closing it doesn't end the copy", as
   page,
 }) => {
   await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { loginCopied: { claude: 456 } }),
+  );
   await actions(page);
   await sheet(page).getByRole("button", { name: "Copy login again…" }).click();
   await expect(sheet(page)).toContainText("Copy login into box work again?");
@@ -72,7 +75,7 @@ test("the box's sheet copies its login, and closing it doesn't end the copy", as
     "Your Claude Code login is copied in. Your agents on Host may get logged out.",
   );
   await expect(sheet(page)).toContainText(
-    "It replaces the one in the box. This helps only if Claude Code still works on Host.",
+    "It replaces the one in the box, if there is one. This helps only if Claude Code still works on Host.",
   );
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(0);
   expect(await page.evaluate(() => window.__copies.length)).toBe(0);
@@ -105,7 +108,7 @@ test("what didn't work is said, also under the box, and is tried again alone", a
 }) => {
   await open(page, ["claude", "codex"]);
   await actions(page);
-  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
   // The user picks which: until then there's nothing to copy.
   await expect(
@@ -144,14 +147,14 @@ test("what didn't work is said, also under the box, and is tried again alone", a
     "Can't tell if the Codex login was copied.",
   );
   await page.getByRole("button", { name: "Box work actions" }).click();
-  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   await sheet(page).getByRole("button", { name: "Try again" }).press("Enter");
   expect(await page.evaluate(() => window.__copies.at(-1)!.harnesses)).toEqual([
     "codex",
   ]);
   for (const [result, words] of [
     ["none", "No Codex login to copy. Log in to Codex on Host first."],
-    ["failed", "Couldn't copy the Codex login. The box still has the old one."],
+    ["failed", "Couldn't copy the Codex login."],
   ] as const) {
     await answer(page, { codex: result });
     await expect(sheet(page)).toContainText(words);
@@ -167,7 +170,7 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   ).toHaveCount(0);
   await sheet(page).getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Box work actions" }).click();
-  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   for (const name of ["Claude Code", "Codex"])
     await sheet(page).getByRole("checkbox", { name }).check();
   await sheet(page)
@@ -186,7 +189,7 @@ test("what didn't work is said, also under the box, and is tried again alone", a
     );
   await expect(page.getByTestId("box-group").getByText(restart)).toHaveCount(0);
   await page.getByRole("button", { name: "Box work actions" }).click();
-  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
 });
 
@@ -203,7 +206,7 @@ test("a rejected login is copied from its conversation, and only that one", asyn
   const line = page.getByTestId("login-rejected");
   const copied = "If you just copied it, stop the agent and send a message.";
   await expect(line).not.toContainText(copied);
-  await line.getByRole("button", { name: "Copy login again…" }).click();
+  await line.getByRole("button", { name: "Copy login…" }).click();
   await expect(sheet(page).getByRole("checkbox")).toHaveCount(2);
   await expect(
     sheet(page).getByRole("checkbox", { name: "Claude Code" }),
@@ -287,7 +290,7 @@ test("a stopped box offers it switched off", async ({ page }) => {
   );
   await actions(page);
   await expect(
-    sheet(page).getByRole("button", { name: "Copy login again…" }),
+    sheet(page).getByRole("button", { name: "Copy login…" }),
   ).toBeDisabled();
   await expect(sheet(page)).toContainText("Start the box to copy logins.");
 });
@@ -374,22 +377,31 @@ test("what came of an added harness's first login is said under the box", async 
   await expect(group).toContainText("Couldn't copy the Codex login.");
   await expect(group).not.toContainText("still has the old one");
   await expect(group).not.toContainText("No Codex login to copy.");
-  // Copied by itself, it replaces nothing and isn't "again".
+  // Someone may have logged in inside the box.
   await page.getByRole("button", { name: "Box work actions" }).click();
-  await sheet(page).getByRole("button", { name: "Copy logins again…" }).click();
+  await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   const title = sheet(page).locator(".box-sheet-title");
-  await expect(title).toHaveText("Copy logins into box work again?");
+  await expect(title).toHaveText("Copy logins into box work?");
   await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   await expect(title).toHaveText("Copy login into box work?");
-  await expect(sheet(page)).not.toContainText("replace");
+  await expect(sheet(page)).toContainText(
+    "It replaces the one in the box, if there is one.",
+  );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
-  await expect(title).toHaveText("Copy logins into box work again?");
-  await expect(sheet(page)).toContainText("They replace those in the box.");
+  await expect(title).toHaveText("Copy logins into box work?");
+  await expect(sheet(page)).toContainText(
+    "They replace those in the box, if there are any.",
+  );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).uncheck();
   await page.evaluate(() =>
     window.__mockHub!.patchBox("b-scenario", { noLogin: {} }),
   );
-  await expect(title).toHaveText("Copy logins into box work again?");
+  // The absence of a warning after reconnecting is no proof of a copy.
+  await expect(title).toHaveText("Copy login into box work?");
+  await page.evaluate(() =>
+    window.__mockHub!.patchBox("b-scenario", { loginCopied: { codex: 456 } }),
+  );
+  await expect(title).toHaveText("Copy login into box work again?");
   await expect(group).not.toContainText("No Codex login to copy.");
 });
 
@@ -411,5 +423,49 @@ test("a stopped Antigravity agent needs only a message after a copy", async ({
   await expect(page.getByTestId("login-copied")).toBeVisible();
   await expect(page.getByTestId("login-copied")).toHaveText(
     /Antigravity login copied at \d\d:\d\d\.\s+Send a message\.\s*$/,
+  );
+});
+
+test("a first copy from a conversation warns about a login made inside the box", async ({
+  page,
+}) => {
+  await open(page, ["claude"]);
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { noLogin: { claude: "failed" } });
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    });
+  });
+  await page
+    .getByTestId("login-rejected")
+    .getByRole("button", { name: "Copy login…" })
+    .click();
+  await expect(sheet(page)).toContainText(
+    "It replaces the one in the box, if there is one.",
+  );
+});
+
+test("without a copy record after reload the sheet makes no claim about an earlier login", async ({
+  page,
+}) => {
+  await open(page);
+  await page.reload();
+  await expect(page.getByTestId("app-ready")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", {
+      label: "work",
+      harnesses: ["claude"],
+    });
+    const m = document.querySelector("hub-agents")!.model;
+    m.boxSupport = { ...m.boxSupport!, copyLogin: true };
+  });
+  await actions(page);
+  await sheet(page).getByRole("button", { name: "Copy login…" }).click();
+  await expect(sheet(page).locator(".box-sheet-title")).toHaveText(
+    "Copy login into box work?",
+  );
+  await expect(sheet(page)).toContainText(
+    "It replaces the one in the box, if there is one.",
   );
 });

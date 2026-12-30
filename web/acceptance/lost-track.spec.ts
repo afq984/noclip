@@ -54,9 +54,9 @@ for (const [scene, turn] of [
     await expect(meta(page)).toContainText("Stopped");
     await expect(card(page)).toHaveCount(0);
     await expect(unknown(page)).toHaveCount(0);
-    await expect(page.getByText("Stopped while it was working.")).toHaveCount(
-      turn ? 1 : 0,
-    );
+    await expect(
+      page.getByText("Last task stopped before it finished."),
+    ).toHaveCount(turn ? 1 : 0);
     await expect(
       page.getByText("Part of its output may be missing."),
     ).toBeVisible();
@@ -137,7 +137,9 @@ test("one lost as it was resumed after a Stop needs you, and isn't said to be st
   await expect(
     page.getByTestId("needs-you").locator('[data-agent$="a-scenario"]'),
   ).toHaveCount(1);
-  await expect(page.getByText("Stopped while it was working.")).toHaveCount(0);
+  await expect(
+    page.getByText("Last task stopped before it finished."),
+  ).toHaveCount(0);
 });
 
 test("one that moved to another conversation says so", async ({ page }) => {

@@ -91,6 +91,15 @@ export class BoxCreate {
   offered(model: HubStore) {
     return reports(model).filter((h) => h.places?.includes("box"));
   }
+  // A box made on another device mustn't tick another login while New box is open.
+  private defaults: string[] | undefined;
+  open(model: HubStore) {
+    const newest = model.boxes.filter((b) => !b.kind).at(-1);
+    this.defaults = [
+      ...(newest?.harnesses ?? []),
+      ...(newest?.addedHarnesses ?? []),
+    ];
+  }
   /** A saved request keeps its choices for a retry. A fresh press only takes
    * harnesses still offered, even after a change of hub. */
   picked(model: HubStore) {
@@ -100,12 +109,7 @@ export class BoxCreate {
     const among = (kinds: string[]) => offered.filter((k) => kinds.includes(k));
     const picked = this.form.get().picked;
     if (picked) return among(picked);
-    // As in the newest box, the last one listed. Without one, the first that's offered.
-    const newest = model.boxes.filter((b) => !b.kind).at(-1);
-    const last = among([
-      ...(newest?.harnesses ?? []),
-      ...(newest?.addedHarnesses ?? []),
-    ]);
+    const last = among(this.defaults ?? []);
     return last.length ? last : offered.slice(0, 1);
   }
   type(label: string) {

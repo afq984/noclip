@@ -27,9 +27,15 @@ export class HubChangesSheet extends SheetElement {
   /** The deletions told of by others that the list was asked for after. */
   private told: ReadonlySet<string> | undefined;
 
-  protected override firstUpdated() {
-    super.firstUpdated();
-    void this.load();
+  // Each welcome brings a fresh offer. The previous hub may even have
+  // counted storage differently. Its rows and delete prompts go with it.
+  private offer: HubStore["boxSupport"];
+  protected override willUpdate() {
+    const offer = this.model.boxSupport;
+    if (this.offer === offer) return;
+    this.offer = offer;
+    this.listed = this.asked = undefined;
+    this.failed = "";
   }
 
   protected override updated() {
@@ -40,7 +46,12 @@ export class HubChangesSheet extends SheetElement {
   }
 
   private async load() {
-    if (this.loading) return;
+    if (this.loading || !this.model.online) return;
+    const offer = this.offer;
+    if (!(this.box === "host" ? offer?.changes : offer?.boxChanges)) {
+      this.close();
+      return;
+    }
     this.loading = true;
     this.told = this.model.goneElsewhere;
     const reply = await this.model.askRequest({
@@ -50,6 +61,10 @@ export class HubChangesSheet extends SheetElement {
       agent: this.agent,
     });
     this.loading = false;
+    if (offer !== this.model.boxSupport) {
+      this.requestUpdate();
+      return;
+    }
     if (reply?.t === "change.listed") this.listed = reply;
     else if (reply) this.failed = "The changes couldn't be listed.";
   }

@@ -214,10 +214,12 @@ func (h *hubBoxes) setHarness(serving hubServing) func(context.Context, string, 
 		if err != nil {
 			return err
 		}
-		if on {
-			if err := launch.CheckHarness(setup.Home, name); err != nil {
+		home := setup.Home
+		setup.CheckHarness = func(name string) error {
+			if err := launch.CheckHarness(home, name); err != nil {
 				return unready(err)
 			}
+			return nil
 		}
 		return m.SetHarness(ctx, setup, id, name, on)
 	}

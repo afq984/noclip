@@ -295,6 +295,11 @@ func TestServeAddsHarness(t *testing.T) {
 	if r := ask(add); value[string](r, "t") != "ok" {
 		t.Fatal(mustJSON(r))
 	}
+	// Repeating a saved request doesn't need the program on Host.
+	createCheck(t, os.Remove(s.root+"/home/.local/bin/claude"))
+	if r := ask(add); value[string](r, "t") != "ok" {
+		t.Fatal(mustJSON(r))
+	}
 	_, snapshot := s.app(t)
 	var listed []hub.Box
 	createCheck(t, json.Unmarshal(snapshot["boxes"], &listed))

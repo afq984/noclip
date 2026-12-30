@@ -8,6 +8,16 @@ export const lostOutcome = (a: Pick<Agent, "outcome" | "driver">) =>
   a.driver?.cutOff
     ? a.driver.state === "stopped"
     : a.outcome === "unknown" && (!a.driver?.userStopped || lostTrack(a));
+/** The user stopped it, and its last task never finished: cut by this Stop, or before it with none
+ * finished since. The harness may have answered for the turn that was cut (`interrupted` says so)
+ * or not (`outcome` does). */
+export const stoppedMidway = (
+  a: Pick<Agent, "outcome" | "interrupted" | "turn" | "driver">,
+) =>
+  !!a.driver?.userStopped &&
+  (a.outcome === "unknown"
+    ? !lostTrack(a)
+    : a.driver.state === "stopped" && a.interrupted === "user" && !a.turn);
 const cutOffBy = {
   user: "Stopped",
   itself: "Cut off",

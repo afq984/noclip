@@ -346,14 +346,29 @@ test("the conversation's ⋯ lists the agent's changes, the newest first, and op
   await expect(list.locator(".change-room")).toHaveText(
     /^\s*Changes from Host: 1[2-9] KB of\s+100 MB\s+used\s*$/,
   );
-  // Earlier hubs counted the whole store together.
-  await page.evaluate(() => {
-    const m = document.querySelector("hub-transcript")!.model;
-    const { boxChanges: _, ...support } = m.boxSupport!;
-    m.boxSupport = support;
-  });
+  // A reconnect can go back to a hub counting the whole store, then forward again.
+  await page.evaluate((files) => {
+    const hub = window.__mockHub!;
+    hub.online(false);
+    hub.offerBoxChanges(false);
+    hub.presentChange("host", {
+      agent: document.querySelector("hub-transcript")!.model.agent!.box!.agent,
+      title: "While away",
+      files,
+    });
+    hub.online(true);
+  }, changed);
   await expect(list.locator(".change-room")).toHaveText(
     /^\s*Changes: [\s\S]*used\s*$/,
+  );
+  await expect(list).toContainText("While away");
+  await page.evaluate(() => {
+    window.__mockHub!.online(false);
+    window.__mockHub!.offerBoxChanges(true);
+    window.__mockHub!.online(true);
+  });
+  await expect(list.locator(".change-room")).toContainText(
+    "Changes from Host:",
   );
   await page.keyboard.press("Escape");
   await expect(list).toBeHidden();

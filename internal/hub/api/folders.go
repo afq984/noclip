@@ -96,6 +96,13 @@ func (x *connection) boxFolderRequest(id, op, box string, req map[string]json.Ra
 	}
 	go func() {
 		page, err := x.s.Boxes.ListFolder(x.ctx, box, folder.Query{Folder: q.Folder, After: q.After, Files: q.Files, Hidden: q.Hidden})
+		// A crash may break the stream before the router returns ErrNotOpen.
+		if err != nil {
+			if now, ok := x.s.State.ListedBox(box); ok && boxState(now) != "running" {
+				unavailable(boxState(now))
+				return
+			}
+		}
 		switch refused, isFolder := errors.AsType[*boxes.FolderError](err); {
 		case err == nil:
 			x.reply(id, struct {
@@ -105,11 +112,6 @@ func (x *connection) boxFolderRequest(id, op, box string, req map[string]json.Ra
 		case isFolder:
 			x.reply(id, folderRefused(refused), 0)
 		case errors.Is(err, boxes.ErrNotOpen):
-			// It may have stopped since it was asked.
-			if now, ok := x.s.State.ListedBox(box); ok && boxState(now) != "running" {
-				unavailable(boxState(now))
-				return
-			}
 			unavailable("recovering")
 		case errors.Is(err, client.ErrNoAttach): // a box from an older hub
 			unavailable("restart")

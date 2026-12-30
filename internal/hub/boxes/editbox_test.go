@@ -158,7 +158,9 @@ func TestAddedLogin(t *testing.T) {
 			if got, err := os.ReadFile(inBox); string(got) != "its own" || err != nil || tried() != at {
 				t.Errorf("the box has %q, %v, copied at %d, was %d", got, err, tried(), at)
 			}
-			f.opened(t, id).missed("claude", LoginNone)
+			if tc.want != LoginCopied {
+				shows("an unconfirmed first copy after reconnect", func(b hub.Box) bool { return b.NoLogin["claude"] == LoginUnknown })
+			}
 			if got, err := f.m.CopyLogins(t.Context(), f.s, id, []string{"claude"}); err != nil || got["claude"] != LoginCopied {
 				t.Fatal(got, err)
 			}

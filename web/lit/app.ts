@@ -126,7 +126,7 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { lostOutcome, lostTrack } from "./driver-word.ts";
+import { lostOutcome, lostTrack, stoppedMidway } from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
 import "./changes-sheet.ts";
@@ -697,6 +697,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (event.type === "dragover") event.dataTransfer.dropEffect = "none";
   };
   private openNewBox = () => {
+    this.hub.boxCreate.open(this.hub);
     this.newBox = true;
   };
   private openBoxSheet = (event: Event) => {
@@ -1012,9 +1013,9 @@ export class HubApp extends SignalWatcher(LitElement) {
         )}
         <hub-ask .model=${m} .composerFocused=${this.composerFocused}></hub-ask>
         ${
-          a.driver?.userStopped && a.outcome === "unknown" && !lostTrack(a)
+          stoppedMidway(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
-                Stopped while it was working.
+                Last task stopped before it finished.
               </p>`
             : nothing
         }

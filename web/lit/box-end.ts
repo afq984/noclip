@@ -238,7 +238,7 @@ export function loginNotice(model: HubStore) {
                 }),
               )}
           >
-            Copy login again…
+            ${copied ? "Copy login again…" : "Copy login…"}
           </button>`
         : nothing
     }

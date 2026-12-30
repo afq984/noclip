@@ -1487,8 +1487,11 @@ test("a new box takes only the selected harnesses that can start agents in boxes
   await form.press(model);
   await settle();
   assert.deepEqual(hub.boxes.boxes[0]!.harnesses, ["three"]);
+  form.open(model);
   assert.deepEqual(form.picked(model), ["three"], "the next is as this one");
   model.boxes[0] = { ...model.boxes[0]!, addedHarnesses: ["one"] };
+  assert.deepEqual(form.picked(model), ["three"], "no new ticks while open");
+  form.open(model);
   assert.deepEqual(form.picked(model), ["one", "three"], "as it'll be");
 });
 

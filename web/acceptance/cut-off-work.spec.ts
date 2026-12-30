@@ -73,7 +73,88 @@ test("one the user stopped in the middle of work says it on its row too", async 
   await expect(row(page).locator(".row-state")).toContainText("Stopped");
   await expect(line(page)).toContainText("Last task interrupted");
   // The conversation says it as before, once.
-  await expect(page.getByText("Stopped while it was working.")).toHaveCount(1);
+  await expect(
+    page.getByText("Last task stopped before it finished."),
+  ).toHaveCount(1);
+});
+
+test("a Stop that the agent still answered is said at the end as one it didn't", async ({
+  page,
+}) => {
+  await open(page);
+  const banner = page.locator(".stopped-midway");
+  const byUser = { ...stopped.driver, userStopped: true as const };
+  // Stopped with nothing under way: no work was cut off.
+  await lists(page, { ...stopped, driver: byUser });
+  await expect(banner).toHaveCount(0);
+  await lists(page, { interrupted: "user" });
+  await expect(banner).toHaveText("Last task stopped before it finished.");
+  // A run that took its place and failed says its own, and an end by itself isn't the user's Stop.
+  await lists(page, {
+    driver: { ...byUser, state: "failed", reason: "start_failed" },
+  });
+  await expect(banner).toHaveCount(0);
+  await lists(page, {
+    driver: stopped.driver,
+    interrupted: "itself",
+  });
+  await expect(banner).toHaveCount(0);
+  await lists(page, {
+    status: "idle",
+    driver: { state: "live", run: "j-next" },
+    interrupted: "user",
+  });
+  await expect(banner).toHaveCount(0);
+});
+
+test("stopped again with nothing under way, the end still says only what's true", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  const stop = async () => {
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await page.getByRole("button", { name: "Stop agent…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Stop agent" });
+    await page.clock.runFor(1000);
+    await dialog.getByRole("button", { name: "Stop agent" }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  const banner = page.locator(".stopped-midway");
+  await stop();
+  // The agent answered for the turn that the Stop ended, so `interrupted` alone says it.
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      interrupted: "user",
+      outcome: undefined,
+    } as unknown as Partial<Agent>),
+  );
+  await expect(banner).toHaveText("Last task stopped before it finished.");
+  // A message, taken back while the start is slow.
+  await page.evaluate(() => window.__mockHub!.failNextBox("init_silent"));
+  await page.getByTestId("composer-input").fill("Go on.");
+  await page.getByTestId("composer-send").click();
+  const pending = page.getByTestId("pending-message");
+  await expect(pending).toContainText("Goes in when the agent is ready");
+  await page.clock.runFor(1500);
+  await pending.getByRole("button", { name: "Cancel" }).click();
+  await expect(pending).toHaveCount(0);
+  await page.evaluate(() => {
+    const hub = window.__mockHub!;
+    const run = hub.inspect().agents.find((a) => a.term === "a-scenario")!
+      .driver!.run;
+    hub.patchAgent("box:b-scenario", "a-scenario", {
+      driver: { state: "live", run },
+    });
+    hub.setStatus("box:b-scenario", "a-scenario", "idle");
+  });
+  await expect(banner).toHaveCount(0);
+  // This Stop found it idle. What the end says is about its last task, not about this Stop.
+  await stop();
+  await expect(banner).toHaveText("Last task stopped before it finished.");
 });
 
 test("a row that reads Cut off keeps its line", async ({ page }) => {

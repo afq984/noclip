@@ -17,7 +17,8 @@ export function recoveryText(s: BoxSendState): string {
       "it never reached the agent. Send it again if you still want to.",
     takes_no_words: "that command takes no words.",
     skill_gone: "the agent no longer has that skill.",
-    model_gone: "the agent didn't take the model you picked. Pick another.",
+    model_gone:
+      "the agent didn't take the model you picked. Try again or pick another.",
     agent_gone: "the agent ended.",
     status_unknown: "the agent’s status is unknown.",
     agent_starting: "the agent is still starting.",
