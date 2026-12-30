@@ -1,13 +1,11 @@
 package api
 
-// History: what the hub has seen run, and, for this computer and its host
-// agents, what it can read though it never saw it in a terminal (api.md §2.10).
+// History combines local conversation files with the records of agents (api.md §2.10).
 // Nothing here is written.
 
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 
@@ -40,8 +38,7 @@ type historyRow struct {
 	// Continue says whether agent.start can go on with the conversation.
 	Continue *historyContinue `json:"continue,omitempty"`
 
-	file      *history.Session // whose start is still to be read for title and folder
-	unsighted bool             // known from its file only, so it is listed only with a title
+	file *history.Session // whose start is still to be read for title and folder
 }
 
 type historyContinue struct {
@@ -61,141 +58,52 @@ type historyCursor struct {
 	Term    string `json:"term,omitempty"`
 }
 
-// historyQuery reads the sightings that req asks for. where narrows them
-// further; it is the hub's own SQL.
-func historyQuery(req map[string]json.RawMessage, where ...string) (string, []any, int, error) {
+func (x *connection) history(req map[string]json.RawMessage, id string) {
 	limit := get[int](req, "limit")
-	if limit <= 0 {
+	if limit <= 0 || limit > 50 {
 		limit = 50
 	}
-	limit = min(50, limit)
-	query := `SELECT machine,conv_key,kind,terminal,COALESCE(title,''),COALESCE(label,''),COALESCE(cwd,''),first_seen_at,last_seen_at,ended_at FROM sightings WHERE 1=1`
-	args := []any{}
-	for wire, col := range map[string]string{"m": "machine", "kind": "kind"} {
-		if v := get[string](req, wire); v != "" {
-			query += " AND " + col + "=?"
-			args = append(args, v)
-		}
-	}
-	if raw, ok := req["live"]; ok {
-		var live bool
-		if json.Unmarshal(raw, &live) != nil {
-			return "", nil, 0, errBadHistoryQuery
-		}
-		if live {
-			query += " AND ended_at IS NULL"
-		} else {
-			query += " AND ended_at IS NOT NULL"
-		}
-	}
-	if q := get[string](req, "q"); q != "" {
-		query += " AND (title LIKE ? OR label LIKE ? OR cwd LIKE ? OR conv_key LIKE ?)"
-		for i := 0; i < 4; i++ {
-			args = append(args, "%"+q+"%")
-		}
-	}
-	if raw, ok := req["before"]; ok {
-		var before *string
-		if json.Unmarshal(raw, &before) != nil || before == nil {
-			return "", nil, 0, errBadHistoryQuery
-		}
-		if *before != "" {
-			var cursor historyCursor
-			if json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" && cursor.Term == "" {
-				return "", nil, 0, errBadHistoryQuery
-			}
-			// Keep the outer timestamp bound so SQLite seeks to the cursor.
-			query += " AND last_seen_at<=? AND (last_seen_at<? OR (last_seen_at=? AND (machine,conv_key)>(?,?)))"
-			args = append(args, *cursor.At, *cursor.At, *cursor.At, cursor.Machine, cursor.Key)
-		}
-	}
-	for _, w := range where {
-		query += " AND " + w
-	}
-	query += " ORDER BY last_seen_at DESC,machine,conv_key LIMIT ?"
-	args = append(args, limit+1)
-	return query, args, limit, nil
-}
-
-var errBadHistoryQuery = errors.New("bad history query")
-
-func (x *connection) history(req map[string]json.RawMessage, id string) {
-	openOnly := get[bool](req, "open")
-	// This computer's rows come from its files as much as from its terminals,
-	// with a link or without, so that the list doesn't depend on it.
-	files := x.s.Files != nil
-	var where []string
-	if files {
-		where = append(where, "machine<>'local'")
-	}
-	shown := x.s.Boxes != nil && x.s.Boxes.Off == ""
-	if shown && !files {
-		// One row for a conversation: the host agent's, unless it also runs in a
-		// terminal right now.
-		where = append(where, "NOT (machine='local' AND ended_at IS NOT NULL AND "+sessionOf+" IN ("+hostSessions+"))")
-	}
-	if openOnly {
-		machines, err := x.openMachines()
-		if err != nil {
-			x.err(id, "internal")
-			return
-		}
-		where = append(where, "machine IN ("+machines+")")
-	}
-	query, args, limit, err := historyQuery(req, where...)
-	if err != nil {
+	var live *bool
+	if raw, ok := req["live"]; ok && json.Unmarshal(raw, &live) != nil {
 		x.err(id, "bad_request")
 		return
 	}
-	rows, err := x.sightings(query, args)
-	if err != nil {
-		x.err(id, "internal")
-		return
-	}
-	for i := range rows {
-		_, rows[i].Open = x.s.transcripts(rows[i].M)
-	}
-	var hosts []historyRow
-	if shown {
-		if hosts, err = x.hostRows(); err == nil {
-			hosts = append(hosts, x.removedRows(hosts)...)
-		}
-	}
-	if err != nil {
-		x.err(id, "internal")
-		return
-	}
-	// Looking through the folders is most of the cost: only for rows that need it.
-	var sessions []history.Session
-	if files {
-		sessions = x.s.Files.Sessions()
-		written(hosts, sessions)
-	}
-	// Without a link nothing says that a terminal still runs anything.
-	_, linked := x.s.Coords.Get("local")
-	if shown && linked {
-		if hosts, err = x.notLive(hosts); err != nil {
-			x.err(id, "internal")
+	var cursor historyCursor
+	if raw, ok := req["before"]; ok {
+		var before *string
+		if json.Unmarshal(raw, &before) != nil || before == nil || *before != "" && (json.Unmarshal([]byte(*before), &cursor) != nil || cursor.At == nil || cursor.Machine == "" || cursor.Key == "" && cursor.Term == "") {
+			x.err(id, "bad_request")
 			return
 		}
 	}
-	others := hosts
-	if files {
-		local, err := x.localRows(sessions)
+	var rows []historyRow
+	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
+		var err error
+		rows, err = x.hostRows()
 		if err != nil {
 			x.err(id, "internal")
 			return
 		}
-		others = append(others, local...)
+		rows = append(rows, x.removedRows(rows)...)
 	}
-	// This computer's folders are shown as an agent's are. Other machines'
-	// homes aren't known.
 	short := func(path string) string { return path }
-	if files {
+	if x.s.Files != nil {
+		sessions := x.s.Files.Sessions()
+		written(rows, sessions)
+		hosted, err := x.hostKeys()
+		if err != nil {
+			x.err(id, "internal")
+			return
+		}
+		for i := range sessions {
+			s := &sessions[i]
+			if !hosted[conversation(s.Key)] {
+				rows = append(rows, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, Continue: x.continuing(s.Kind)})
+			}
+		}
 		short = boxes.HomeShort(x.s.Files.Home())
 	}
-	rows = append(rows, x.pick(req, others, openOnly, limit+1, short)...)
-	slices.SortFunc(rows, after)
+	rows = x.pick(req, rows, live, cursor, limit+1, short)
 	next := ""
 	if len(rows) > limit {
 		rows = rows[:limit]
@@ -212,44 +120,6 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 	x.reply(id, map[string]any{"t": "history.page", "rows": append(out, rows...), "next": next}, 2)
 }
 
-func (x *connection) sightings(query string, args []any) (out []historyRow, err error) {
-	rows, err := x.s.Store.DB.QueryContext(x.ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var r historyRow
-		if err := rows.Scan(&r.M, &r.Key, &r.Kind, &r.Term, &r.Title, &r.Label, &r.Cwd, &r.FirstSeenAt, &r.LastSeenAt, &r.EndedAt); err != nil {
-			return nil, err
-		}
-		r.Live = r.EndedAt == nil
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// openMachines is, as a SQL list, those of the sightings whose conversations can
-// be read now.
-func (x *connection) openMachines() (string, error) {
-	rows, err := x.s.Store.DB.QueryContext(x.ctx, "SELECT DISTINCT machine FROM sightings")
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	out := []string{"''"}
-	for rows.Next() {
-		var m string
-		if err := rows.Scan(&m); err != nil {
-			return "", err
-		}
-		if _, ok := x.s.transcripts(m); ok {
-			out = append(out, "'"+strings.ReplaceAll(m, "'", "''")+"'")
-		}
-	}
-	return strings.Join(out, ","), rows.Err()
-}
-
 // hostTables says whether the hub has records of boxes at all.
 func (x *connection) hostTables() (bool, error) {
 	var n int
@@ -260,9 +130,6 @@ func (x *connection) hostTables() (bool, error) {
 // hostSessions is the conversation keys of the host's agents, which aren't this
 // computer's to list, shown as theirs or not. None says a stretch.
 const hostSessions = "SELECT d.harness||'/'||d.session " + boxes.HostConversations
-
-// sessionOf is conversation(conv_key), as SQL.
-const sessionOf = "substr(conv_key,1,instr(conv_key||'_','_')-1)"
 
 // hostKeys is hostSessions, for the files.
 func (x *connection) hostKeys() (map[string]bool, error) {
@@ -351,25 +218,6 @@ func (x *connection) removedRows(hosts []historyRow) (out []historyRow) {
 	return out
 }
 
-// notLive is the host rows without those a terminal runs right now, which have
-// their row already.
-func (x *connection) notLive(hosts []historyRow) ([]historyRow, error) {
-	rows, err := x.s.Store.DB.QueryContext(x.ctx, "SELECT conv_key FROM sightings WHERE machine='local' AND ended_at IS NULL")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	live := map[string]bool{}
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		live[conversation(key)] = true
-	}
-	return slices.DeleteFunc(hosts, func(r historyRow) bool { return live[r.Key] }), rows.Err()
-}
-
 // written dates host rows by their files, and gives them the files to take a
 // title from.
 func written(hosts []historyRow, sessions []history.Session) {
@@ -387,61 +235,6 @@ func written(hosts []historyRow, sessions []history.Session) {
 			r.EndedAt = &ended
 		}
 	}
-}
-
-// localRows is this computer's rows: what was sighted in a terminal and what the
-// files hold, one for each conversation. What a link says of one wins.
-func (x *connection) localRows(sessions []history.Session) ([]historyRow, error) {
-	hosted, err := x.hostKeys()
-	if err != nil {
-		return nil, err
-	}
-	sighted, err := x.sightings(`SELECT machine,conv_key,kind,terminal,COALESCE(title,''),COALESCE(label,''),COALESCE(cwd,''),first_seen_at,last_seen_at,ended_at FROM sightings WHERE machine=?`, []any{"local"})
-	if err != nil {
-		return nil, err
-	}
-	_, linked := x.s.Coords.Get("local")
-	// The host agents' rows stand for theirs, when they're shown, but for one
-	// that a terminal runs now.
-	if x.s.Boxes != nil && x.s.Boxes.Off == "" {
-		sighted = slices.DeleteFunc(sighted, func(r historyRow) bool { return hosted[conversation(r.Key)] && !(r.Live && linked) })
-	}
-	// A Codex session is sighted once for each stretch it was rewound to: the
-	// one that runs, or the latest, stands for all of them.
-	slices.SortFunc(sighted, func(a, b historyRow) int {
-		if a.Live != b.Live {
-			if a.Live {
-				return -1
-			}
-			return 1
-		}
-		return after(a, b)
-	})
-	at := map[string]int{}
-	var out []historyRow
-	for _, r := range sighted {
-		if _, ok := at[conversation(r.Key)]; ok {
-			continue
-		}
-		at[conversation(r.Key)] = len(out)
-		// Without the link, nothing says that its terminal is still there.
-		r.Open, r.Live = linked, r.Live && linked
-		out = append(out, r)
-	}
-	for i := range sessions {
-		s := &sessions[i]
-		if j, ok := at[conversation(s.Key)]; ok {
-			out[j].Open, out[j].file = true, s
-			out[j].LastSeenAt = max(out[j].LastSeenAt, s.At)
-			if !hosted[conversation(s.Key)] && !out[j].Live {
-				out[j].Continue = x.continuing(s.Kind)
-			}
-		} else if !hosted[conversation(s.Key)] {
-			out = append(out, historyRow{M: "local", Key: s.Key, Kind: s.Kind, FirstSeenAt: s.At, LastSeenAt: s.At, Open: true, file: s, unsighted: true,
-				Continue: x.continuing(s.Kind)})
-		}
-	}
-	return out, nil
 }
 
 // continuing is whether and where a conversation of this computer's that no
@@ -469,15 +262,10 @@ func conversation(key string) string {
 // pick filters rows as req asks and gives the first n of them, reading the start
 // of no more files than it takes. A search reads those of the latest
 // searchedFiles rows only.
-func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, openOnly bool, n int, short func(string) string) (out []historyRow) {
+func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, live *bool, cursor historyCursor, n int, short func(string) string) (out []historyRow) {
 	const searchedFiles = 500
 	m, kind, q := get[string](req, "m"), get[string](req, "kind"), strings.ToLower(get[string](req, "q"))
-	var live *bool
-	if raw, ok := req["live"]; ok {
-		json.Unmarshal(raw, &live) // historyQuery has refused what isn't a bool
-	}
-	var cursor historyCursor
-	json.Unmarshal([]byte(get[string](req, "before")), &cursor) // and a bad cursor
+	openOnly := get[bool](req, "open")
 	slices.SortFunc(rows, after)
 	read := 0
 	for _, r := range rows {
@@ -497,11 +285,11 @@ func (x *connection) pick(req map[string]json.RawMessage, rows []historyRow, ope
 		if r.file != nil && (!known || r.Cwd == "") && (q == "" || matches() || read < searchedFiles) {
 			read++
 			head, ok := x.s.Files.Head(*r.file)
-			if !ok && !known && r.unsighted {
+			if !ok && !known && r.M == "local" {
 				continue
 			}
 			r.Title, r.Cwd = cmp.Or(r.Title, head.Title), cmp.Or(r.Cwd, head.Cwd)
-		} else if r.file != nil && !known && r.unsighted {
+		} else if r.file != nil && !known && r.M == "local" {
 			continue
 		}
 		if matches() {
