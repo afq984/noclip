@@ -58,7 +58,7 @@ type summaryEntry struct {
 }
 
 // SummaryCache belongs to the local reader. Bound its retained metadata;
-// entries contain no transcript bodies and do not outlive the channel.
+// entries contain no transcript bodies and do not outlive the reader.
 type SummaryCache struct {
 	mu      sync.Mutex
 	entries map[summaryKey]*summaryEntry

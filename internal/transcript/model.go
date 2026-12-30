@@ -204,16 +204,15 @@ type Thinking struct {
 	Ms     int  `json:"ms,omitempty"`
 }
 type ToolCall struct {
-	Channel *ChannelCall `json:"channel,omitempty"`
-	CallID  string       `json:"callId"`
-	Name    string       `json:"name"`
-	Label   string       `json:"label,omitempty"` // noclip's word for the tool, only to be shown in place of Name
-	Tool    string       `json:"tool"`
-	Title   string       `json:"title"`
-	Path    string       `json:"path,omitempty"`
-	To      string       `json:"to,omitempty"`
-	Command *Clip        `json:"command,omitempty"`
-	Range   *[2]int      `json:"range,omitempty"`
+	CallID  string  `json:"callId"`
+	Name    string  `json:"name"`
+	Label   string  `json:"label,omitempty"` // noclip's word for the tool, only to be shown in place of Name
+	Tool    string  `json:"tool"`
+	Title   string  `json:"title"`
+	Path    string  `json:"path,omitempty"`
+	To      string  `json:"to,omitempty"`
+	Command *Clip   `json:"command,omitempty"`
+	Range   *[2]int `json:"range,omitempty"`
 	// Line is where a read starts, if it says. Range is there only with a
 	// count of lines too.
 	Line       int        `json:"line,omitempty"`
@@ -280,10 +279,9 @@ type ChangeInfo struct {
 }
 
 type ToolResult struct {
-	Presented *Presented     `json:"presented,omitempty"`
-	Channel   *ChannelResult `json:"channel,omitempty"`
-	CallID    string         `json:"callId"`
-	Status    string         `json:"status"`
+	Presented *Presented `json:"presented,omitempty"`
+	CallID    string     `json:"callId"`
+	Status    string     `json:"status"`
 	Clip
 	Lines   int     `json:"lines"`
 	Exit    *int    `json:"exit,omitempty"`

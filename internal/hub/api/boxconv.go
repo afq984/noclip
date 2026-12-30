@@ -1,9 +1,7 @@
 package api
 
 // The conversation of an agent in a box, live (api.md §2.9, "Conversations").
-// Unlike a terminal agent's, it is what the hub itself makes of the agent's
-// output and session file: nothing here goes to a coordinator, and no agent
-// messages are read out of a transcript, which the box writes.
+// The hub reads the agent's output and session file.
 
 import (
 	"context"

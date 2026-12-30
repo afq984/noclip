@@ -190,9 +190,6 @@ func userText(raw, source string) []t.Event {
 		return []t.Event{{Kind: "notice", Notice: &t.Notice{Code: "background", Clip: t.Clip{Text: s}}}}
 	}
 	s = UnwrapPastes(s)
-	if notice := t.Doorbell(s); notice != nil {
-		return []t.Event{{Kind: "notice", Notice: notice}}
-	}
 	if strings.TrimSpace(s) == "" {
 		return nil
 	}
@@ -396,11 +393,7 @@ func userBlocks(row *t.Value, blocks []*t.Value, source string, ctx t.Context) [
 	flush := func() {
 		if pending != nil {
 			pending.Text = UnwrapPastes(t.StripANSI(strings.Join(texts, "\n")))
-			if notice := t.Doorbell(pending.Text); notice != nil && len(pending.Images) == 0 {
-				out = append(out, t.Event{Kind: "notice", Notice: notice})
-			} else {
-				out = append(out, t.Event{Kind: "user", User: pending})
-			}
+			out = append(out, t.Event{Kind: "user", User: pending})
 			pending = nil
 			texts = nil
 		}
@@ -469,9 +462,6 @@ func subagentDesc(summary string) string {
 
 func originNotice(kind string, content *t.Value) t.Event {
 	text := t.StripANSI(t.Flatten(content))
-	if notice := t.Doorbell(text); notice != nil {
-		return t.Event{Kind: "notice", Notice: notice}
-	}
 	// Claude Code files a subagent's or a command's report this way where it
 	// begins a turn, and as an attachment within one: it is the same event.
 	// userText strips the codes once more, which can leave less than there was here.
@@ -507,7 +497,7 @@ func scalarString(v *t.Value) (string, bool) {
 // block's, and stopped is whether the row says that an Interrupt ended the call.
 func result(raw, b *t.Value, stopped bool) t.Event {
 	text := t.StripANSI(t.Flatten(b.Get("content")))
-	r := &t.ToolResult{Channel: t.ParseChannelResult(text), CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
+	r := &t.ToolResult{CallID: b.Get("tool_use_id").String(), Status: "ok", Clip: t.Clip{Text: text}, Lines: t.Lines(text)}
 	words, back := strings.CutPrefix(text, PlanSaid)
 	switch {
 	case raw.Get("status").String() == "async_launched" || raw.Get("isAsync").Bool() || b.Get("isAsync").Bool():

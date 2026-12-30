@@ -517,31 +517,20 @@ func TestPagesHandlesNameTheTextTheyCut(t *testing.T) {
 	}
 }
 
-func TestPagesShowNoAgentMessages(t *testing.T) {
-	call, answer := command("noclip msg"), result("sent")
-	call.Call.Channel = &transcript.ChannelCall{}
-	answer.Result.Channel = &transcript.ChannelResult{}
+func TestFetchLargeRow(t *testing.T) {
 	// So many results that the entry is one notice, whose rest is all of them.
 	huge := func() Entry {
 		one := result("z")
-		one.Result.Channel = &transcript.ChannelResult{}
 		return entry(2, slices.Repeat([]transcript.Event{one}, 600)...)
 	}
 	p := &Pages{Key: "claude/a"}
-	page := p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{entry(1, call, answer), huge()}}, live, "opened", testEnvelope)[0]
-	data, _ := json.Marshal(page)
-	if strings.Contains(string(data), "channel") || strings.Contains(string(data), "peerChat") {
-		t.Fatalf("%.300s", data)
-	}
+	page := p.Take(Update{Gen: testGen, Whole: true, Entries: []Entry{huge()}}, live, "opened", testEnvelope)[0]
 	rows := 0
 	for _, ev := range page.Events {
 		for _, handle := range cuts(t, ev) {
-			// The hub hands out a fresh copy for each fetch, channels and all.
 			if id, _ := p.Handle(handle); id == 2 && strings.Contains(handle, "/row@") {
 				rows++
-				if strings.Contains(fetched(t, p, huge(), handle), `"channel"`) {
-					t.Fatal("the rest of an entry names a channel")
-				}
+				fetched(t, p, huge(), handle)
 			}
 		}
 	}

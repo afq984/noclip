@@ -264,8 +264,7 @@ func hostUnit(ctx context.Context, id, op string) (string, error) {
 }
 
 // hostEnvironment names all that a host agent gets of the hub's environment
-// beside a box's. Nothing else passes, so no HERDR_ variable can: hooks would
-// report a host agent as the agent of that pane.
+// beside a box's. Nothing else passes.
 var hostEnvironment = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "USER", "SHELL"}
 
 // hostSetup is the host's: its own program and settings file, and none of the

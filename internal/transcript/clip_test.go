@@ -73,9 +73,9 @@ func TestTrimAsked(t *testing.T) {
 // Copy names each field that it copies. A new field that can be shared is found
 // here: copy it if anything that cuts a preview changes it, or list it.
 func TestCopy(t *testing.T) {
-	shared := []string{"Boundary", "Call.Channel", "Call.Diff.Files.Hunks", "Call.Diff.Files.More", "Call.Plan", "Call.Questions", "Call.Range",
+	shared := []string{"Boundary", "Call.Diff.Files.Hunks", "Call.Diff.Files.More", "Call.Plan", "Call.Questions", "Call.Range",
 		"Notice.Asked",
-		"Result.Answers", "Result.Channel", "Result.Diff.Files.Hunks", "Result.Diff.Files.More", "Result.Exit", "Result.Images.At", "Result.Presented",
+		"Result.Answers", "Result.Diff.Files.Hunks", "Result.Diff.Files.More", "Result.Exit", "Result.Images.At", "Result.Presented",
 		"Text.BoxLinks.Seen", "Text.Links.Seen",
 		"Unknown", "User.Comments", "User.From", "User.Images", "User.Parts", "User.Sends"}
 	for _, more := range []bool{true, false} { // whether the parser has cut the texts already

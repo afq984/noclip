@@ -347,18 +347,10 @@ func TestQuestionAndPlanGuards(tst *testing.T) {
 	}
 }
 
-func TestChannelNoticeRows(tst *testing.T) {
+func TestPrivateContext(tst *testing.T) {
 	for _, row := range []string{
-		`{"type":"user","message":{"content":"[noclip] 1 new message from planner. Read them with: /agent bin/noclip msg inbox"}}`,
-		`{"type":"user","message":{"content":[{"type":"text","text":"[hub] 2 new messages from planner. Read them with: /bin/noclip msg inbox"}]}}`,
-	} {
-		if got := parse(tst, row, false); len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != "channel" {
-			tst.Fatal(got)
-		}
-	}
-	for _, row := range []string{
-		`{"type":"attachment","attachment":{"type":"hook_additional_context","content":["[noclip] 1 new message from planner. Read them with: /bin/noclip msg inbox"]}}`,
-		`{"type":"user","isMeta":true,"message":{"content":"[noclip] 1 new message from planner. Read them with: /bin/noclip msg inbox"}}`,
+		`{"type":"attachment","attachment":{"type":"hook_additional_context","content":["hook context"]}}`,
+		`{"type":"user","isMeta":true,"message":{"content":"hook context"}}`,
 	} {
 		if got := parse(tst, row, false); len(got) != 0 {
 			tst.Fatal(got)
