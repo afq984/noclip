@@ -66,7 +66,7 @@ func TestPutLogin(t *testing.T) {
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
 	can := []string{wire.CanAttach}
-	login := creds.Login{Path: ".claude/.credentials.json", Data: []byte("made-up-login")}
+	login := creds.Login{Files: []creds.File{{Path: ".claude/.credentials.json", Data: []byte("made-up-login")}}}
 	for _, tc := range []struct {
 		name, refused, says, want string
 		can                       []string

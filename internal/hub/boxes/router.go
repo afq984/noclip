@@ -164,8 +164,8 @@ type Setup struct {
 
 type Creation struct {
 	ID, Label, Phase    string
-	Missing             []string
-	Incomplete, Pending bool // abandoned preparation, or committed settings awaiting publication
+	Missing             []string // harnesses that the host has no login of
+	Incomplete, Pending bool     // abandoned preparation, or committed settings awaiting publication
 }
 
 // Failure is the contract's reason for a box that a creation left unfinished.

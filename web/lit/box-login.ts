@@ -19,8 +19,7 @@ export const harnessName = (model: HubStore, kind: string) =>
 
 /** The box is known to have had no copy of this login yet. */
 export const neverCopied = (model: HubStore, box: Box, kind: string) =>
-  !!box.noLogin?.[kind] ||
-  model.boxCreate.noLogin(box.box).some((file) => file.startsWith(`.${kind}/`));
+  !!box.noLogin?.[kind] || model.boxCreate.noLogin(box.box).includes(kind);
 
 /** What's said of a copy that didn't happen. The box's and the harness's own words never are. */
 export function loginTrouble(

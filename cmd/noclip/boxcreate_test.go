@@ -249,7 +249,7 @@ func TestCreateBox(t *testing.T) {
 	e.q.Harnesses = []string{"agy"}
 	createCheck(t, os.Remove(e.root+"/home"+loginC))
 	d := e.done(t, "")
-	if !slices.Equal(d.Missing, []string{loginC[1:]}) || len(names(t, e.home(d.ID))) != 0 {
+	if !slices.Equal(d.Missing, []string{"agy"}) || len(names(t, e.home(d.ID))) != 0 {
 		t.Fatal(d)
 	}
 	e.done(t, d.ID)

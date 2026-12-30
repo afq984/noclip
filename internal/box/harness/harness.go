@@ -11,12 +11,18 @@ const (
 // Entry describes one installation. Relative paths start at the user's home.
 // With neither Versions nor Under, the command must itself be a regular file.
 type Entry struct {
-	Name       string
-	Command    string
-	Versions   string   // mount this folder read-only and require the target directly inside it
-	Under      string   // require the target below this already mounted system folder
-	LoginFiles []string // fixed relative paths used in the login copy's shell command
+	Name     string
+	Command  string
+	Versions string // mount this folder read-only and require the target directly inside it
+	Under    string // require the target below this already mounted system folder
+	// LoginFiles are fixed relative paths in one folder, used in the login copy's shell command. Of
+	// several, a login can have any, and a copy has exactly the same ones.
+	LoginFiles []string
+	// LoginMark is the one of them that can be empty, and is no login by itself.
+	LoginMark string
 }
+
+const antigravityLogin = ".gemini/antigravity-cli/antigravity-oauth-token"
 
 // Table lists the harnesses in login copy order. Only tests replace it.
 var Table = []Entry{
@@ -30,7 +36,10 @@ var Table = []Entry{
 	},
 	{
 		Name: Antigravity, Command: ".local/bin/agy",
-		LoginFiles: []string{".gemini/antigravity-cli/antigravity-oauth-token"},
+		// Measured with 1.6.4: a new login is the first two, and neither does without the other. It
+		// goes on with the third if that's what is there.
+		LoginFiles: []string{antigravityLogin + "-unified", antigravityLogin + "-unified-session", antigravityLogin},
+		LoginMark:  antigravityLogin + "-unified-session",
 	},
 }
 

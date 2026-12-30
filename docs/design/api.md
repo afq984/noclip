@@ -996,7 +996,7 @@ or `agent.resume` on the host that the hub's host refused to start it for.
   `agents.delta` has `lines: [{m, term, line2}]` with those that changed. It isn't saved. A new hub reads it again from
   the end of each session's file, in the background: a host agent's at once, a box's once the box is open. It comes
   with the whole agent, once, and with `since`.
-- **Logins.** `noLogin` lists the home-relative login files that weren't there to copy, only in the reply of the call
+- **Logins.** `noLogin` lists the harnesses whose login wasn't there to copy, only in the reply of the call
   that prepared the home. Its absence says nothing, and no message says an agent is logged in.
 
 **After a hub restart** the epoch is new, so a reconnecting client gets a snapshot, not deltas. Send versions carry on,

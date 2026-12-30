@@ -1,11 +1,14 @@
 package creds
 
 import (
+	"bytes"
 	"context"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +69,7 @@ func copyIn(t *testing.T, b *client.Box, l Login) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	said, err := b.Attach(ctx, client.Command{Args: l.Command()}, l.Data, 4096)
+	said, err := b.Attach(ctx, client.Command{Args: l.Command()}, l.Data(), 4096)
 	must(t, err)
 	if strings.Contains(string(said), secret) {
 		t.Fatal("secret in what the command says")
@@ -76,12 +79,12 @@ func copyIn(t *testing.T, b *client.Box, l Login) string {
 
 func login(t *testing.T, host string, h Harness) Login {
 	t.Helper()
-	found, err := Logins(host, h)
+	l, err := Read(host, h)
 	must(t, err)
-	if len(found) != 1 {
-		t.Fatal("logins found:", len(found))
+	if len(l.Files) == 0 {
+		t.Fatal("no login")
 	}
-	return found[0]
+	return l
 }
 
 func assertNoTemp(t *testing.T, dir string) {
@@ -97,15 +100,21 @@ func assertNoTemp(t *testing.T, dir string) {
 
 func TestLogins(t *testing.T) {
 	host, _ := homes(t)
-	if found, err := Logins(host, harness.ClaudeCode); err != nil || len(found) != 0 {
+	if l, err := Read(host, harness.ClaudeCode); err != nil || len(l.Files) != 0 {
 		t.Fatal("a login where none is", err)
 	}
 	put(t, filepath.Join(host, firstPath), secret)
 	put(t, filepath.Join(host, secondPath), strings.Repeat("x", maxLogin+1))
-	if l := login(t, host, harness.ClaudeCode); l.Path != firstPath || string(l.Data) != secret {
+	if l := login(t, host, harness.ClaudeCode); l.Files[0].Path != firstPath || string(l.Data()) != secret {
 		t.Fatal("another login than the host's")
 	}
-	_, err := Logins(host, harness.Codex)
+	_, err := Read(host, harness.Codex)
+	refused(t, err)
+	// Each of two fits, and both together don't.
+	put(t, filepath.Join(host, pairPath), strings.Repeat("x", maxLogin))
+	login(t, host, harness.Antigravity)
+	put(t, filepath.Join(host, deepPath), "x")
+	_, err = Read(host, harness.Antigravity)
 	refused(t, err)
 }
 
@@ -115,9 +124,9 @@ func TestLoginsNotWhole(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			host, _ := homes(t)
 			put(t, filepath.Join(host, firstPath), data)
-			found, err := Logins(host, harness.ClaudeCode)
-			if err == nil || found != nil {
-				t.Fatal("read as a login:", len(found))
+			l, err := Read(host, harness.ClaudeCode)
+			if err == nil || len(l.Files) != 0 {
+				t.Fatal("read as a login:", len(l.Files))
 			}
 			if strings.Contains(err.Error(), secret) {
 				t.Fatal("secret in the error")
@@ -139,7 +148,7 @@ func TestCommand(t *testing.T) {
 	check := guard(t, target)
 	b := launch(t, host, box)
 	l := login(t, host, harness.ClaudeCode)
-	l.Data = []byte(large)
+	l.Files[0].Data = []byte(large)
 	// What earlier copies left goes; nothing else does.
 	left := filepath.Join(box, ".claude/.noclip.aB3xYz")
 	others := []string{filepath.Join(box, ".claude/.noclip.toolong1"), filepath.Join(box, ".claude/.noclip.a.b"), filepath.Join(box, ".claude/noclip.aB3xYz")}
@@ -243,7 +252,7 @@ func TestCommandCut(t *testing.T) {
 	ended := make(chan error, 1)
 	// The command waits for the rest.
 	go func() {
-		_, err := b.Attach(ctx, client.Command{Args: l.Command()}, l.Data[:3], 64)
+		_, err := b.Attach(ctx, client.Command{Args: l.Command()}, l.Data()[:3], 64)
 		ended <- err
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -273,14 +282,126 @@ func TestCommandShort(t *testing.T) {
 	host, box := homes(t)
 	put(t, filepath.Join(host, firstPath), secret)
 	put(t, filepath.Join(box, firstPath), "old-login")
-	args := login(t, host, harness.ClaudeCode).Command()
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = []string{"HOME=" + box, "PATH=/usr/bin:/bin"}
-	cmd.Stdin = strings.NewReader(secret[1:])
-	said, _ := cmd.Output()
-	if string(said) != "failed\n" {
+	if said := run(box, login(t, host, harness.ClaudeCode), []byte(secret[1:])); said != "failed" {
 		t.Fatalf("%q", said)
 	}
 	checkFile(t, filepath.Join(box, firstPath), "old-login")
 	assertNoTemp(t, filepath.Join(box, ".claude"))
+}
+
+// Antigravity's login is a pair of files, one of them empty, or an older single file.
+const pairPath, markPath = deepPath + "-unified", deepPath + "-unified-session"
+
+// folder returns the files of a login's folder, by name.
+func folder(t *testing.T, home string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(home, filepath.Dir(deepPath)))
+	must(t, err)
+	got := make(map[string]string)
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(home, filepath.Dir(deepPath), e.Name()))
+		must(t, err)
+		got[e.Name()] = string(data)
+	}
+	return got
+}
+
+// The box ends up with exactly the files the host has, whichever it had.
+func TestLoginSet(t *testing.T) {
+	sets := map[string]map[string]string{
+		"older":    {deepPath: "older-login"},
+		"pair":     {pairPath: "new-login", markPath: ""},
+		"all":      {deepPath: "older-login", pairPath: "new-login", markPath: ""},
+		"one half": {pairPath: "new-login"},
+	}
+	fill := func(home, set string) {
+		must(t, os.MkdirAll(filepath.Join(home, filepath.Dir(deepPath)), 0700))
+		for path, data := range sets[set] {
+			put(t, filepath.Join(home, path), data)
+		}
+	}
+	for set := range sets {
+		want := make(map[string]string)
+		for path, data := range sets[set] {
+			want[filepath.Base(path)] = data
+		}
+		t.Run(set+" first", func(t *testing.T) {
+			host, box := homes(t)
+			fill(host, set)
+			missing, err := First(host, box, []Harness{harness.Antigravity})
+			must(t, err)
+			if got := folder(t, box); len(missing) != 0 || !maps.Equal(got, want) {
+				t.Fatalf("missing %v, %d files", missing, len(got))
+			}
+		})
+		for before := range sets {
+			t.Run(set+" after "+before, func(t *testing.T) {
+				host, box := homes(t)
+				fill(host, set)
+				fill(box, before)
+				put(t, filepath.Join(box, filepath.Dir(deepPath), "settings.json"), "{}")
+				want := maps.Clone(want)
+				want["settings.json"] = "{}"
+				l := login(t, host, harness.Antigravity)
+				said := run(box, l, l.Data())
+				if got := folder(t, box); said != Copied || !maps.Equal(got, want) {
+					t.Fatalf("%q, %d files", said, len(got))
+				}
+			})
+		}
+	}
+}
+
+// The empty file says nothing by itself: there is no login to copy.
+func TestLoginMarkAlone(t *testing.T) {
+	host, box := homes(t)
+	put(t, filepath.Join(host, markPath), "")
+	missing, err := First(host, box, []Harness{harness.Antigravity})
+	must(t, err)
+	if entries, err := os.ReadDir(box); err != nil || len(entries) != 0 || !slices.Equal(missing, []string{harness.Antigravity}) {
+		t.Fatal("copied without a login", missing, err)
+	}
+	if l, err := Read(host, harness.Antigravity); err != nil || len(l.Files) != 0 {
+		t.Fatal("a login where none is", err)
+	}
+	// Only that file can be empty.
+	put(t, filepath.Join(host, pairPath), "")
+	_, err = Read(host, harness.Antigravity)
+	refused(t, err)
+}
+
+// A copy that fails at any of the files leaves the old login as it was.
+func TestLoginSetFails(t *testing.T) {
+	for _, tc := range []string{"short", "a folder in the way"} {
+		t.Run(tc, func(t *testing.T) {
+			host, box := homes(t)
+			put(t, filepath.Join(host, pairPath), "new-login")
+			put(t, filepath.Join(host, deepPath), secret)
+			put(t, filepath.Join(box, pairPath), "old-login")
+			put(t, filepath.Join(box, markPath), "")
+			l := login(t, host, harness.Antigravity)
+			data := l.Data()
+			if tc == "short" {
+				data = data[1:]
+			} else {
+				must(t, os.Mkdir(filepath.Join(box, deepPath), 0700))
+			}
+			if said := run(box, l, data); said != "failed" {
+				t.Fatalf("%q", said)
+			}
+			checkFile(t, filepath.Join(box, pairPath), "old-login")
+			checkFile(t, filepath.Join(box, markPath), "")
+			assertNoTemp(t, filepath.Join(box, filepath.Dir(deepPath)))
+		})
+	}
+}
+
+// run runs the login's command in the box's home, and returns what it says.
+func run(box string, l Login, data []byte) string {
+	args := l.Command()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = []string{"HOME=" + box, "PATH=/usr/bin:/bin"}
+	cmd.Stdin = bytes.NewReader(data)
+	said, _ := cmd.Output()
+	return strings.TrimSpace(string(said))
 }

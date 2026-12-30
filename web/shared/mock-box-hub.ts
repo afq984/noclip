@@ -657,7 +657,7 @@ export class MockBoxes {
     if (box.reason === "incomplete" || box.reason === "pending_install")
       return fail("box_failed", { box: box.box, reason: box.reason,
         ...(failure === "partial_login" ? { file: ".claude/.credentials.json" } : {}) });
-    return ok({ box: box.box, ...(failure === "no_login" ? { noLogin: [".claude/.credentials.json"] } : {}) });
+    return ok({ box: box.box, ...(failure === "no_login" ? { noLogin: ["claude"] } : {}) });
   }
   private power(id: string, on: boolean): BoxReply {
     const box = this.boxes.find((b) => b.box === id);
