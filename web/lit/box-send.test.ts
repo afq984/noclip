@@ -767,11 +767,15 @@ test("a message that goes out as the agent moves on after a /clear leaves no cop
     await settle();
     assert.notEqual(model.key, from);
     assert.equal(model.draft, "next task");
+    const before = app.posted().length;
+    const repeated = model.compose();
+    await settle();
     if (typed !== model.draft) model.setDraft(typed);
     model.storage.update = update;
     for (const save of held) save();
-    await going;
+    await Promise.all([going, repeated]);
     await settle();
+    assert.equal(app.posted().length, before + 1);
     // What was written since is no copy.
     assert.equal(model.draft, typed === "next task" ? "" : typed);
   }
