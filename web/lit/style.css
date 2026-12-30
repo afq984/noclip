@@ -3873,11 +3873,16 @@ p {
 .history-line {
   display: flex;
 }
-/* A long folder is cut; the age after it isn't. */
+/* Cut the folder before the box name. Its state and the age keep their width. */
+.history-machine,
 .history-where {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.history-where {
+  flex-shrink: 1000000;
+  white-space: pre;
 }
 /* A list with no agents. */
 .list-none,

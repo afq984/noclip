@@ -219,7 +219,10 @@ A later resume never moves a cursor backwards. Message recovery is in §2.9.
 - **Sources**
   - Host agents' conversations (`m` is `box:host`), from the hub's records, `live` while the agent runs
     and then `term` is its ID. A session with a Host row is listed only once.
-    Other boxes contribute only the agents removed from the list.
+  - Other boxes’ agents with a conversation, from the hub’s records. The same key in two boxes
+    gives two rows. The latest known state change dates the row, or the run’s start when unknown.
+    Opening the row reads the agent’s file in its box, which may first need starting. Deleting a
+    box removes its rows.
   - The agents that the user removed from the list (`agent.remove`), of boxes too and of every harness: `m` and `term` name the
     agent as in `agents.snapshot`, and `lastSeenAt` is its age there. `key` is its conversation's, or `""` if it has none, as
     one that never started. A conversation that has a host agent's row has no second one.

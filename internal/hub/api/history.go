@@ -85,7 +85,7 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 			x.err(id, "internal")
 			return
 		}
-		rows = append(rows, x.removedRows(rows)...)
+		rows = append(rows, x.agentRows(rows)...)
 	}
 	short := func(path string) string { return path }
 	if x.s.Files != nil {
@@ -154,7 +154,7 @@ func (x *connection) hostKeys() (map[string]bool, error) {
 }
 
 // hostRows is the host agents' conversations. They are the hub's to show from
-// its records, whether the agent still runs or not; other boxes' stay theirs.
+// its records, whether the agent still runs or not.
 func (x *connection) hostRows() (out []historyRow, err error) {
 	if ok, err := x.hostTables(); err != nil || !ok {
 		return nil, err
@@ -192,19 +192,22 @@ func (x *connection) hostRows() (out []historyRow, err error) {
 	return out, rows.Err()
 }
 
-// removedRows is the agents that the user removed from the list, but for those that hosts has. One
-// that never had a conversation has no key.
-func (x *connection) removedRows(hosts []historyRow) (out []historyRow) {
+// agentRows adds the conversations of other boxes, and removed agents even
+// without a conversation. Opening a box conversation uses this same registry.
+func (x *connection) agentRows(hosts []historyRow) (out []historyRow) {
 	had := map[string]bool{}
 	for _, r := range hosts {
 		had[r.M+" "+r.Key] = true
 	}
 	for _, a := range x.s.State.All() {
-		if !a.Removed {
+		if !a.Removed && (here(a.M) || a.Conv == nil) {
 			continue
 		}
 		at := max(a.Since, a.Driver.StartedAt)
-		r := historyRow{M: a.M, Kind: a.Kind, Term: a.Term, Label: a.Name, Cwd: a.Cwd, FirstSeenAt: a.Driver.StartedAt, LastSeenAt: at, EndedAt: &at}
+		r := historyRow{M: a.M, Kind: a.Kind, Term: a.Term, Label: a.Name, Cwd: a.Cwd, FirstSeenAt: a.Driver.StartedAt, LastSeenAt: at, Live: !a.Driver.Ended()}
+		if !r.Live {
+			r.EndedAt = &at
+		}
 		if a.Conv != nil {
 			r.Key, r.Open = a.Conv.Key, true
 		}

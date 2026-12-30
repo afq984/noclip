@@ -710,7 +710,7 @@ export class HubStore extends HubState {
         before: next,
       });
     this.readHistory(undefined);
-    this.history = [...all.values()];
+    this.history = [...all.values()].filter((row) => !this.deleted.has(row.m));
     this.historyFor = read.words;
     this.historyNext = next ?? "";
     this.historyPages = done;
@@ -787,6 +787,7 @@ export class HubStore extends HubState {
   }
   private async forgetBox(id: string, machine: string, name: string) {
     this.deleted.set(machine, name);
+    this.history = this.history.filter((row) => row.m !== machine);
     const prefix = machine + "/";
     const drafts = { ...this.drafts };
     for (const key of Object.keys(drafts))

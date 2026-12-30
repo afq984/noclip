@@ -125,7 +125,10 @@ place of Settings.
 
 ### 4.3 History
 
-History lists local conversations from the harnesses' files, Host sessions and agents removed from the list. The hub combines them as in [api.md](api.md) §2.3.
+History lists local conversations from the harnesses' files and the conversations of Host and box
+agents. Agents still in the list appear here only when filtering by name or folder. Removed agents
+appear even without a conversation. A row from a stopped box says so with the box's name: "Box work (Stopped)".
+The hub combines them as in [api.md](api.md) §2.3.
 
 **Layout.** The page starts at the top, as wide as a phone or as a conversation. A row is the Agents
 list's row: the name, then folder and age, and "Live" where it is. A box is named

@@ -467,3 +467,48 @@ func TestHistoryBoxKeyAlsoOnHost(t *testing.T) {
 		t.Fatalf("box row took local file metadata: %+v", rows)
 	}
 }
+
+func TestHistoryOfBoxConversations(t *testing.T) {
+	f := newAPI(t)
+	check(t, f.s.Store.InstallBoxes())
+	f.s.Boxes = &Boxes{}
+	agent := func(box, kind, state string, at int64) hub.Agent {
+		term := "a-" + kind
+		return hub.Agent{M: "box:" + box, Term: term, Box: &hub.BoxRef{Box: box, Agent: term}, Kind: kind, Name: "Review", Cwd: "~/src",
+			Driver: &hub.Driver{Run: "j-" + term, State: state, StartedAt: at}, Conv: &hub.Conv{Key: kind + "/" + sessionID(1)}}
+	}
+	for _, id := range []string{"b-1", "b-2"} {
+		f.s.State.Box(hub.Box{Box: id, Phase: "running"})
+	}
+	a := agent("b-1", "claude", "live", 3)
+	b := agent("b-1", "codex", "stopped", 2)
+	noKey := agent("b-1", "failed", "failed", 4)
+	noKey.Conv = nil
+	f.s.State.BoxAgents("b-1", []hub.Agent{a, b, noKey})
+	f.s.State.BoxAgents("b-2", []hub.Agent{agent("b-2", "claude", "stopped", 1)})
+	c, _ := connectWelcome(t, f)
+	n := 0
+	query := func(before string) ([]historyRow, string) {
+		t.Helper()
+		n++
+		send(t, c, map[string]any{"t": "history.query", "id": fmt.Sprint("h", n), "q": "review", "limit": 2, "before": before})
+		page := until(t, c, "history.page")
+		return get[[]historyRow](page, "rows"), get[string](page, "next")
+	}
+	rows, next := query("")
+	if len(rows) != 2 || next == "" || rows[0].M != a.M || rows[0].Key != a.Conv.Key || !rows[0].Live || rows[0].EndedAt != nil ||
+		rows[1].Key != b.Conv.Key || rows[1].Live || rows[1].EndedAt == nil || !rows[1].Open || rows[1].Continue != nil {
+		t.Fatalf("first page: %+v", rows)
+	}
+	rows, next = query(next)
+	if len(rows) != 1 || next != "" || rows[0].M != "box:b-2" || rows[0].Key != a.Conv.Key {
+		t.Fatalf("last page: %+v", rows)
+	}
+	f.s.State.Box(hub.Box{Box: "b-2", Phase: "deleting"})
+	b.Driver = &hub.Driver{Run: "j-resumed", State: "live", StartedAt: 5}
+	f.s.State.BoxAgents("b-1", []hub.Agent{a, b})
+	rows, next = query("")
+	if len(rows) != 2 || next != "" || rows[0].Key != b.Conv.Key || !rows[0].Live || rows[1].M != a.M {
+		t.Fatalf("after resume and deletion: %+v", rows)
+	}
+}

@@ -860,6 +860,9 @@ test("deletion in another tab drops only this box, including offline work", asyn
   const receive = (msg: object) =>
     (model as unknown as { receive(m: object): void }).receive(msg);
   model.boxSupport = { ...model.boxSupport!, delete: true };
+  model.searchHistory();
+  await settle();
+  assert.ok(model.history.some((row) => row.m === "box:b-scenario"));
   model.online = false;
   await model.compose("First line");
   await model.compose("Second line");
@@ -885,6 +888,7 @@ test("deletion in another tab drops only this box, including offline work", asyn
   const deleting =
     "Box agent-working is being deleted. Its conversations are gone.";
   assert.equal(model.deletedBox, deleting);
+  assert.ok(!model.history.some((row) => row.m === "box:b-scenario"));
   assert.equal(model.boxSends.unsent, 0);
   assert.equal(saved().messages.length, 0);
   assert.match(

@@ -1808,12 +1808,15 @@ export class HubApp extends SignalWatcher(LitElement) {
     const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
     // A box or host agent that the hub still has is opened as itself.
     const agent = this.rowAgent(row);
+    const box = machine ? boxOf(m, agent) : undefined;
+    const note =
+      box && box.phase === "stopped" ? conversationBoxNote(m, box) : "";
     const running = agent
       ? agent.driver?.state !== "stopped" && agent.driver?.state !== "failed"
       : row.live;
     // A box's folder is written from its home, as where it was chosen.
     const folder = agent?.box && row.cwd ? shownFolder(row.cwd) : row.cwd;
-    const where = [machine, folder].filter(Boolean).join(" · ");
+    const where = machine || folder;
     const failed = agent && driverShown(agent)?.word === "Couldn't start";
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
@@ -1824,7 +1827,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         ><bdi>${row.label || row.title || row.term}</bdi></span
       >
       <span class="row-line2 history-line"
-        >${where ? html`<span class="history-where">${where}</span><span>&nbsp;·&nbsp;</span>` : nothing}<span
+        >${machine ? html`<span class="history-machine">${machine}</span>` : nothing}${note ? html`<span>&nbsp;(${note})</span>` : nothing}${folder ? html`<span class="history-where">${machine ? " · " : ""}${folder}</span>` : nothing}${where ? html`<span>&nbsp;·&nbsp;</span>` : nothing}<span
           >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${running ? " · Running" : failed ? " · Couldn't start" : ""}</span
         ></span
       >
