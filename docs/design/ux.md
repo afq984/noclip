@@ -607,6 +607,16 @@ the box shows up in the list. On `ok` the app sends one `box.start`, unless the 
 an earlier run. A `setup` failure keeps what was typed and reads as a Start's does, "Couldn't start:
 …"; `noLogin` adds "No Claude Code login to copy." under the box.
 
+**Adding a harness.** Where the hub can (`boxes.addHarness`), a box's sheet has a row for each
+harness that boxes can have and this one hasn't, after "Copy login again…": "Add Codex…". It is a
+step in the same sheet: "Add Codex to box api?", "The box has it from its next start. Your Codex
+login is copied in then.", New box's login warning, **Cancel** and **Add Codex**. Until that start the
+row reads "Codex · from the next start", with × to take it back. There is no Restart here, and the
+box's heading says nothing. New agent with that box says "Box api has Codex from its next start.", or
+starts the box if it's stopped. The box starts even where the login can't be copied, and says so
+under its heading: "No Codex login to copy." or "Couldn't copy the Codex login." Copying it from the
+box's sheet then isn't "again".
+
 **Boxes off.** With recorded boxes, one quiet line after the last group reads "Boxes are off:" and
 the hub's reason, and a box recorded as running reads "Not checked": "Boxes are off, so noclip
 can't check it." A hub with no boxes says nothing of them in the list.

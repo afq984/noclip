@@ -23,33 +23,76 @@ const phases: Record<Box["phase"], Shown> = {
   stopping: { status: "stopping", why: "" },
   deleting: { status: "deleting", why: "" },
 };
-/** What the app says before it asks the hub to create or stop a box. */
+const loggedOut = (others: boolean) =>
+  `Your agents on Host${others ? " and in other boxes" : ""} may get logged out.`;
+/** What the app says before it asks the hub to create, change or stop a box. */
 export const boxWarnings = {
   /** `others`: there are boxes beside the one that gets the logins. */
   create: (names: string[], others: boolean) =>
-    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. Your agents on Host${others ? " and in other boxes" : ""} may get logged out.`,
+    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. ${loggedOut(others)}`,
+  add: (name: string, others: boolean) =>
+    `The box has it from its next start. Your ${name} login is copied in then. ${loggedOut(others)}`,
   stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */
 const notes = {
   check_failed: "Couldn't check this box. Try again.",
-  settings_changed: "The hub's settings changed since this box started. Stop it, then start it.",
+  settings_changed:
+    "The hub's settings changed since this box started. Stop it, then start it.",
 };
-const reasons: Record<Exclude<BoxReason, keyof typeof notes | "unit_active" | "incompatible">, Shown> = {
-  delete_stop: { status: "deleting", why: "noclip can't tell if this box has stopped. Nothing is deleted yet." },
-  delete_files: { status: "deleting", why: "Some of it couldn't be deleted. It can't be started again." },
-  delete_records: { status: "deleting", why: "Its files are deleted, but noclip still has its records." },
-  incomplete: { status: "incomplete", why: "Setup didn't finish, so this box can't start." },
-  pending_install: { status: "pending", why: "Created, but not installed yet. Start tries again." },
+const reasons: Record<
+  Exclude<BoxReason, keyof typeof notes | "unit_active" | "incompatible">,
+  Shown
+> = {
+  delete_stop: {
+    status: "deleting",
+    why: "noclip can't tell if this box has stopped. Nothing is deleted yet.",
+  },
+  delete_files: {
+    status: "deleting",
+    why: "Some of it couldn't be deleted. It can't be started again.",
+  },
+  delete_records: {
+    status: "deleting",
+    why: "Its files are deleted, but noclip still has its records.",
+  },
+  incomplete: {
+    status: "incomplete",
+    why: "Setup didn't finish, so this box can't start.",
+  },
+  pending_install: {
+    status: "pending",
+    why: "Created, but not installed yet. Start tries again.",
+  },
   start_failed: { status: "failed", why: "The last start failed." },
   exited: { status: "failed", why: "The box stopped by itself." },
-  start_unconfirmed: { status: "starting", why: "Can't confirm whether the box started." },
-  stop_unconfirmed: { status: "stopping", why: "Can't confirm that the box has stopped." },
-  stalled: { status: "recovering", why: "An agent's output can't be read. Stop the box, start it, then Resume." },
-  recovery_failed: { status: "recovering", why: "noclip can't reopen this box. Stop it, start it, then Resume." },
-  closed: { status: "failed", why: "The hub has closed this box. Its log says why; Stop still works." },
+  start_unconfirmed: {
+    status: "starting",
+    why: "Can't confirm whether the box started.",
+  },
+  stop_unconfirmed: {
+    status: "stopping",
+    why: "Can't confirm that the box has stopped.",
+  },
+  stalled: {
+    status: "recovering",
+    why: "An agent's output can't be read. Stop the box, start it, then Resume.",
+  },
+  recovery_failed: {
+    status: "recovering",
+    why: "noclip can't reopen this box. Stop it, start it, then Resume.",
+  },
+  closed: {
+    status: "failed",
+    why: "The hub has closed this box. Its log says why; Stop still works.",
+  },
 };
-const known = new Set<string>([...Object.keys(notes), ...Object.keys(reasons), "unit_active", "incompatible"]);
+const known = new Set<string>([
+  ...Object.keys(notes),
+  ...Object.keys(reasons),
+  "unit_active",
+  "incompatible",
+]);
 /** The box's reason, if this build knows it. A newer hub may send another: it then says nothing. */
 export const boxReason = (box: Box): BoxReason | undefined =>
   box.reason && known.has(box.reason) ? box.reason : undefined;
@@ -64,14 +107,24 @@ export function boxStatus(box: Box): Shown {
   // A phase this build doesn't know claims nothing.
   const phase: Shown = phases[box.phase] ?? { status: "unknown", why: "" };
   if (box.router === "restart" || reason === "incompatible")
-    return { status: "restart", why: "This box speaks an incompatible version. Stop it, then start it." };
+    return {
+      status: "restart",
+      why: "This box speaks an incompatible version. Stop it, then start it.",
+    };
   if (reason === "check_failed" || reason === "settings_changed")
-    return { status: box.router ? "recovering" : phase.status, why: notes[reason] };
+    return {
+      status: box.router ? "recovering" : phase.status,
+      why: notes[reason],
+    };
   // A Start leaves it alone; Stop ends it.
   if (reason === "unit_active")
-    return { status: "failed", why: "An unexpected box process is running. Stop the box to end it." };
+    return {
+      status: "failed",
+      why: "An unexpected box process is running. Stop the box to end it.",
+    };
   if (reason) return reasons[reason];
-  if (box.router) return { status: "recovering", why: "Reconnecting to the box." };
+  if (box.router)
+    return { status: "recovering", why: "Reconnecting to the box." };
   return phase;
 }
 
@@ -83,12 +136,15 @@ type Told = Exclude<
 const drivers: Record<Told, string> = {
   start_failed: "The agent didn't start.",
   init_failed: "The agent started but didn't become ready.",
-  start_unconfirmed: "Can't tell whether the agent started. Its name and session stay reserved; stopping the box ends it.",
-  exit_unknown: "Can't learn whether the agent exited. Stopping the box ends it.",
+  start_unconfirmed:
+    "Can't tell whether the agent started. Its name and session stay reserved; stopping the box ends it.",
+  exit_unknown:
+    "Can't learn whether the agent exited. Stopping the box ends it.",
   output_lost: "Part of its output may be missing.",
 };
 /** What a question's card says while a box's questions can't be answered from the app. */
-export const answerNote = "Can’t be answered here yet. Press Stop, then write your answer.";
+export const answerNote =
+  "Can’t be answered here yet. Press Stop, then write your answer.";
 /** What the app says about a box agent's driver, or "" when there's nothing to add. */
 export function driverNote(driver: Driver): string {
   if (driver.state === "stopped") {
@@ -97,10 +153,15 @@ export function driverNote(driver: Driver): string {
       return `It switched to another conversation, which noclip doesn't show.${driver.resume ? " Resume returns to this one." : ""}`;
     if (driver.reason === "output_lost") return drivers.output_lost;
   }
-  if (driver.loss) return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
+  if (driver.loss)
+    return "Some of this agent’s output can’t be read. To go on, stop its box, start it, then Resume.";
   if (driver.state === "stopping") return "If it doesn't exit, stop its box.";
   // One that noclip has lost track of (lit/driver-word.ts): what to do, on its row.
-  if (driver.reason === "stalled" || driver.reason === "session_moved" || driver.reason === "output_unusable")
+  if (
+    driver.reason === "stalled" ||
+    driver.reason === "session_moved" ||
+    driver.reason === "output_unusable"
+  )
     return `Stop it, then ${driver.state === "live" ? "Resume" : "try again"}`;
   return driver.reason ? drivers[driver.reason] : "";
 }

@@ -102,9 +102,11 @@ export class BoxCreate {
     const picked = this.form.get().picked;
     if (picked) return among(picked);
     // As in the newest box, the last one listed. Without one, the first that's offered.
-    const last = among(
-      model.boxes.filter((b) => !b.kind).at(-1)?.harnesses ?? [],
-    );
+    const newest = model.boxes.filter((b) => !b.kind).at(-1);
+    const last = among([
+      ...(newest?.harnesses ?? []),
+      ...(newest?.addedHarnesses ?? []),
+    ]);
     return last.length ? last : offered.slice(0, 1);
   }
   type(label: string) {

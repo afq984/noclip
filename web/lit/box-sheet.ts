@@ -19,9 +19,12 @@ import {
   copiesLogins,
   harnessName,
   loginTrouble,
+  neverCopied,
   rereads,
 } from "./box-login.ts";
 import { boxWarnings } from "../shared/box-status.ts";
+import { couldnt } from "./box-asks.ts";
+import { harnessesToAdd, takesHarnesses } from "./box-harness.ts";
 import type { BindMount } from "../shared/protocol.ts";
 import {
   mountable,
@@ -63,6 +66,10 @@ export class HubBoxSheet extends SheetElement {
   @state() private accessor copying = false;
   /** The ticks of the step. Unset: as it opened. */
   @state() private accessor ticked: string[] | undefined;
+  /** The harness that the step on show adds. */
+  @state() private accessor giving = "";
+  /** The harness that's being asked for, or what went wrong with it. */
+  @state() private accessor given: { kind: string; wrong?: string } | undefined;
   @state() private accessor asking = false;
   /** The step that restarts the box, from its folders. */
   @state() private accessor restarting = false;
@@ -78,6 +85,11 @@ export class HubBoxSheet extends SheetElement {
     // A copy goes on whatever else becomes of the box, and its sheet says what came of it.
     if (this.copying || this.copy)
       return copies ? { box, offer, remove } : undefined;
+    if (this.giving)
+      return takesHarnesses(this.model, box) &&
+        !box.harnesses.includes(this.giving)
+        ? { box, offer, remove }
+        : undefined;
     if (this.restarting)
       return restartable(box, offer) ? { box, offer, remove } : undefined;
     // The folders stay whatever the box does: its state is shown with them.
@@ -86,7 +98,10 @@ export class HubBoxSheet extends SheetElement {
     if (
       this.asking
         ? remove
-        : (offer || remove || mountable(this.model, box)) &&
+        : (offer ||
+            remove ||
+            mountable(this.model, box) ||
+            takesHarnesses(this.model, box)) &&
           stateOf(box) === this.was
     )
       return { box, offer, remove };
@@ -181,6 +196,92 @@ export class HubBoxSheet extends SheetElement {
       `[data-box="${CSS.escape(box.box)}"] .box-head .group-h`,
     );
     this.close();
+  }
+  /** Gives the box a harness from its next start on, or takes that back. */
+  private async give(box: Box, kind: string, on: boolean) {
+    const m = this.model;
+    const mine = { kind };
+    this.given = mine;
+    const reply = await m.askRequest({
+      t: on ? "box.harnesses.add" : "box.harnesses.remove",
+      id: m.id(),
+      box: box.box,
+      harness: kind,
+    });
+    if (this.given !== mine) return;
+    // After a lost answer the box's rows tell.
+    const wrong =
+      reply?.t === "err" && reply.code !== "outcome_unknown"
+        ? couldnt(`${on ? "add" : "take back"} ${harnessName(m, kind)}`, reply)
+        : undefined;
+    this.given = wrong ? { kind, wrong } : undefined;
+    if (wrong) return;
+    this.giving = "";
+    await this.updateComplete;
+    this.querySelector<HTMLElement>(".sheet-close")?.focus();
+  }
+  private giveStep(box: Box) {
+    const m = this.model;
+    const kind = this.giving;
+    const name = harnessName(m, kind);
+    const title = `Add ${name} to box ${box.label}?`;
+    const wrong = this.given?.wrong;
+    const running = !!this.given && !wrong;
+    return this.sheet(
+      title,
+      html`<h2 class="box-sheet-title">${title}</h2>
+        <p>
+          ${boxWarnings.add(
+            name,
+            m.boxes.some((b) => b !== box && !b.kind),
+          )}
+        </p>
+        ${wrong ? html`<p role="alert">${wrong}</p>` : nothing}
+        ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+        <div class="sheet-acts">
+          <button class="btn cancel" @click=${() => this.close()}>
+            Cancel
+          </button>
+          <button
+            class="btn"
+            data-once
+            ?disabled=${!m.online || running}
+            @click=${() => void this.give(box, kind, true)}
+          >
+            ${running ? html`<span class="spinner"></span>Adding…` : `Add ${name}`}
+          </button>
+        </div>`,
+    );
+  }
+  private giveRows(box: Box) {
+    return harnessesToAdd(this.model, box).map(({ kind, name, next }) =>
+      next
+        ? html`<div class="harness-next">
+              ${icon("plus")}<span>${name} · from the next start</span>
+              <button
+                type="button"
+                class="icon-btn mount-remove"
+                aria-label=${`Don't add ${name}`}
+                ?disabled=${!this.model.online || (!!this.given && !this.given.wrong)}
+                @click=${() => void this.give(box, kind, false)}
+              >
+                ${icon("close")}
+              </button>
+            </div>
+            ${this.given?.kind === kind && this.given.wrong ? html`<p role="alert">${this.given.wrong}</p>` : nothing}`
+        : html`<button
+            type="button"
+            class="btn btn-quiet"
+            @click=${async () => {
+              this.given = undefined;
+              this.giving = kind;
+              await this.updateComplete;
+              this.querySelector<HTMLElement>(".cancel")?.focus();
+            }}
+          >
+            ${icon("plus")}Add ${name}…
+          </button>`,
+    );
   }
   private restartStep(box: Box) {
     const m = this.model;
@@ -347,7 +448,11 @@ export class HubBoxSheet extends SheetElement {
     const troubles = new Set(
       done ? failed.map((kind) => loginTrouble(m, box, kind, done[kind]!)) : [],
     );
-    const title = `Copy login${many ? "s" : ""} into box ${box.label} again?`;
+    // The only one there is to copy, which the box never got.
+    const first = kinds.length === 1 && neverCopied(m, box, kinds[0]!);
+    const title = first
+      ? `Copy login into box ${box.label}?`
+      : `Copy login${many ? "s" : ""} into box ${box.label} again?`;
     const leave = () => {
       m.boxLogins.clear(box.box);
       this.close();
@@ -396,7 +501,7 @@ export class HubBoxSheet extends SheetElement {
           )}
         </p>
         <p>
-          ${many ? "They replace those" : "It replaces the one"} in the box.
+          ${first ? "" : many ? "They replace those in the box." : "It replaces the one in the box."}
           This helps only if
           ${new Intl.ListFormat("en").format(names(ticked.length ? ticked : kinds))}
           still ${(ticked.length || kinds.length) > 1 ? "work" : "works"} on
@@ -450,6 +555,7 @@ export class HubBoxSheet extends SheetElement {
     const { box, offer, remove } = shown;
     const m = this.model;
     if (this.copying || this.copy) return this.copyStep(box);
+    if (this.giving) return this.giveStep(box);
     if (this.restarting) return this.restartStep(box);
     if (this.mounting) return this.mountStep(box, offer);
     // One removed while the box runs counts until the box stops: it's still mounted.
@@ -488,10 +594,13 @@ export class HubBoxSheet extends SheetElement {
           </button>
           ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
       : nothing;
+    const giveRows = this.giveRows(box);
     const rows =
-      foldersRow === nothing && copyRow === nothing
+      foldersRow === nothing && copyRow === nothing && !giveRows.length
         ? nothing
-        : html`<div class="sheet-changes">${foldersRow}${copyRow}</div>`;
+        : html`<div class="sheet-changes">
+            ${foldersRow}${copyRow}${giveRows}
+          </div>`;
     const button = html`<button
       class="btn ${this.asking ? "" : "btn-quiet "}delete-box"
       data-once
@@ -541,7 +650,7 @@ export class HubBoxSheet extends SheetElement {
       return this.sheet(
         `Box ${box.label}`,
         html`<h2 class="box-sheet-title">${box.label} · ${boxNote(box)}</h2>
-          ${foldersRow === nothing ? nothing : html`<div class="sheet-changes">${foldersRow}</div>`}
+          ${foldersRow === nothing && !giveRows.length ? nothing : html`<div class="sheet-changes">${foldersRow}${giveRows}</div>`}
           ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}${deletion}`,
       );
     const pending = m.online ? m.boxAsks.pending(box) : undefined;

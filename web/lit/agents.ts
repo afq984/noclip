@@ -1,4 +1,5 @@
-import { copiesLogins, loginTrouble } from "./box-login.ts";
+import { takesHarnesses } from "./box-harness.ts";
+import { copiesLogins, harnessName, loginTrouble } from "./box-login.ts";
 import { mountable } from "./bind-mounts.ts";
 import { commentsOf } from "./comments.ts";
 import { LitElement, html, nothing } from "lit";
@@ -449,6 +450,11 @@ export class HubAgents extends SignalWatcher(LitElement) {
         }
         <div class="machine-groups">
           ${m.boxes.map((box) => {
+            const copies = m.boxLogins.of(box.box)?.done ?? {};
+            // Of a harness the box was given later. A copy asked for since has its own words.
+            const first = Object.entries(box.noLogin ?? {}).filter(
+              ([kind]) => !copies[kind],
+            );
             const logins = m.boxCreate.noLogin(box.box).map((file) => {
               // The harness whose login it is, by the file's folder.
               const harness = m.boxSupport?.harnesses.find((h) =>
@@ -456,6 +462,8 @@ export class HubAgents extends SignalWatcher(LitElement) {
               );
               return harness?.name ?? file;
             });
+            for (const [kind, result] of first)
+              if (result === "none") logins.push(harnessName(m, kind));
             const inBox = rows.filter((a) => a.box?.box === box.box);
             const ended = inBox.filter((a) => inStoppedFold(m, a));
             const others = inBox.filter((a) => !ended.includes(a));
@@ -511,6 +519,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                     (!busy &&
                       (canDelete(m, box) ||
                         copiesLogins(m, box) ||
+                        takesHarnesses(m, box) ||
                         mountable(m, box)))) &&
                   !host
                     ? html`<button
@@ -588,7 +597,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
                 ${failure ? html`<p class="box-notice" role="status">${failure}</p>` : nothing}
                 ${[
                   ...new Set(
-                    Object.entries(m.boxLogins.of(box.box)?.done ?? {})
+                    [
+                      ...Object.entries(copies),
+                      ...first.filter(([, result]) => result !== "none"),
+                    ]
                       .filter(([, result]) => result !== "copied")
                       .map(([kind, result]) =>
                         loginTrouble(m, box, kind, result),

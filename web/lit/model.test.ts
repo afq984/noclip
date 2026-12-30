@@ -2224,6 +2224,8 @@ test("a new box takes only the selected harnesses that can start agents in boxes
   await settle();
   assert.deepEqual(hub.boxes.boxes[0]!.harnesses, ["three"]);
   assert.deepEqual(form.picked(model), ["three"], "the next is as this one");
+  model.boxes[0] = { ...model.boxes[0]!, addedHarnesses: ["one"] };
+  assert.deepEqual(form.picked(model), ["one", "three"], "as it'll be");
 });
 
 test("a failed Create keeps its name and a new press uses only current offers", async (t) => {

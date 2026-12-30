@@ -294,14 +294,16 @@ export const takesAgents = (model: HubStore, box: Box | undefined) =>
 
 const boxKind = (box: Box) => (box.kind === "host" ? "host" : "box");
 
-/** Each harness that can be started in a box. */
+/** Each harness that can be started in a box. One that a stopped box was given since is there: its
+ * next start is the one that's offered. */
 export function picks(model: HubStore, box: Box | undefined) {
   return reports(model)
     .filter(
       (h) =>
         !!box &&
         box.phase !== "deleting" &&
-        box.harnesses.includes(h.kind) &&
+        (box.harnesses.includes(h.kind) ||
+          (box.phase === "stopped" && box.addedHarnesses?.includes(h.kind))) &&
         h.places?.includes(boxKind(box)),
     )
     .map((h) => ({ harness: h.kind, label: h.name }));
@@ -336,6 +338,11 @@ export function notThere(
   };
   if (!report?.places?.length)
     return `noclip can't run ${name} now.${pick(here)}`;
+  if (
+    box.addedHarnesses?.includes(harness) &&
+    report.places.includes(boxKind(box))
+  )
+    return `${boxName(box)} has ${name} from its next start.`;
   if (!here) return "No agent can be started here. Pick another place.";
   const kind = boxKind(box);
   if (!report.places.includes(kind)) {
