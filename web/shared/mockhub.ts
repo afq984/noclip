@@ -25,7 +25,6 @@ import type {
   Cleared,
   ClientMessage,
   CloseCode,
-  Frame,
   Diff,
   ErrorCode,
   HubMessage,
@@ -48,7 +47,6 @@ export interface Fixtures {
   /** Conversations beyond the per-machine fixture pages. */
   pages?: Page[];
   asks: { permission: Ask; question: Ask; codex: Ask };
-  screens: Frame[];
   fetch: Record<
     string,
     | { key: string; text: string; diff?: never }
@@ -541,9 +539,6 @@ export class MockHub {
         request: x.request,
         state: x.state,
       })),
-      viewingScreens: [...this.clients].flatMap((c) =>
-        [...c.screens].map((agent) => ({ device: c.device, agent })),
-      ),
       presence: [...this.clients]
         .filter((c) => c.presence)
         .map((c) => ({ device: c.device, ...c.presence })),
@@ -1213,15 +1208,6 @@ export class MockHub {
         });
         break;
       }
-      case "screen.view":
-        if (q.on) {
-          c.screens.add(agentID(q));
-          this.frame(c, q.m, q.term);
-        } else c.screens.delete(agentID(q));
-        break;
-      case "screen.refresh":
-        this.frame(c, q.m, q.term, re);
-        break;
       case "send":
         this.accept(c, q);
         break;
@@ -1325,21 +1311,6 @@ export class MockHub {
       default:
         this.emit(c, { t: "ok", re });
     }
-  }
-  private frame(c: MockTransport, m: string, term: string, re?: string) {
-    const frame = clone(
-      this.fixtures.screens.find((f) => f.m === m && f.term === term) ??
-        this.fixtures.screens[0]!,
-    );
-    frame.dialogExact =
-      this.agents.find((a) => a.m === m && a.term === term)?.ask?.exact ?? "";
-    this.emit(c, {
-      ...frame,
-      t: "screen.frame",
-      m,
-      term,
-      ...(re ? { re } : {}),
-    });
   }
   private publish(r: RecordSend, re?: string) {
     if (this.holdAskOutcomes && r.request.kind === "ask" && r.state.state === "done") return;
@@ -1804,24 +1775,6 @@ export class MockHub {
         return;
       }
     }
-    if (q.kind === "raw" || (q.kind === "keys" && "stable" in q.aim)) {
-      if (a.ask) {
-        refuse("dialog_open", { dialog: a.ask.id });
-        return;
-      }
-      if (
-        "stable" in q.aim &&
-        q.aim.stable !==
-          (
-            this.fixtures.screens.find(
-              (f) => f.m === q.m && f.term === q.term,
-            ) ?? this.fixtures.screens[0]!
-          ).stable
-      ) {
-        refuse("screen_changed");
-        return;
-      }
-    }
     this.transition(r, { ...r.state, state: "sending" });
     if (q.kind === "text") {
       const promptId = this.append(q.m, q.aim.conv, q.payload.text, r.device);
@@ -1865,7 +1818,6 @@ export class MockTransport implements Transport {
   presence: Presence | undefined;
   presenceAt = 0;
   watches = new Set<string>();
-  screens = new Set<string>();
   private hub: MockHub;
   readonly device: string;
   /** Why the hub closed the socket, when it did. */
@@ -1911,7 +1863,6 @@ export class MockTransport implements Transport {
     this.resumed = false;
     this.presence = undefined;
     this.watches.clear();
-    this.screens.clear();
     for (const fn of this.connections) fn(value);
     if (value) this.hub.connected(this);
   }
@@ -1929,13 +1880,12 @@ export async function loadFixtures(long = false): Promise<Fixtures> {
     if (!r.ok) throw Error(`Fixture ${name}: ${r.status}`);
     return r.json() as Promise<unknown>;
   };
-  const [agents, claude, codex, asks, screens, fetchData, longPage] =
+  const [agents, claude, codex, asks, fetchData, longPage] =
     await Promise.all([
       read("agents"),
       read("claude"),
       read("codex"),
       read("asks"),
-      read("screens"),
       read("fetch"),
       long ? read("long") : Promise.resolve(undefined),
     ]);
@@ -1944,7 +1894,6 @@ export async function loadFixtures(long = false): Promise<Fixtures> {
     claude,
     codex,
     asks,
-    screens,
     fetch: fetchData,
     ...(longPage ? { long: longPage } : {}),
   } as Fixtures;

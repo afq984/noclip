@@ -838,7 +838,7 @@ export interface Agent {
 export interface Presence {
   m?: string;
   term?: string;
-  view?: "transcript" | "screen";
+  view?: "transcript";
   visible: boolean;
   active: boolean;
 }
@@ -889,26 +889,6 @@ export interface Page {
 }
 /** When, in ms, and the key of the conversation before it, on `local`, if the hub can show that. */
 export type Cleared = { at: number; before?: string };
-export type Style = { fg?: number | string; bg?: number | string } & Partial<
-  Record<"b" | "d" | "i" | "u" | "r" | "s", 1>
->;
-export type Run = [text: string, style: number, cells?: number];
-export interface Frame {
-  m: string;
-  term: string;
-  rev: number;
-  hash: string;
-  stable: string;
-  dialogExact: string;
-  scrolled: boolean;
-  asOf: number;
-  styles: Style[];
-  lines: Run[][];
-}
-export type ScreenDiff = Omit<Frame, "lines"> & {
-  base: number;
-  set: [number, Run[]][];
-};
 export type Key =
   | "Up"
   | "Down"
@@ -1344,14 +1324,6 @@ export type ClientMessage =
       limit?: number;
     }
   | { t: "history.summaries"; id: string; items: { m: string; key: string }[] }
-  | {
-      t: "screen.view";
-      m: string;
-      term: string;
-      on: boolean;
-      rate: "normal" | "slow";
-    }
-  | { t: "screen.refresh"; id: string; m: string; term: string }
   | Send
   | { t: "send.verify"; id: string; rid: string }
   | { t: "send.cancel"; id: string; rid: string }
@@ -1600,8 +1572,6 @@ export type HubMessage =
         state: "ok" | "missing" | "unreachable";
       }[];
     }
-  | ({ t: "screen.frame"; re?: string } & Frame)
-  | ({ t: "screen.diff" } & ScreenDiff)
   | { t: "rules"; re: string; rules: Rules }
   | { t: "devices"; re: string; devices: Device[] };
 export type CloseCode = 4400 | 4401 | 4403 | 4408 | 4426;

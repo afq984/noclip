@@ -16,7 +16,7 @@ const read = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
 const fixtures = {
   agents: read("agents"), claude: read("claude"), codex: read("codex"),
-  asks: read("asks"), screens: read("screens"), fetch: read("fetch"),
+  asks: read("asks"), fetch: read("fetch"),
 } as Fixtures;
 const flush = () => new Promise<void>((r) => setImmediate(r));
 type Without<T> = T extends unknown ? Omit<T, "id"> : never;
@@ -718,8 +718,6 @@ test("a box address never reaches a terminal", async () => {
   }
   assert.equal(await result({ ...prompt(a, "mixed-001"), m: "local" } as unknown as Without<BoxSend>),
     "bad_request");
-  assert.equal(await result({ t: "screen.refresh", m: a.m, term: a.term }), "not_supported");
-  assert.equal(messages.some((m) => m.t === "screen.frame"), false);
   assert.equal(await result({ t: "history.summaries", items: [{ m: a.m, key: a.conv!.key }] }), "not_supported");
   // A send that names a box never reaches the terminal its m and term point at.
   const real = hub.inspect().agents.find((t) => !t.box && t.conv)!, sent = hub.inspect().sends.length;
@@ -730,7 +728,6 @@ test("a box address never reaches a terminal", async () => {
   // A terminal on a machine named like the box is a terminal, and the box's input isn't its.
   hub["addFixtureAgent"]({ ...real, m: a.box!.box, term: a.term });
   assert.equal(await result({ t: "send.verify", rid: rid("boxed-00") }), "not_supported");
-  assert.equal(messages.some((m) => m.t === "screen.frame"), false);
   hub.boxes.scene("a-scenario", { driver: { state: "live", run: a.driver!.run }, status: "idle" });
   const state = await request(prompt(agent("a-scenario"), "prompt-01"));
   assert.ok(state.t === "box.send.state");

@@ -36,9 +36,10 @@ const read = (name: string): unknown =>
     ),
   );
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "screens", "fetch"].map(
-    (name) => [name, read(name)],
-  ),
+  ["agents", "claude", "codex", "long", "asks", "fetch"].map((name) => [
+    name,
+    read(name),
+  ]),
 ) as unknown as Fixtures;
 test("transcriptRange reads the six-field cursor and ignores older ones", () => {
   const start = "ffebe1cd:0123456789abcdef:10";

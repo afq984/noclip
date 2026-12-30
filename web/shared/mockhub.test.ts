@@ -14,7 +14,6 @@ const fixtures = {
   codex: read("codex"),
   long: read("long"),
   asks: read("asks"),
-  screens: read("screens"),
   fetch: read("fetch"),
 } as Fixtures;
 const flush = () => new Promise<void>((r) => queueMicrotask(r));
@@ -286,21 +285,11 @@ test("expired offline input never delivers", async () => {
   const last = states(s.messages).at(-1)!;
   assert.equal(last.state === "done" && last.reason, "held_too_long");
 });
-test("screen view returns styled frame, unseen conversation receives no events", async () => {
+test("unseen conversation receives no events", async () => {
   const s = await setup();
   s.hub.stalePrompt();
-  s.transport.send({
-    t: "screen.view",
-    m: "devbox",
-    term: "permission",
-    on: true,
-    rate: "normal",
-  });
   await flush();
   assert.equal(s.messages.filter((m) => m.t === "conv.events").length, 0);
-  assert.ok(
-    s.messages.some((m) => m.t === "screen.frame" && m.hash.length === 32),
-  );
 });
 test("conversation resume after append returns only new events", async () => {
   const s = await setup();
@@ -342,7 +331,7 @@ test("stale hash and held keys refuse without applying input", async () => {
     m: "local",
     term: "claude",
     kind: "keys",
-    aim: { stable: fixtures.screens[0]!.stable },
+    aim: { stable: "" },
     payload: { keys: ["Enter"], count: 1 },
     clientAt: s.hub.now(),
     heldMs: 1,

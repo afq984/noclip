@@ -266,7 +266,7 @@ test("4426 waits for activation and reloads once per immutable shell version", a
 
 test("same session wrapper preserves mock handshake and reconnect stream", async t => {
   const read = (name: string) => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url), "utf8"));
-  const fixtures = Object.fromEntries(["agents", "claude", "codex", "asks", "screens", "fetch"].map(n => [n, read(n)])) as unknown as Fixtures;
+  const fixtures = Object.fromEntries(["agents", "claude", "codex", "asks", "fetch"].map(n => [n, read(n)])) as unknown as Fixtures;
   const hub = new MockHub(fixtures); const session = new Session(hub.transport(), mockAuth);
   t.after(() => session.close()); const seen: string[] = []; session.subscribe(m => seen.push(m.t)); session.connect(); await flush();
   assert.deepEqual(seen.slice(0, 2), ["welcome", "agents.snapshot"]);

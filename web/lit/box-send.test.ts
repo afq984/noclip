@@ -20,17 +20,15 @@ import { composerLine } from "./composer-line.ts";
 import { boxDropped } from "../shared/recovery.ts";
 
 const fixtures = Object.fromEntries(
-  ["agents", "claude", "codex", "long", "asks", "screens", "fetch"].map(
-    (name) => [
-      name,
-      JSON.parse(
-        readFileSync(
-          new URL(`../shared/fixtures/${name}.json`, import.meta.url),
-          "utf8",
-        ),
+  ["agents", "claude", "codex", "long", "asks", "fetch"].map((name) => [
+    name,
+    JSON.parse(
+      readFileSync(
+        new URL(`../shared/fixtures/${name}.json`, import.meta.url),
+        "utf8",
       ),
-    ],
-  ),
+    ),
+  ]),
 ) as unknown as Fixtures;
 const settle = async () => {
   for (let i = 0; i < 8; i++) await setImmediate();
