@@ -2027,10 +2027,17 @@ test("nothing changes what a start is asked with while it's saved or waits", asy
 test("a local Antigravity read error goes away when the page arrives", async (t) => {
   const key = "agy/example";
   const { model } = await setup(t, "/c/local/" + key);
+  const page = { ...fixtures.claude, t: "conv.page" as const, m: "local", key };
+  model["receive"]({ ...page, fromStart: false });
   const re = model["opened"]!.id;
   model["receive"]({ t: "err", re, code: "internal", msg: "internal" });
   assert.equal(model.refusal, "Something went wrong (internal).");
-  model["receive"]({ ...fixtures.claude, t: "conv.page", m: "local", key });
+  model.earlier();
+  const older = model["before"].get()!.re;
+  model["receive"]({ ...page, re: older, fromStart: true });
+  assert.equal(model.page?.fromStart, true);
+  assert.equal(model.refusal, "Something went wrong (internal).");
+  model["receive"](page);
   assert.equal(model.refusal, undefined);
   assert.equal(model.error, "");
 });

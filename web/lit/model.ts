@@ -1011,8 +1011,9 @@ export class HubStore extends HubState {
         // A late conv.before after leaving would look like the newest page.
         // Only a reply still requested or a live update without a request ID belongs here.
         if (m.re && !earlier && m.re !== this.opened?.id) break;
-        if (this.openRefusal.get()?.id === id) this.openRefusal.set(undefined);
         if (earlier) this.before.set(undefined);
+        else if (this.openRefusal.get()?.id === id)
+          this.openRefusal.set(undefined);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
           !!previous?.stream.gen && previous.stream.gen !== m.stream.gen;
