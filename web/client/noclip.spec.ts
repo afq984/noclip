@@ -51,43 +51,6 @@ test.beforeAll(async () => {
     env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("HERDR_") && !["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_DATA_HOME"].includes(key)));
     Object.assign(env, { HOME: resolve(root, "home"), XDG_CONFIG_HOME: resolve(root, "config"), XDG_STATE_HOME: resolve(root, "state"), XDG_RUNTIME_DIR: resolve(root, "runtime"), XDG_CACHE_HOME: resolve(root, "cache"), XDG_DATA_HOME: resolve(root, "data"),
       PATH: `${root}/bin:${process.env.PATH}` });
-    // Disable discovery outside this fixture. The coordinator fixture drives only local agents.
-    writeFileSync(resolve(root, "bin/herdr"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-    const coordinator = resolve(root, "bin/coordinator");
-    const change = resolve(root, "change-status");
-    writeFileSync(
-      coordinator,
-      `#!${process.execPath}
-const { createHash } = require("node:crypto");
-const { existsSync, readFileSync } = require("node:fs");
-const { createInterface } = require("node:readline");
-const buildId = createHash("sha256").update(readFileSync(__filename)).digest("hex");
-const arch = process.arch === "x64" ? "linux/amd64" : "linux/arm64";
-const replies = createInterface({ input: process.stdin });
-const send = frame => console.log(JSON.stringify(frame));
-let timer;
-replies.on("line", line => {
-  const { id, method } = JSON.parse(line);
-  if (method === "hello") {
-    send({ id, result: { build_id: buildId, arch, protocol: 3, herdr: { running: true, protocol: 22 } } });
-  } else if (method === "agents.watch") {
-    const agent = { terminal: "t1", agent: "claude", label: "Regression agent", status: "idle", stateSeq: 1 };
-    send({ stream: id, seq: 1, data: { type: "snapshot", agents: [agent] } });
-    timer = setInterval(() => {
-      if (!existsSync(${JSON.stringify(change)})) return;
-      clearInterval(timer);
-      send({ stream: id, seq: 2, data: { type: "agent", agent: { ...agent, status: "working", stateSeq: 2 } } });
-    }, 25);
-  } else if (method === "cancel") {
-    clearInterval(timer);
-  } else {
-    send({ id, error: { code: "method", message: "unexpected fixture request" } });
-  }
-});
-replies.on("close", () => clearInterval(timer));
-`,
-      { mode: 0o700 },
-    );
     socket = resolve(socketDir, "a.sock");
     const config = resolve(root, "noclip.toml");
     const port = Number(process.env.NOCLIP_CLIENT_PORT ?? 0);
@@ -117,7 +80,7 @@ replies.on("close", () => clearInterval(timer));
         "--state",
         resolve(root, "noclip-state"),
         "--coord",
-        coordinator,
+        resolve(root, "unused"),
         "--assets",
         assets,
       ],
@@ -138,18 +101,16 @@ replies.on("close", () => clearInterval(timer));
 });
 test.afterAll(cleanup);
 
-test("real hub upsert-only delta updates the agent list without page errors", async ({
+test("the real hub opens the app with boxes off on TCP", async ({
   page,
 }) => {
   const errors: Error[] = [];
-  const deltas: unknown[] = [];
   const welcomes: unknown[] = [];
   const auths: unknown[] = [];
   page.on("pageerror", (error) => errors.push(error));
   page.on("websocket", (ws) => {
     ws.on("framereceived", (frame) => {
       const message = JSON.parse(String(frame.payload));
-      if (message.t === "agents.delta") deltas.push(message);
       if (message.t === "welcome") welcomes.push(message);
     });
     ws.on("framesent", (frame) => {
@@ -166,10 +127,7 @@ test("real hub upsert-only delta updates the agent list without page errors", as
     await page.getByLabel("Code", { exact: true }).fill(admin(["pair"]).code);
     await page.getByRole("button", { name: "Pair", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    const row = page
-      .getByTestId("agent-row")
-      .filter({ hasText: "Regression agent" });
-    await expect(row).toContainText("Idle");
+    await expect(page.getByTestId("app-ready")).toBeVisible();
     // This hub listens on TCP, so it runs no boxes and says why (api.md §2.9).
     expect(auths.at(-1)).toMatchObject({ proto: 3 });
     expect(welcomes.at(-1)).toMatchObject({
@@ -180,16 +138,6 @@ test("real hub upsert-only delta updates the agent list without page errors", as
       "hub-client",
       "hub-lit-v1",
     ]);
-    writeFileSync(resolve(root, "change-status"), "");
-    await expect
-      .poll(() => deltas)
-      .toContainEqual(
-        expect.objectContaining({
-          upsert: [expect.objectContaining({ term: "t1", status: "working" })],
-        }),
-      );
-    await expect(row).toContainText("Working");
-    expect(deltas).toContainEqual(expect.objectContaining({ remove: [] }));
   } finally {
     expect(errors).toEqual([]);
   }
@@ -287,10 +235,10 @@ test("CDP delivers push, worker shows/resolves notifications and navigates to th
     await worker.evaluate(() => (globalThis as unknown as { pushFinished: Promise<unknown> }).pushFinished);
   };
   const notifications = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => ({ title: n.title, tag: n.tag, data: n.data })));
-  await deliver({ ...payload, tag: "agent:local:old" });
+  await deliver({ ...payload, tag: "agent:box:host:old" });
   await expect.poll(notifications).toHaveLength(1);
-  await deliver({ ...payload, resolved: ["agent:local:old"] });
-  await expect.poll(notifications).toEqual([{ title: payload.title, tag: payload.tag, data: { ...payload, resolved: ["agent:local:old"], url: base + url } }]);
+  await deliver({ ...payload, resolved: ["agent:box:host:old"] });
+  await expect.poll(notifications).toEqual([{ title: payload.title, tag: payload.tag, data: { ...payload, resolved: ["agent:box:host:old"], url: base + url } }]);
   // Script-built events lack user activation. Unit tests prove real focus/open behavior;
   // here only the gesture-requiring focus call is replaced, while navigation/storage run.
   await worker.evaluate(async () => {

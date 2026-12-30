@@ -82,9 +82,22 @@ for (const closeCode of [4403, 4426])
         };
       });
     await pairing(page);
+    let rename: () => void;
     let close: ((code: number) => void) | undefined;
     const sent: { t: string; sig?: string }[] = [];
     await page.routeWebSocket("**/v1/ws", (ws) => {
+      rename = () => {
+        const { agents, epoch } = snapshot();
+        ws.send(
+          JSON.stringify({
+            t: "agents.delta",
+            epoch,
+            v: 2,
+            upsert: [{ ...agents[0], name: "Renamed" }],
+            remove: [],
+          }),
+        );
+      };
       close = (code) => ws.close({ code });
       ws.send(
         JSON.stringify({
@@ -159,6 +172,10 @@ for (const closeCode of [4403, 4426])
       .click();
     await expect(page.getByTestId("app-ready")).toBeVisible();
     await expect(page).toHaveURL(/a-live\?s=kept&turn=42$/);
+    const title = page.locator(".conv-title .name");
+    await expect(title).toHaveText("Live");
+    rename!();
+    await expect(title).toHaveText("Renamed");
     expect(sent.filter((m) => m.t === "auth")).toHaveLength(1);
     expect(sent.find((m) => m.t === "auth")?.sig).toBeTruthy();
     expect(sent.filter((m) => m.t === "resume")).toHaveLength(1);
