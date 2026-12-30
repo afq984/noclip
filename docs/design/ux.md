@@ -698,9 +698,9 @@ opened from (a group row, even a one-line one, or its *Needs you* row). With no 
 select the group row and Alt+N the *Needs you* row; a folded group hands it to the other row. Drafts belong to the conversation (§5.3), so a draft left in one box waits there while the
 user answers a question in another, selecting an answer and then sending it.
 With a mouse or trackpad, opening an agent by a tap on its row or by Alt+↑/↓ or Alt+N puts the
-cursor in its field, so what's typed goes to it. Not on a phone, where the keyboard would cover the
-conversation; nor with a card to answer, whose options their keys pick (§6.3), nor where focusing
-the field opens Screen (unknown status).
+cursor in its field, so what's typed goes to it. So too with a question open: what's typed into
+the empty field answers it in words (§5.1), and an option is chosen on the card. Not on a phone,
+where the keyboard would cover the conversation.
 
 **The preview** runs only when its own server opts in (`web/scripts/server.mjs
 --preview`) and the URL asks for it. Asked for anywhere else, the page says "Open this preview on
