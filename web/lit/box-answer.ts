@@ -3,7 +3,6 @@ import { boxRid, isBoxTarget } from "../shared/box-address.ts";
 import { boxRetryMs, recoveryText } from "../shared/recovery.ts";
 import type {
   Agent,
-  Ask,
   AskAnswer,
   BoxQuestion,
   BoxSendState,
@@ -46,32 +45,6 @@ export const asksByQuestions = (
   a: Agent | undefined,
 ): a is Agent & { box: NonNullable<Agent["box"]> } =>
   !!a?.box && isBoxTarget(a.m);
-
-/** The box's question as the terminals' card takes one (ask.ts). Its options have places, not
- * keys, and nothing but `ask.fetch` can complete it. */
-export function boxAsk(q: BoxQuestion): Ask {
-  return {
-    id: q.id,
-    kind: "question",
-    source: "hook",
-    tool: { name: "AskUserQuestion", kind: "question" },
-    parsed: true,
-    openedAt: q.since,
-    asOf: q.since,
-    options: [],
-    hash: q.id,
-    inputSha: "",
-    exact: "",
-    title: q.parts[0]?.question ?? "",
-    questions: q.parts.map((part) => ({
-      ...(part.header ? { header: part.header } : {}),
-      question: part.question,
-      multiSelect: !!part.multiple,
-      options: part.options ?? [],
-    })),
-    more: !!(q.clipped || q.moreParts),
-  };
-}
 
 /** A send still unsettled after this is said to be unconfirmed. */
 const late = 30_000;

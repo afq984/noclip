@@ -41,8 +41,7 @@ export function diffView(diff: Diff | undefined, named = false) {
         ${file.hunks?.map((h) => {
           let old = h.old[0],
             next = h.new[0];
-          // A change as asked for doesn't say where it goes, and is left unnumbered, as in an
-          // approval (exact-ask.ts). A side that starts at 0 has no lines to number.
+          // A side that starts at 0 has no lines to number.
           return html`${
             old || next
               ? html`<div class="dl h">

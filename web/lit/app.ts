@@ -152,7 +152,6 @@ function hintWords(text: string) {
 export class HubApp extends SignalWatcher(LitElement) {
   private hub = new HubStore();
   private connection = new Connection(this.hub);
-  @state() accessor feedbackPlaceholder = false;
   /** The command that the keys have marked in the menu, and the field as it was then: any change
    * of that takes the mark off again. */
   @state() private accessor commandAt = { field: "", name: "" };
@@ -483,7 +482,6 @@ export class HubApp extends SignalWatcher(LitElement) {
   }
   private navigate(path: string) {
     this.composerFocused = false;
-    this.feedbackPlaceholder = false;
     this.promptsOpen = false;
     this.boxSheet = "";
     this.changesOf = undefined;
@@ -636,7 +634,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (this.entryVersion !== this.hub.entryVersion) {
       this.entryVersion = this.hub.entryVersion;
       this.composerFocused = false;
-      this.feedbackPlaceholder = false;
       // What lies over a screen goes with it, by the browser's Back too.
       this.promptsOpen = false;
       this.healthOpen = false;
@@ -1026,16 +1023,7 @@ export class HubApp extends SignalWatcher(LitElement) {
           a,
           stoppableAgent(m, a) ? () => this.stopAndResume(a) : undefined,
         )}
-        <hub-ask
-          .model=${m}
-          .composerFocused=${this.composerFocused}
-          @answer-feedback=${() => {
-            this.feedbackPlaceholder = true;
-            this.querySelector<HTMLTextAreaElement>(
-              "[data-testid=composer-input]",
-            )?.focus();
-          }}
-        ></hub-ask>
+        <hub-ask .model=${m} .composerFocused=${this.composerFocused}></hub-ask>
         ${
           a.driver?.userStopped && a.outcome === "unknown" && !lostTrack(a)
             ? html`<p class="ask-receipt stopped-midway" role="status">
@@ -1127,7 +1115,6 @@ export class HubApp extends SignalWatcher(LitElement) {
           }}
           @submit=${(e: SubmitEvent) => {
             e.preventDefault();
-            this.feedbackPlaceholder = false;
             // At a desk the click on Send leaves the cursor where the next words go. On a phone
             // the keyboard closing shows what happened.
             if (matchMedia("(pointer: fine)").matches)
@@ -1153,7 +1140,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : "Message the agent…"}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             aria-autocomplete=${a.box ? "list" : "none"}
@@ -1164,7 +1151,6 @@ export class HubApp extends SignalWatcher(LitElement) {
             @input=${(e: Event) => {
               const el = e.target as HTMLTextAreaElement;
               m.setDraft(el.value);
-              if (el.value) this.feedbackPlaceholder = false;
               this.resizeComposer(el);
             }}
             @blur=${() => {
@@ -1454,12 +1440,6 @@ export class HubApp extends SignalWatcher(LitElement) {
                   <hub-ask
                     .model=${m}
                     .composerFocused=${this.composerFocused}
-                    @answer-feedback=${() => {
-                      this.feedbackPlaceholder = true;
-                      this.querySelector<HTMLTextAreaElement>(
-                        "[data-testid=composer-input]",
-                      )?.focus();
-                    }}
                   ></hub-ask
                   >${
                     // Only what the hub knows to have ended: one read from its files may still run.
