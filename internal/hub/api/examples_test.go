@@ -20,7 +20,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/hubtest"
@@ -436,11 +435,6 @@ func TestSharedBoxExamples(t *testing.T) {
 	for _, e := range shared.Examples {
 		t.Run(e.Name, func(t *testing.T) {
 			f := newAPI(t)
-			// The agent the mock's fixtures have, for a send that is accepted.
-			if err := f.s.State.Observe(t.Context(), hub.Agent{M: "local", Term: "claude", Kind: "claude", Status: "idle",
-				Conv: &hub.Conv{Key: "claude/fixture"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 31, Start: 41}}); err != nil {
-				t.Fatal(err)
-			}
 			if err := f.s.Store.InstallBoxes(); err != nil {
 				t.Fatal(err)
 			}

@@ -118,7 +118,10 @@ func TestPages(t *testing.T) {
 // the socket's buffers hold between them, and returns the agents' IDs.
 func longList(t *testing.T, f *apiFixture) map[string]bool {
 	t.Helper()
-	want := map[string]bool{"t1": true}
+	want := map[string]bool{}
+	f.s.State.Box(hub.Box{Box: "host", Kind: "host", Phase: "running"})
+	change(t, f, "idle")
+	want[boxAgent("host", 5001, false).Term] = true
 	for b := range 2 {
 		box := fmt.Sprint("b-", b)
 		f.s.State.Box(hub.Box{Box: box, Label: box, Harnesses: []string{}, Phase: "running"})
@@ -264,7 +267,7 @@ func TestBigChangeSendsTheList(t *testing.T) {
 	f := newAPI(t)
 	box := hub.Box{Box: "b-0", Harnesses: []string{}, Phase: "running"}
 	f.s.State.Box(box)
-	agents, want := []hub.Agent{}, map[string]bool{"t1": true}
+	agents, want := []hub.Agent{}, map[string]bool{}
 	for i := range 500 {
 		a := boxAgent("b-0", i, false)
 		agents, want[a.Term] = append(agents, a), true

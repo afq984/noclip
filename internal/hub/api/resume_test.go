@@ -41,7 +41,7 @@ func owe(t *testing.T, f *apiFixture) (v int) {
 func change(t *testing.T, f *apiFixture, status string) {
 	t.Helper()
 
-	a := boxAgent("host", 1, false)
+	a := boxAgent("host", 5001, false)
 	a.Status = status
 	f.s.State.BoxAgents("host", []hub.Agent{a})
 }

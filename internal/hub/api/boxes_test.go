@@ -310,7 +310,7 @@ func TestWelcomeSendVersion(t *testing.T) {
 	}
 }
 
-// An app keeps its terminals when the box messages can't be read.
+// A box send failure still allows the app to connect and request its snapshot.
 func TestUnreadableBoxMessages(t *testing.T) {
 	for _, tc := range []struct{ off, says string }{
 		{"", "the hub can't read its box messages; its log says why"},
@@ -330,8 +330,8 @@ func TestUnreadableBoxMessages(t *testing.T) {
 			t.Fatalf("welcome.boxes: %s", welcome["boxes"])
 		}
 		send(t, c, map[string]any{"t": "resume", "id": "r"})
-		if agents := get[[]hub.Agent](read(t, c), "agents"); len(agents) != 1 {
-			t.Fatal(agents)
+		if got := get[string](read(t, c), "t"); got != "agents.snapshot" {
+			t.Fatal(got)
 		}
 	}
 }

@@ -544,7 +544,7 @@ func TestBoxSendCopy(t *testing.T) {
 // A resume pushes just the latest hundred. The app asks for the outstanding
 // messages before that window by their original request IDs.
 func TestBoxSendQueryBeforeResumeWindow(t *testing.T) {
-	f := emptyAPI(t)
+	f := newAPI(t)
 	f.s.Boxes = &Boxes{}
 	m := newBoxMessages(t, f)
 	for i := 1; i <= 102; i++ {

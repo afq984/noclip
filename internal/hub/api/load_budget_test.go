@@ -213,7 +213,7 @@ func budgetAgents(t *testing.T, f *apiFixture) [][]hub.Agent {
 const agentListWireCap = 6_668
 
 func TestAgentListLoadBudget(t *testing.T) {
-	f := emptyAPI(t)
+	f := newAPI(t)
 	budgetAgents(t, f)
 	ws := openBudgetSocket(t, f)
 	ws.receiveUntil(t, "welcome")
@@ -242,7 +242,7 @@ func TestAgentListLoadBudget(t *testing.T) {
 const openAgentWireCap = 8_146
 
 func TestOpenAgentLoadBudget(t *testing.T) {
-	f := emptyAPI(t)
+	f := newAPI(t)
 	data := bytes.NewBuffer(testtranscript.LongTurn("claude"))
 	for i := range 50 {
 		fmt.Fprintf(data, `{"type":"assistant","timestamp":"2026-11-28T09:30:%02dZ","message":{"content":[{"type":"text","text":"Checked the retry case and recorded result %02d for review."}]}}`+"\n", i, i+1)
@@ -323,7 +323,7 @@ func TestOpenAgentLoadBudget(t *testing.T) {
 const reconnectWireCap = 20_869
 
 func TestReconnectLoadBudget(t *testing.T) {
-	f := emptyAPI(t)
+	f := newAPI(t)
 
 	f.s.Boxes = &Boxes{}
 	m := newBoxMessages(t, f)

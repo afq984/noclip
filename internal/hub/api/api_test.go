@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/afq984/noclip/internal/coordapi"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/auth"
 	"github.com/afq984/noclip/internal/hub/history"
@@ -35,7 +34,7 @@ type apiFixture struct {
 	fake   *hubtest.Fake
 }
 
-func emptyAPI(t *testing.T) *apiFixture {
+func newAPI(t *testing.T) *apiFixture {
 	t.Helper()
 	db := hubtest.Store(t)
 	a := hubtest.Auth(t, db)
@@ -48,14 +47,6 @@ func emptyAPI(t *testing.T) *apiFixture {
 	t.Cleanup(server.Close)
 	t.Cleanup(s.Close)
 	return &apiFixture{s, server, device, key, fake}
-}
-func newAPI(t *testing.T) *apiFixture {
-	t.Helper()
-	f := emptyAPI(t)
-	st := f.s.State
-	st.Snapshot(context.Background(), "local", []hub.Agent{{M: "local", Term: "t1", Kind: "claude", Status: "idle",
-		Conv: &hub.Conv{Key: "claude/session"}, Process: coordapi.AgentProcess{Boot: "boot", PID: 30, Start: 40}}})
-	return f
 }
 func read(t *testing.T, c *websocket.Conn) map[string]json.RawMessage {
 	t.Helper()
@@ -354,14 +345,13 @@ func TestWebsocketResumeSettingsAndRevocation(t *testing.T) {
 	for _, compression := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionContextTakeover} {
 		t.Run(fmt.Sprint(compression), func(t *testing.T) {
 			f := newAPI(t)
+			f.s.State.Box(hub.Box{Box: "host", Phase: "running"})
 			c := connect(t, f, compression)
 			send(t, c, map[string]any{"t": "resume", "id": "1", "agents": map[string]any{}})
 			snapshot := until(t, c, "agents.snapshot")
 			epoch := get[string](snapshot, "epoch")
 			v := get[int64](snapshot, "v")
-			a, _, _ := f.s.State.Get("local", "t1")
-			a.Status = "working"
-			f.s.State.Observe(context.Background(), a)
+			change(t, f, "working")
 			delta := until(t, c, "agents.delta")
 			if get[int64](delta, "v") != v+1 || get[string](delta, "epoch") != epoch {
 				t.Fatal("nonsequential agent delta")
