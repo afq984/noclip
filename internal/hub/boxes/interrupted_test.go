@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -242,5 +243,30 @@ func TestStopInTurn(t *testing.T) {
 				t.Fatalf("interrupted %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Antigravity's turns are cut off as the others are, in a box too, where its Stop
+// only closes the input.
+func TestInterruptedAgyInBox(t *testing.T) {
+	f := toldFleet(t)
+	f.agyBox(t)
+	id := f.agents
+	f.agyLogin(t, true)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, a.Agent)
+	read := func() hub.Agent {
+		t.Helper()
+		got, err := readAgent(t.Context(), f.db, id, a.Agent)
+		check(t, err)
+		return got
+	}
+	f.sendsAgy(t, a, "Look.")
+	until(t, "the message", func() bool { return slices.Equal(agyHeard(t, dir), []string{"Look."}) })
+	until(t, "an open turn", func() bool { return read().Turn != "" })
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: "stop", Box: id, Agent: a.Agent, Run: a.Run}))
+	f.ended(t, id, a.Agent)
+	if got := read().Interrupted; got != "user" {
+		t.Fatalf("stopped in a turn: %q", got)
 	}
 }
