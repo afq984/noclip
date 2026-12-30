@@ -337,12 +337,14 @@ export class HubAsk extends SignalWatcher(LitElement) {
     // Outside this update, which watches the drafts that the write changes.
     queueMicrotask(() => model.keepAnswer(kept, written));
   }
-  /** What's picked and typed, each with its question: "Which color? Blue". */
+  /** Each question that words were typed for, with its picks and the words: "Which color? Blue,
+   * and teal". A pick alone is none of the user's words. */
   private said() {
     const ask = this.current();
     if (!ask) return "";
     const questions = this.questions(ask);
     return this.answers(ask)
+      .filter((answer) => answer.text)
       .map((answer) => {
         const q = questions[answer.q]!;
         const chose = answer.picks.map((pick) => q.options[pick]?.label ?? "");

@@ -14,6 +14,9 @@ const receipt = (page: Page) => page.getByTestId("ask-receipt");
 const answers = (page: Page) => page.getByTestId("ask-send");
 const pick = (page: Page, label: string) =>
   card(page).locator("label.opt").filter({ hasText: label }).click();
+/** Types an answer of one's own on the card, for its `part`th question. */
+const type = (page: Page, words: string, part = 0) =>
+  card(page).getByTestId("ask-text").nth(part).fill(words);
 const posted = (page: Page) =>
   page.evaluate(() =>
     window
@@ -234,11 +237,11 @@ test("an unused typed answer goes back into the empty field", async ({
   expect(await posted(page)).toHaveLength(1);
 });
 
-test("a picked answer goes into the empty field once the agent has ended", async ({
+test("a typed answer on the card goes into the empty field once the agent has ended", async ({
   page,
 }) => {
   await open(page);
-  await pick(page, "One");
+  await type(page, "Hugo");
   await expect(field(page)).toHaveValue("");
   await page.evaluate(() => {
     const a = window
@@ -249,7 +252,7 @@ test("a picked answer goes into the empty field once the agent has ended", async
       questions: [],
     });
   });
-  await expect(field(page)).toHaveValue(/Which generator\? One$/);
+  await expect(field(page)).toHaveValue(/Which generator\? Hugo$/);
   await expect(hint(page)).toHaveText("Send resumes the agent");
 });
 
@@ -267,16 +270,16 @@ const asks = (page: Page, ...questions: string[]) =>
     });
   }, questions);
 
-test("words picked for a question that goes are put below what's in the field", async ({
+test("words typed for a question that goes are put below what's in the field", async ({
   page,
 }) => {
   await open(page);
-  await pick(page, "One");
+  await type(page, "Hugo");
   await field(page).fill("And another thing");
   await asks(page);
   await expect(card(page)).toHaveCount(0);
   await expect(field(page)).toHaveValue(
-    "And another thing\n\nWhich generator? One",
+    "And another thing\n\nWhich generator? Hugo",
   );
   expect(await posted(page)).toEqual([]);
 });
@@ -286,7 +289,7 @@ test("words for another agent's question go into its own field, not the open one
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
-  await pick(page, "One");
+  await type(page, "Hugo");
   const list = () => page.getByTestId("back-agents").click();
   await list();
   await page
@@ -298,17 +301,17 @@ test("words for another agent's question go into its own field, not the open one
   await expect(field(page)).toHaveValue("For this one");
   await list();
   await page.locator("[data-agent$='/a-scenario']").first().click();
-  await expect(field(page)).toHaveValue("Which generator? One");
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
 });
 
 test("a question that follows at once isn't answered by the last one's words", async ({
   page,
 }) => {
   await open(page);
-  await pick(page, "One");
+  await type(page, "Hugo");
   await asks(page, "Which colour?");
   await expect(card(page)).toContainText("Which colour?");
-  await expect(field(page)).toHaveValue("Which generator? One");
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
   await expect(
     card(page).getByRole("radio", { name: "A", exact: true }),
   ).not.toBeChecked();
@@ -317,7 +320,7 @@ test("a question that follows at once isn't answered by the last one's words", a
   await send(page).click();
   await expect
     .poll(() => posted(page))
-    .toEqual([{ kind: "text", text: "Which generator? One" }]);
+    .toEqual([{ kind: "text", text: "Which generator? Hugo" }]);
 });
 
 test("words of a question behind the card don't answer the one on it", async ({
@@ -325,13 +328,83 @@ test("words of a question behind the card don't answer the one on it", async ({
 }) => {
   await open(page);
   await asks(page, "Which colour?");
-  await pick(page, "A");
-  // An older one takes the card, and then the one picked for goes.
+  await type(page, "Teal");
+  // An older one takes the card, and then the one typed for goes.
   await asks(page, "Which font?", "Which colour?");
   await expect(card(page)).toContainText("Which font?");
   await asks(page, "Which font?");
-  await expect(field(page)).toHaveValue("Which colour? A");
+  await expect(field(page)).toHaveValue("Which colour? Teal");
   await expect(hint(page)).toHaveText("Goes in once the question is answered");
+});
+
+test("a pick alone, sent or not, puts nothing in the field", async ({
+  page,
+}) => {
+  await open(page);
+  await fail(page, "answered_elsewhere");
+  await choose(page);
+  await expect(receipt(page)).toHaveText("Already answered from Work laptop");
+  await expect(field(page)).toHaveValue("");
+  await asks(page, "Which colour?");
+  await pick(page, "A");
+  await asks(page);
+  await expect(card(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue("");
+});
+
+test("a question typed for goes with its picks, one only picked is left out", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      questions: [
+        {
+          id: "q-two",
+          kind: "ask",
+          since: 0,
+          parts: [
+            { question: "Which generator?", options: [{ label: "Hugo" }] },
+            {
+              question: "Which colours?",
+              multiple: true,
+              options: [{ label: "Blue" }],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  await expect(card(page)).toContainText("Which colours?");
+  await pick(page, "Hugo");
+  await pick(page, "Blue");
+  await type(page, "and teal for the border", 1);
+  await asks(page);
+  await expect(field(page)).toHaveValue(
+    "Which colours? Blue, and teal for the border",
+  );
+});
+
+test("typed words of an answer that isn't used are put back once", async ({
+  page,
+}) => {
+  await open(page);
+  await fail(page, "answered_elsewhere");
+  await type(page, "Hugo");
+  await expect(answers(page)).toBeEnabled();
+  await page.waitForTimeout(650);
+  await answers(page).click();
+  await expect(receipt(page)).toHaveText("Already answered from Work laptop");
+  await expect(card(page)).toContainText("Which theme?");
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
+  // Whatever the hub says next of the agent: the card wrote nothing behind it.
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", { status: "blocked" }),
+  );
+  await expect(page.locator(".conv-header .meta")).toContainText(
+    "Has a question",
+  );
+  await expect(field(page)).toHaveValue("Which generator? Hugo");
 });
 
 test("a typed answer that isn't used goes below newer words", async ({
@@ -351,8 +424,11 @@ test("a typed answer that isn't used goes below newer words", async ({
 
 test("words an answer used aren't put back", async ({ page }) => {
   await open(page);
-  await choose(page);
-  await expect(receipt(page)).toHaveText("You chose One");
+  await type(page, "Hugo");
+  await expect(answers(page)).toBeEnabled();
+  await page.waitForTimeout(650);
+  await answers(page).click();
+  await expect(receipt(page)).toHaveText("You typed an answer");
   await expect(card(page)).toContainText("Which theme?");
   await expect(field(page)).toHaveValue("");
 });
@@ -828,9 +904,6 @@ test("a question answered elsewhere comes back if the hub goes on listing it", a
     });
   });
   await expect(card(page)).toContainText("Which theme?");
-  // The pick wasn't used, so it's in the field. Emptied, what's written next answers.
-  await expect(field(page)).toHaveValue("Which generator? One");
-  await field(page).fill("");
   await field(page).fill("The dark one");
   await expect(page.getByText("Answers the question")).toBeVisible();
   await page.clock.fastForward(5_000);

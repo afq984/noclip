@@ -855,9 +855,10 @@ A box or host agent's open questions are answered on the card that terminal agen
 without Screen, Esc, Keys or "Answer at the terminal", the oldest first. A card whose question was
 cut to fit fills itself in; with questions left out, Send answers waits for the whole. What's picked
 and typed is kept on the device while that question is open. Should the question go without having
-used it (answered elsewhere, withdrawn, the agent ended or restarted), it goes at once into that
-agent's field, each with its question: below what's there, after an empty line. Nothing is sent by
-itself. An answer isn't held for later: offline the card says
+used it (answered elsewhere, withdrawn, the agent ended or restarted), what's typed goes at once into
+that agent's field: each question typed for, with its picks and the words, below what's there, after
+an empty line. A pick alone doesn't go. Nothing is sent by itself. An answer isn't held for later:
+offline the card says
 "Offline. You can send this when you reconnect." and Send answers is off.
 
 The field answers too. Written into an empty field, it replies to the whole card ("Answers the
