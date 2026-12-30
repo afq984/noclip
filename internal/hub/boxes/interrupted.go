@@ -1,0 +1,60 @@
+package boxes
+
+// Work that was cut off (api.md, "Cut-off work"): a run that ended with a turn
+// open, which the records keep for good.
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/afq984/noclip/internal/hub/store"
+)
+
+// runBefore is what a run says of the ones before it: the run that it was
+// resumed from, whether that one ended with a turn open, and whether a turn has
+// ended in this one.
+const runBefore = `SELECT coalesce(s.origin_job,''),s.origin_turn IS NOT NULL,
+	EXISTS (SELECT 1 FROM box_events e WHERE e.box=s.box AND e.instance=s.instance AND e.process=s.process
+		AND e.kind='result' AND e.decision='applied')
+	FROM ` + starts + ` s WHERE s.box=?1 AND s.job=?2`
+
+// cutBy says who ended run ?2, by what userStopped asks of a driver row and what
+// makes a driver read as cut off by noclip.
+const cutBy = `SELECT CASE
+	WHEN EXISTS (SELECT 1 FROM box_starts s JOIN box_stream_ranges f USING(box,instance,process)
+		WHERE s.box=d.box AND s.job=d.job AND f.kind='fault' AND f.reason GLOB 'auto:*') THEN 'noclip'
+	WHEN ` + userStopped + ` THEN 'user' ELSE 'itself' END
+	FROM (SELECT ?1 AS box,?2 AS job,NULL AS resume_job,NULL AS resume_turn,'ended' AS disposition) d`
+
+// interrupted is who cut off the agent's last work, or "" where a turn has ended
+// since or none was cut. It goes back past runs in which no turn ended.
+func interrupted(ctx context.Context, db *store.Store, box, agent string) (string, error) {
+	var job, resumeJob string
+	var cut bool // the run that a Resume would go on with ended in a turn
+	err := db.DB.QueryRowContext(ctx, `SELECT job,coalesce(resume_job,''),resume_turn IS NOT NULL
+		FROM box_drivers WHERE box=? AND agent=?`, box, agent).Scan(&job, &resumeJob, &cut)
+	if err != nil {
+		return "", err
+	}
+	if cut {
+		job = resumeJob
+	}
+	for runs := 0; !cut && job != "" && runs < 100; runs++ {
+		var before string
+		var ended bool
+		switch err := db.DB.QueryRowContext(ctx, runBefore, box, job).Scan(&before, &cut, &ended); {
+		case errors.Is(err, sql.ErrNoRows) || err == nil && ended:
+			return "", nil
+		case err != nil:
+			return "", err
+		}
+		job = before
+	}
+	if !cut {
+		return "", nil
+	}
+	var by string
+	err = db.DB.QueryRowContext(ctx, cutBy, box, job).Scan(&by)
+	return by, err
+}

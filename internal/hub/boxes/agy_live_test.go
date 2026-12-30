@@ -311,6 +311,10 @@ func TestAgyResume(t *testing.T) {
 		}
 		run = next
 	}
+	// The turn that the first run was cut off in is still the last work.
+	if got, err := readAgent(ctx, f.db, id, a.Agent); err != nil || got.Interrupted != "itself" {
+		t.Fatalf("interrupted %q, %v", got.Interrupted, err)
+	}
 	if got := codexSent(t, dir); got != "initialize session/new session/prompt initialize initialize session/resume initialize session/resume initialize session/resume" {
 		t.Fatal(got)
 	}

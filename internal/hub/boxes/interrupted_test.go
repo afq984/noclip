@@ -1,0 +1,139 @@
+package boxes
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/launch"
+)
+
+// What cut off an agent's last work is told until a turn ends, over stops and
+// resumes in which none did.
+func TestInterrupted(t *testing.T) {
+	f := newPlayers(t)
+	f.play(t, "busy", opens, "wait never")
+	f.play(t, "dies", opens, "exit")
+	f.play(t, "bad", opens, "not JSON")
+	for i, box := range []string{launch.HostID, f.made} {
+		t.Run(box, func(t *testing.T) {
+			a := f.owner(t, box, "cut"+strconv.Itoa(i))
+			now := func() string {
+				t.Helper()
+				got, err := readAgent(t.Context(), f.db, box, a.Agent)
+				check(t, err)
+				return got.Interrupted
+			}
+			want := func(by, when string) {
+				t.Helper()
+				if got := now(); got != by {
+					t.Fatalf("%s: %q, want %q", when, got, by)
+				}
+			}
+			send := func(text string) {
+				t.Helper()
+				s, err := f.m.Send(t.Context(), Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: a.Agent,
+					Run: f.driverOf(t, box, a.Agent).Run, Kind: "text", Text: text}, 1<<10, 8)
+				check(t, err)
+				if s.Reason != "" {
+					t.Fatal(s.Reason)
+				}
+			}
+			busy := func() {
+				t.Helper()
+				send("@busy")
+				until(t, "an open turn", func() bool {
+					got, err := readAgent(t.Context(), f.db, box, a.Agent)
+					return err == nil && got.Turn != ""
+				})
+			}
+			stop := func() {
+				t.Helper()
+				run := f.driverOf(t, box, a.Agent).Run
+				check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "dev_phone", Key: "stop/" + run, Box: box, Agent: a.Agent, Run: run}))
+				f.ended(t, box, a.Agent)
+			}
+			resume := func() {
+				t.Helper()
+				run := f.current(t, box, a.Agent).Run
+				_, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again/" + run, Box: box, Agent: a.Agent, Run: run})
+				check(t, err)
+				a = f.up(t, box, a.Agent)
+			}
+			turn := func() {
+				t.Helper()
+				send("go on")
+				until(t, "the turn to end", func() bool {
+					got, err := readAgent(t.Context(), f.db, box, a.Agent)
+					return err == nil && got.Turn == "" && got.Interrupted == ""
+				})
+			}
+			want("", "a new agent")
+			turn()
+			stop()
+			want("", "stopped between turns")
+			resume()
+			busy()
+			want("", "at work")
+			stop()
+			want("user", "stopped at work")
+			resume()
+			want("user", "resumed")
+			stop()
+			want("user", "stopped again with no turn")
+			resume()
+			want("user", "resumed again")
+			turn()
+			stop()
+			resume()
+			want("", "after a turn has ended")
+
+			busy()
+			check(t, f.m.SetRunning(t.Context(), box, f.s, false))
+			want("user", "the box stopped")
+			check(t, f.m.SetRunning(t.Context(), box, f.s, true))
+			f.opened(t, box)
+			resume()
+			want("user", "resumed after the box")
+			turn()
+
+			send("@dies")
+			f.ended(t, box, a.Agent)
+			want("itself", "a program that exits")
+			resume()
+			want("itself", "resumed after it")
+			turn()
+
+			send("@bad")
+			f.ended(t, box, a.Agent)
+			want("noclip", "output that noclip stops")
+		})
+	}
+}
+
+// Codex's turns are cut off as the others are.
+func TestInterruptedCodex(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	f.paired(t, "device")
+	id := f.ids[0]
+	f.agent(t, id, "a", idles)
+	f.ready(t, id, "a")
+	i := codexIntent(t, "x", map[string]string{"thread": thread1, "says-prompt": codexTurn(thread1, "one", "inProgress"), "until-prompt": ""})
+	first := StartMessage{RID: randomRID(), Text: "Go."}
+	i.Source, i.Message = agentSource+"a", first.digest()
+	by := AgentRequest{Box: id, Agent: "a", Run: f.childOf(t, id, "a").Job}
+	_, err := f.opened(t, id).startCodex(t.Context(), i, messaging{}, startIn{first: first, asked: &asked{by, heading("the agent that started you", "a", ""), ""}})
+	check(t, err)
+	f.m.Wake(id)
+	until(t, "an open turn", func() bool {
+		got, err := readAgent(t.Context(), f.db, id, "x")
+		return err == nil && got.Turn != ""
+	})
+	f.stopAgent(t, id, "x")
+	f.ended(t, id, "x")
+	got, err := readAgent(t.Context(), f.db, id, "x")
+	check(t, err)
+	if got.Interrupted != "user" {
+		t.Fatalf("interrupted %q", got.Interrupted)
+	}
+}

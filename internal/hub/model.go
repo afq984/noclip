@@ -255,6 +255,9 @@ type Agent struct {
 	LoginRejectedSince int64  `json:"loginRejectedSince,omitempty"`
 	Outcome            string `json:"outcome,omitempty"` // "unknown": the turn has no result
 	Turn               string `json:"turn,omitempty"`    // a box agent's open turn, the hub's own handle
+	// Interrupted says that the agent's last work was cut off, and by what: "user", "noclip", or
+	// "itself" where its run ended by itself. It stays until a turn ends, over stops and resumes.
+	Interrupted string `json:"interrupted,omitempty"`
 	// TurnAlone says that the open turn takes no message, as while Codex compacts: each waits for its end.
 	TurnAlone bool `json:"turnAlone,omitempty"`
 	// A box agent's open questions, oldest first, and how many more are open than are shown.

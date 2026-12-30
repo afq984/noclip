@@ -1273,6 +1273,11 @@ longer lists `unconfirmed`), never an internal error.
   by itself or was replaced, and an agent that had ended before its box stopped don't set it.
   The run is the one `outcome` is about, so a Resume under way or failed keeps both, and both go when the new run is
   live; without an `outcome` it is the latest run, and goes with the next.
+- **Cut-off work.** An agent has `interrupted` where its last work was cut off, that is its run ended with a turn
+  open: `user` (a Stop, of the agent, its box or the host), `noclip` (an automatic stop, as `driver.cutOff`) or
+  `itself` (the agent, its box or the host went by itself). It stays over further stops and resumes, also while the
+  next turn is open, until a turn ends. The list and the line at the end of the conversation are the app's words from
+  it: the hub adds nothing to the conversation. Subagents and commands that ran with no turn open don't count.
 - While any agent in a box may have moved to another session, every Resume in that box is refused `agent_state` with
   reason `session_move`, until that agent is `stopped`. A Stop, or another reason taking the shown one's place, doesn't
   lift it.

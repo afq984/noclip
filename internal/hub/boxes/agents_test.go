@@ -34,6 +34,7 @@ func TestAgents(t *testing.T) {
 		state, reason string
 		resume        bool
 		outcome       string
+		interrupted   string
 		live          string
 		status        string
 	}{
@@ -51,8 +52,8 @@ func TestAgents(t *testing.T) {
 		{name: "another session", queries: []string{ready, fault("session_change")}, state: "live", reason: "session_moved"},
 		{name: "a move after another fault", queries: []string{ready, process("bad_move=1"), fault("gap")}, state: "live", reason: "session_moved"},
 		{name: "stopped", queries: []string{ready, ended, target}, state: "stopped", resume: true},
-		{name: "stopped in a turn", queries: []string{ready, ended, target, "UPDATE box_drivers SET resume_turn='t'"}, state: "stopped", resume: true, outcome: "unknown"},
-		{name: "resume under way", queries: []string{target, "UPDATE box_drivers SET resume_turn='t', disposition='starting'"}, state: "starting", outcome: "unknown"},
+		{name: "stopped in a turn", queries: []string{ready, ended, target, "UPDATE box_drivers SET resume_turn='t'"}, state: "stopped", resume: true, outcome: "unknown", interrupted: "itself"},
+		{name: "resume under way", queries: []string{target, "UPDATE box_drivers SET resume_turn='t', disposition='starting'"}, state: "starting", outcome: "unknown", interrupted: "itself"},
 		{name: "never started", queries: []string{"DELETE FROM box_processes", ended, "UPDATE box_starts SET outcome='notStarted',process=NULL"}, state: "failed", reason: "start_failed"},
 		{name: "never ready", queries: []string{process("startup='failed'"), ended}, state: "failed", reason: "init_failed"},
 		{name: "ended while getting ready", queries: []string{process("startup='waiting'"), ended}, state: "failed", reason: "init_failed"},
@@ -74,7 +75,7 @@ func TestAgents(t *testing.T) {
 				c.outcome = "unknown"
 			}
 			want := hub.Agent{M: "box:" + b.ID, Term: "a", StartedBy: "original", Box: &hub.BoxRef{Box: b.ID, Agent: "a"},
-				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Transcript: true, Cwd: "/work", Outcome: c.outcome,
+				Kind: "claude", HarnessName: "Claude Code", Status: cmp.Or(c.status, "unknown"), Transcript: true, Cwd: "/work", Outcome: c.outcome, Interrupted: c.interrupted,
 				Conv:   &hub.Conv{Key: "claude/" + start.Session, Liveness: c.live},
 				Driver: &hub.Driver{State: c.state, Reason: c.reason, Run: start.Job, Resume: c.resume}}
 			if len(got) == 1 {
