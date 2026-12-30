@@ -901,7 +901,6 @@ test("values the app doesn't know leave the list and the terminals drawn", async
     driver: { state: "new-state", run: "j-1", reason: "new-reason" },
     conv: { key: "new-kind/1", liveness: "new-liveness" },
     line2: { text: "Last words", src: "new-source" },
-    chat: { state: "new-chat", reason: "new-chat-reason", idleWake: false },
   };
   const unknown = [
     boxed("b-phase", { phase: "new-phase" }, agent),

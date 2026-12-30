@@ -15,7 +15,6 @@ import { driverShown, lostOutcome } from "./driver-word.ts";
 import "./age.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { repeat } from "lit/directives/repeat.js";
-import { agentHasNeed, badge } from "./chat-view.ts";
 import { icon } from "./icons.ts";
 import { shownFolder, newAgent, picks } from "./agent-start.ts";
 import { asShown } from "./agent-stop.ts";
@@ -49,10 +48,10 @@ export function turnWaitsForBox(model: HubStore, a: Agent) {
 /** Whether an agent waits in Needs you. */
 export function needsYou(model: HubStore, a: Agent) {
   if (a.removed) return false;
-  if (mustCatchUp(a)) return true;
-  if (!agentHasNeed(a)) return false;
   return (
-    a.status === "blocked" || !!a.chatQuestion || !turnWaitsForBox(model, a)
+    mustCatchUp(a) ||
+    a.status === "blocked" ||
+    (lostOutcome(a) && !turnWaitsForBox(model, a))
   );
 }
 /** A row stays its agent's element as others come in above it. */
@@ -229,7 +228,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const catchUp = mustCatchUp(a);
     // A box agent's group row is one line only while Needs you shows it.
     const compact =
-      (a.status === "blocked" || !!a.chatQuestion || unknown || catchUp) &&
+      (a.status === "blocked" || unknown || catchUp) &&
       !needs &&
       (!a.box ||
         this.displayedNeeds.some((b) => b.m === a.m && b.term === a.term));
@@ -254,7 +253,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
     const driven = driverShown(a);
     const state = shownStatus(m, a);
     const word =
-      a.chatQuestion || a.ask?.kind === "question"
+      a.ask?.kind === "question"
         ? "Has a question"
         : a.ask
           ? "Needs approval"
@@ -275,11 +274,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
           ? boxName(box)
           : (m.machines.find((machine) => machine.m === a.m)?.label ?? a.m)
         : "",
-      a.chatQuestion
-        ? `Asks in chat: ${a.chatQuestion.text}`
-        : a.unreadChat && a.line2?.src === "chat"
-          ? html`<b>New message:</b> ${a.line2.text}`
-          : rowSays(a, driven),
+      rowSays(a, driven),
     ].filter(Boolean);
     return html`<button
       class=${`row ${needs ? "row--attention" : ""} ${stale ? "stale" : ""}`}
@@ -296,13 +291,13 @@ export class HubAgents extends SignalWatcher(LitElement) {
         aria-hidden="true"
       ></span>
       <span class="row-name"
-        ><bdi>${a.label || a.name}</bdi>${badge(a.unreadChat ?? 0)}<span
-          class="flags"
+        ><bdi>${a.label || a.name}</bdi
+        ><span class="flags"
           >${unseen ? html`<span aria-label="Unread reply">■</span>` : nothing}${(key && (m.drafts[key] || m.boxFiles.of(key).length)) || commentsOf(m, a).length ? html`<span class="drawn" role="img" aria-label="Draft saved">${icon("edit")}</span>` : nothing}</span
         ></span
       >
       <span
-        class=${`row-state ${catchUp || a.status === "blocked" || a.chatQuestion || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
+        class=${`row-state ${catchUp || a.status === "blocked" || (unknown && !turnWaitsForBox(m, a)) ? "row-state--attention" : ""}`}
         ><span class="row-word">${word}${age ? " · " : ""}</span>${age}</span
       >
       ${compact ? nothing : this.line2(a, word, rest)}${
@@ -320,7 +315,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
   private line2(a: Agent, word: string, rest: unknown[]) {
     // With nothing to say, the line holds the word alone, which only a narrow list shows.
     return html`<span
-      class=${`row-line2 ${rest.length ? "" : "row-line2--word"} ${a.unreadChat && !a.chatQuestion ? "row-line2--chat" : ""}`}
+      class=${`row-line2 ${rest.length ? "" : "row-line2--word"}`}
       ><span class="row-word">${word}${rest.length ? " · " : ""}</span
       >${rest.map((part, i) => html`${i ? " · " : ""}${part}`)}</span
     >`;

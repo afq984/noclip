@@ -9,11 +9,7 @@ const size = { width: 390, height: 844 };
 
 async function open(newPage: (o: object) => Promise<Page>, touch = true) {
   const page = await newPage({ viewport: size, hasTouch: touch });
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  await expect(page.locator(".chat--ask")).toHaveCount(1);
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "builder", "working"),
-  );
+  await page.goto("/a/local/live?mock=1");
   await expect(page.getByTestId("stop")).toBeVisible();
   // Stop takes no press for the first 600 ms of work.
   await page.waitForTimeout(650);
@@ -24,16 +20,10 @@ async function open(newPage: (o: object) => Promise<Page>, touch = true) {
 const acted = (page: Page) =>
   page.evaluate(() => {
     const hub = window.__mockHub!.inspect();
-    return [
-      ...hub.sends.map((s) => s.request.kind),
-      ...hub.chatRequests.map((r) => r.t),
-      ...[...document.querySelectorAll(".chat-answer-receipt")].map(
-        () => "chat.answer",
-      ),
-    ].filter((kind) => kind !== "chat.read");
+    return [...hub.sends.map((s) => s.request.kind)];
   });
 
-const fields = ["composer-input", "chat-text"] as const;
+const fields = ["composer-input"] as const;
 /** How far in from the field's left the two taps are. */
 const places = [
   ["right", (width: number) => width - 30],
@@ -84,12 +74,6 @@ for (const id of fields)
       }
       expect(bad, "keyboard height: what the second tap did").toEqual([]);
       // Not for want of anything to hit.
-      if (id === "chat-text" && where === "right")
-        expect([...reached]).toEqual(
-          expect.arrayContaining(["stop", "composer-send"]),
-        );
-      if (id === "chat-text" && where === "middle right")
-        expect([...reached]).toContain("Cancel");
       if (id === "composer-input" && where === "right")
         expect([...reached]).toContain("composer-send");
     });

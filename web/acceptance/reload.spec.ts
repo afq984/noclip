@@ -318,30 +318,6 @@ test("Settings left and opened again while it waits still says why", async ({
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
-test("files attached in Chat are asked about first", async ({ page }) => {
-  await open(page, "/a/local/builder?mock=1&scenario=chat");
-  await page.route("**/v1/blob/**", (route) =>
-    route.fulfill({ status: 201, contentType: "application/json", body: "{}" }),
-  );
-  await page.locator("input[type=file]").setInputFiles(notes("a.log", "a"));
-  await mark(page);
-  const asked: string[] = [];
-  page.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.dismiss();
-  });
-  await settings(page);
-  await inSettings(page).click();
-  await expect
-    .poll(() => asked)
-    .toEqual([
-      "Files attached in Chat aren't kept over a reload. Reload anyway?",
-    ]);
-  expect(await marked(page)).toBe(true);
-  page.once("dialog", (dialog) => void dialog.accept());
-  await reloadBy(page, () => inSettings(page).click());
-});
-
 /** Where the list's Reload stands, and which icons the word on the connection lies over. */
 const headerNow = (page: Page) =>
   page.locator("hub-agents .pane-header").evaluate((header) => {

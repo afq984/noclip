@@ -4,10 +4,7 @@ import { attachmentName } from "../shared/chat.ts";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import type { Agent } from "../shared/protocol.ts";
 import type { HubStore } from "./model.ts";
-import { chatDeliveryHint } from "./chat-model.ts";
-import type { UploadChip } from "./chat-model.ts";
 import { fileSize } from "./attachments.ts";
 import { newDraft } from "./agent-start.ts";
 import {
@@ -19,76 +16,6 @@ import {
 } from "./box-files.ts";
 import { icon } from "./icons.ts";
 import { atDesk, cameByItself } from "./enter.ts";
-import { time } from "./presentation.ts";
-
-export function chatSwitch(m: HubStore) {
-  const a = m.agent;
-  if (!a?.chat || a.chat.reason === "ended") return nothing;
-  const switching = m.chat.switching;
-  const pending = switching?.target;
-  const busy = pending !== undefined && !switching?.acknowledged;
-  const on = pending ?? m.chat.on;
-  const disabled =
-    a.chat.state === "unavailable" || !m.online || pending !== undefined;
-  const name = a.label || a.name;
-  const machine = m.machines.find((machine) => machine.m === a.m)?.label ?? a.m;
-  const error = switching?.error;
-  const status = !m.online
-    ? "Offline · needs the hub"
-    : pending !== undefined
-      ? busy
-        ? html`<span class="spinner"></span>Turning ${pending ? "on" : "off"}…`
-        : ""
-      : error
-        ? `Couldn't turn chat ${on ? "off" : "on"}: ${error}. Try again.`
-        : a.chat.reason === "no_hooks"
-          ? html`Needs the hub hooks: run
-              <code>noclip integrations install</code> on ${machine}. Codex
-              agents connect after their first turn.`
-          : a.chat.reason === "codex_daemon"
-            ? html`Not available for Codex in daemon mode: start it with
-                <code>codex --no-daemon</code>.`
-            : a.chat.reason === "agy_chat"
-              ? "Not available for Antigravity agents yet."
-              : on && a.chat.since
-                ? `On since ${time(a.chat.since)} · ${a.chat.unread ? `${a.chat.unread} unread` : `${name} has read every message`}`
-                : "";
-  return html`<button
-    class="switch-row"
-    type="button"
-    role="switch"
-    aria-checked=${on}
-    aria-disabled=${disabled}
-    aria-busy=${busy}
-    data-testid="chat-switch"
-    @click=${() => {
-      if (!disabled) void m.chat.setOn(!on);
-    }}
-  >
-    <span class="switch-label">Chat with ${name}</span
-    ><span class="switch-track" aria-hidden="true"></span>
-    <span class="switch-copy"
-      >${name} reads your messages between turns and can message you back. To
-      type into the terminal, pick Log or use Screen.</span
-    >
-    ${status ? html`<span class=${`switch-status ${error ? "switch-error" : ""}`} role=${error ? "alert" : "status"}>${status}</span>` : nothing}
-  </button>`;
-}
-
-function chipMeta(chip: UploadChip, m: HubStore) {
-  if (chip.state === "ready") return fileSize(chip.file.size);
-  if (chip.state === "uploading") return `Uploading ${chip.progress}%`;
-  if (chip.error === "too_large") {
-    const limit = chip.file.type.startsWith("text/")
-      ? m.chat.limits.textBytes
-      : m.chat.limits.imageBytes;
-    return `Too large · max ${limit >> 20} MB`;
-  }
-  if (chip.error === "bad_type")
-    return `Can't send .${chip.file.name.split(".").at(-1) ?? ""} files`;
-  return "Upload failed · tap to retry";
-}
-
 const previewed = new WeakMap<HTMLCanvasElement, File>();
 function preview(canvas: Element | undefined, file: File) {
   if (!(canvas instanceof HTMLCanvasElement) || previewed.get(canvas) === file)
@@ -107,7 +34,7 @@ function preview(canvas: Element | undefined, file: File) {
     .catch(() => {});
 }
 
-/** A file in a draft, as its chip shows it: chat's and a host agent's look alike. */
+/** A file in a draft, as its chip shows it: for a message or a new agent. */
 type Chip = {
   name: string;
   image: boolean;
@@ -253,29 +180,6 @@ export function attachmentTray(
   m: HubStore,
   openComments: (trigger: HTMLElement) => void,
 ) {
-  if (m.chat.route) {
-    if (!m.chat.chips.length) return nothing;
-    return tray(
-      m.chat.chips.map((chip) => {
-        const unavailable =
-          chip.error === "too_large" || chip.error === "bad_type";
-        return {
-          name: chip.file.name,
-          image: chip.file.type.startsWith("image/"),
-          file: chip.file,
-          said: chipMeta(chip, m),
-          failed: chip.state === "error",
-          uploading: chip.state === "uploading" ? chip.progress : undefined,
-          retry:
-            chip.state === "error" && !unavailable
-              ? () => m.chat.retry(chip)
-              : undefined,
-          remove: () => m.chat.remove(chip),
-        };
-      }),
-      "chat",
-    );
-  }
   const key = m.draftKey;
   const files = m.agent?.box ? m.boxFiles.of(key) : [];
   const comments = m.agent?.box ? commentsOf(m, m.agent) : [];
@@ -350,12 +254,6 @@ function paperclip(
 }
 
 export function attachButton(m: HubStore) {
-  if (m.chat.route)
-    return paperclip(
-      "chat-attach",
-      "image/*,text/*,.md,.json,.csv,.log,.diff,.patch,.har",
-      () => (files) => m.chat.add(files),
-    );
   const offer = agentFiles(m, m.agent);
   if (!m.agent?.box || !offer.paperclip) return nothing;
   // Any file can be picked: the hub tells the kind by what's in it, and browsers don't.
@@ -404,53 +302,4 @@ export function dropOverlay(on: boolean, title: unknown, below: string) {
       <span>${below}</span>
     </div>
   </div>`;
-}
-
-export function chatHint(m: HubStore, a: Agent, terminalHint: string) {
-  const label = a.label || a.name;
-  const uploading = m.chat.chips.filter(
-    (chip) => chip.state === "uploading",
-  ).length;
-  if (!m.chat.route)
-    return {
-      word: m.sendLabel === "Send" ? "Terminal" : m.sendLabel,
-      text:
-        m.sendLabel === "Send"
-          ? `typed into ${label}'s terminal, not chat`
-          : m.sendLabel === "Queue" && !a.ask
-            ? "types into the terminal when the turn ends"
-            : terminalHint,
-      attention: false,
-    };
-  if (!m.online)
-    return {
-      word: "Hold",
-      text: "offline; sends when you reconnect",
-      attention: false,
-    };
-  if (m.chat.notice)
-    return { word: "Chat", text: m.chat.notice, attention: true };
-  if (m.chat.chips.some((chip) => chip.state === "error"))
-    return {
-      word: "Chat",
-      text: "remove the file that can't be sent",
-      attention: true,
-    };
-  if (uploading)
-    return {
-      word: "Chat",
-      text: `waiting for ${uploading} upload${uploading === 1 ? "" : "s"}`,
-      attention: false,
-    };
-  if (m.draft.startsWith("/"))
-    return {
-      word: "Chat",
-      text: "slash commands need the terminal: pick Log",
-      attention: true,
-    };
-  return {
-    word: "Chat",
-    attention: false,
-    text: chatDeliveryHint(m, a, label),
-  };
 }

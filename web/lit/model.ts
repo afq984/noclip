@@ -9,7 +9,6 @@ import {
 import { canSendAgain } from "../shared/recovery.ts";
 import type { FilePlace } from "../shared/chat.ts";
 import { PushEntry } from "./push-entry.ts";
-import { ChatModel } from "./chat-model.ts";
 import { BoxAsks } from "./box-asks.ts";
 import { TaskLists } from "./tasks.ts";
 import {
@@ -229,7 +228,6 @@ const passingRefusals = new Set(["queue_full", "not_found", "rate_limited"]);
 export class HubStore extends HubState {
   readonly storage = new LocalData();
   readonly push = new PushEntry();
-  readonly chat = new ChatModel(this);
   private agentsCursor: { epoch: string; v: number } | undefined;
   private sendsSince = 0;
   private device: string | undefined;
@@ -302,16 +300,10 @@ export class HubStore extends HubState {
     );
   }
   resume = () => ({
-    ...(!this.push.pending &&
-    !this.chat.hasHeld &&
-    !this.boxSends.unsent &&
-    this.agentsCursor
+    ...(!this.push.pending && !this.boxSends.unsent && this.agentsCursor
       ? { agents: this.agentsCursor }
       : {}),
     sends: { since: this.sendsSince },
-    ...(this.chat.since !== undefined
-      ? { chat: { since: this.chat.since } }
-      : {}),
     boxSends: { since: this.boxSends.cursor },
   });
   /** The earlier page asked for, until it comes. `refused` is the hub's no, kept until the
@@ -584,7 +576,6 @@ export class HubStore extends HubState {
   /** The conv.open requests still unanswered. The app sends them on its own, and the page says why
    * one can't load, so a machine out of reach raises no banner for them. */
   private opening = new Set<string>();
-  private contextKey: string | undefined;
   private screenAgent: Agent | undefined;
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
@@ -602,7 +593,6 @@ export class HubStore extends HubState {
     if ((over || this.over) && location.pathname === this.route) return;
     this.entryVersion++;
     this.agentStops.quiet();
-    this.contextKey = undefined;
     this.returnOrigin = this.listOrigin;
     this.listOrigin = originOf(history.state);
     this.route = location.pathname;
@@ -677,7 +667,7 @@ export class HubStore extends HubState {
   get key() {
     if (this.route.startsWith("/c/"))
       return this.route.split("/").slice(3).join("/");
-    return this.contextKey ?? this.agent?.conv?.key;
+    return this.agent?.conv?.key;
   }
   get machine() {
     return (
@@ -689,16 +679,6 @@ export class HubStore extends HubState {
     return this.machine && this.key
       ? this.pages.get(conversationID(this.machine, this.key))
       : undefined;
-  }
-  get chatWithoutTranscript() {
-    return (
-      this.chat.on &&
-      this.chat.filter === "all" &&
-      (this.agent?.transcript === false ||
-        !this.key ||
-        (!this.page?.events.length &&
-          (!!this.page || this.unavailableTranscript.get() === this.draftKey)))
-    );
   }
   get draftKey() {
     return this.machine && this.key
@@ -795,7 +775,6 @@ export class HubStore extends HubState {
     this.boxFiles.stop();
     this.stopScreen();
     this.disconnectReads();
-    this.chat.disconnect();
     this.push.dispose();
     for (const fn of this.cleanup) fn();
     this.transport?.close();
@@ -868,7 +847,6 @@ export class HubStore extends HubState {
     this.folded = { ...folded };
     this.thinkingHidden = hidden ?? false;
     this.recordsShown = recordsShown ?? false;
-    await this.chat.restore();
     this.boxSupport = boxSupport;
     this.boxCreate.restore(creating);
     this.boxFiles.restore(files);
@@ -921,7 +899,6 @@ export class HubStore extends HubState {
           this.tasks.offline();
           this.before.set(undefined);
           this.disconnectReads();
-          this.chat.disconnect();
         }
       }),
     );
@@ -1161,7 +1138,6 @@ export class HubStore extends HubState {
     if (this.writing() < writing) this.savePages();
   }
   private receiveMessage(m: HubMessage) {
-    if (this.chat.receive(m)) return;
     if ("re" in m && m.re) {
       const reply = this.askReplies.get(m.re);
       if (reply) {
@@ -1240,11 +1216,8 @@ export class HubStore extends HubState {
 
         this.push.reconcile(this.agents);
         this.ready = true;
-        this.chat.openFromLink();
         this.openRoute();
         this.reopenOnReturn();
-        this.chat.syncAgent();
-        this.chat.agentsSnapshot();
         void this.storage
           .set("agents", {
             agents: this.agents,
@@ -1260,9 +1233,7 @@ export class HubStore extends HubState {
       case "agents.delta": {
         const upsert = (m.upsert ?? []).map((a) => this.overLull(named(a))),
           remove = m.remove ?? [],
-          previousKey = this.key,
-          previousFilter = this.chat.filter,
-          previousChatOn = this.chat.on;
+          previousKey = this.key;
         this.followMoves(upsert);
         // History has a row for an agent taken off the list, and none for one that's gone: the
         // hub says which, so it's asked again. A later question replaces one that's under way.
@@ -1316,17 +1287,9 @@ export class HubStore extends HubState {
           this.boxesListed([...boxes.values()], m.boxRemove ?? []);
         }
         if (historyStale) this.searchHistory();
-        if (
-          (this.opened && this.deletedBox) ||
-          this.key !== previousKey ||
-          this.chat.filter !== previousFilter ||
-          this.chat.on !== previousChatOn
-        )
+        if ((this.opened && this.deletedBox) || this.key !== previousKey)
           this.openRoute();
         this.reopenOnReturn();
-        this.chat.openFromLink();
-        this.chat.syncAgent();
-        void this.chat.flushHeld();
 
         this.push.reconcile(this.agents);
         this.agentStart.listed(this);
@@ -1430,7 +1393,6 @@ export class HubStore extends HubState {
         };
         this.pages = new Map(this.pages).set(id, page);
         this.storePage(id, page);
-        this.chat.syncPage(page);
         if (earlier) {
           // A page of nothing but steps brings no message: the one before it is asked for.
           if (
@@ -1447,9 +1409,6 @@ export class HubStore extends HubState {
         )
           // What was refused of the old page says nothing of this one.
           this.before.set(undefined);
-        if (id === this.draftKey) {
-          void this.chat.loadAllHistory();
-        }
         break;
       }
       case "conv.events": {
@@ -1468,10 +1427,6 @@ export class HubStore extends HubState {
           };
           this.pages = new Map(this.pages).set(id, next);
           this.storeGrowingPage(id, next);
-          this.chat.syncPage(next);
-          if (id === this.draftKey) {
-            void this.chat.loadAllHistory();
-          }
         }
         break;
       }
@@ -1606,7 +1561,6 @@ export class HubStore extends HubState {
             this.unavailableTranscript.set(
               conversationID(this.opened.m, this.opened.key),
             );
-            void this.chat.loadAllHistory();
             if (box)
               this.boxRefusal.set({
                 id: conversationID(this.opened.m, this.opened.key),
@@ -1678,13 +1632,12 @@ export class HubStore extends HubState {
     { id: string; entry: number; code: string } | undefined
   >(undefined);
   /** Whether the composer for the conversation on screen is there to edit its draft: an agent's
-   * page with a live transcript, or one with chat or a push in hand. Not a read-only conversation. */
+   * page with a live transcript, or one with a push in hand. Not a read-only conversation. */
   get composerShown() {
     const a = this.agent;
     return (
       !!a &&
-      (!!this.chat.route ||
-        this.push.pending ||
+      (this.push.pending ||
         // A box agent's conversation is there after it ends, and the composer says why
         // nothing can be sent.
         isBoxTarget(a.m) ||
@@ -1867,7 +1820,6 @@ export class HubStore extends HubState {
     this.file = this.change = this.files = undefined;
     this.entryVersion++;
     this.agentStops.quiet();
-    this.contextKey = undefined;
     if (path !== this.route) this.push.clear();
     const params = new URLSearchParams(
       typeof location === "undefined" ? "" : location.search,
@@ -1888,9 +1840,7 @@ export class HubStore extends HubState {
     );
     this.route = path;
     this.view = "transcript";
-    if (this.agent?.unreadChat && this.chat.filter === "log")
-      this.chat.setFilter("all");
-    else this.openRoute();
+    this.openRoute();
   }
   /** The list row the current history entry's agent was opened from. It is kept in the entry,
    * so Back and Forward bring back their own. It decides the selected row. */
@@ -1902,9 +1852,6 @@ export class HubStore extends HubState {
   nextOrigin: ListOrigin | undefined;
   resumeAgent(a: Agent) {
     if (a.box) this.send({ t: "agent.resume", id: this.id(), box: a.box });
-  }
-  setChatContext(key: string | undefined) {
-    this.contextKey = key;
   }
   private machineUp(m: string) {
     return this.machines.find((x) => x.m === m)?.state === "up";
@@ -1930,9 +1877,7 @@ export class HubStore extends HubState {
     if (signedIn !== this.signedIn || this.pages.has(id)) return;
     if (!page || this.deleted.has(m) || legacyPage(page)) return;
     this.pages = new Map(this.pages).set(id, page);
-    this.chat.syncPage(page);
     if (id !== this.draftKey) return;
-    void this.chat.loadAllHistory();
   }
   /** The waits for an agent's next record, its background work held meanwhile. */
   private lulls = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1999,17 +1944,13 @@ export class HubStore extends HubState {
       this.setView("transcript");
       return;
     }
-    this.chat.syncAgent();
     const m = this.deletedBox ? undefined : this.machine;
-    const chat = this.view === "transcript" && this.chat.filter === "chat";
-    const key = chat || this.agent?.transcript === false ? undefined : this.key;
+    const key = this.agent?.transcript === false ? undefined : this.key;
     if (this.opened && (this.opened.m !== m || this.opened.key !== key)) {
       this.send({ t: "conv.close", m: this.opened.m, key: this.opened.key });
       this.opened = undefined;
       this.before.set(undefined);
     }
-    if (chat) void this.chat.loadHistory();
-    else void this.chat.loadAllHistory();
     if (m && key) void this.restorePage(m, key);
     if (m && key && this.online) {
       if (!this.opened || !this.ready) {
@@ -2095,7 +2036,6 @@ export class HubStore extends HubState {
     this.sendsSince = 0;
     this.device = undefined;
     this.disconnectReads();
-    this.chat.reset();
     this.drafts = {};
     this.held.clear();
     this.pending = [];
@@ -2367,13 +2307,6 @@ export class HubStore extends HubState {
     this.agentStops.quiet();
     if (this.error === notSent(true) || this.error === notSent(false))
       this.error = "";
-    if (a && this.chat.route) {
-      if (new TextEncoder().encode(text).length > 16384) {
-        this.error = "Too long to send from here, max 16 KB";
-        return;
-      }
-      return this.chat.send(a, text, this.chat.chips);
-    }
     // `/model` or `/effort` alone opens the picker, also while a question is open.
     if (
       a &&
@@ -2811,14 +2744,6 @@ export class HubStore extends HubState {
   /** Reads the messages before those loaded. A reply that holds only steps is followed by up to
    * `more` further reads. */
   earlier(more = 4) {
-    if (this.chat.filter === "chat") {
-      void this.chat.loadHistory(true);
-      return;
-    }
-    if (this.chatWithoutTranscript) {
-      void this.chat.loadAllEarlier();
-      return;
-    }
     const page = this.page;
     if (page && this.online && !page.fromStart && !this.earlierPending)
       this.askEarlier(page, more);

@@ -751,38 +751,24 @@ test.describe("at a desk", () => {
     await expect(field(page)).toBeFocused();
   });
 
-  for (const [kind, url, attach, chip] of [
-    ["a host agent's", idle, '[data-testid="attach"] + input', "file-chip"],
-    [
-      "chat's",
-      "/a/local/builder?mock=1&scenario=chat",
-      '[data-testid="chat-attach"] + input',
-      "chat-chip",
-    ],
-  ] as const)
-    test(`removing one of ${kind} chips by key leaves the next alone`, async ({
-      page,
-    }) => {
-      await page.route("**/v1/blob/**", (route) =>
-        kind === "chat's" && route.request().method() === "PUT"
-          ? route.fulfill({ status: 201, json: {} })
-          : route.fallback(),
-      );
-      await open(page, url);
-      await page.locator(attach).setInputFiles([notes(), notes("two.md")]);
-      const left = page.getByTestId(chip);
-      await expect(left).toHaveCount(2);
-      await expect(left.last()).toContainText("8 B");
-      await field(page).fill("Not yet.");
-      await page.getByRole("button", { name: "Remove notes.md" }).focus();
-      await page.keyboard.press("Enter");
-      await expect(left).toHaveCount(1);
-      await expect(field(page)).toBeFocused();
-      // Pressed again by habit: it neither removes the next nor sends the message.
-      await page.keyboard.press("Enter");
-      await expect(left).toHaveCount(1);
-      await expect(field(page)).toHaveValue("Not yet.");
-    });
+  test(`removing one of a host agent's chips by key leaves the next alone`, async ({
+    page,
+  }) => {
+    await open(page, idle);
+    await input(page).setInputFiles([notes(), notes("two.md")]);
+    const left = page.getByTestId("file-chip");
+    await expect(left).toHaveCount(2);
+    await expect(left.last()).toContainText("8 B");
+    await field(page).fill("Not yet.");
+    await page.getByRole("button", { name: "Remove notes.md" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(left).toHaveCount(1);
+    await expect(field(page)).toBeFocused();
+    // Pressed again by habit: it neither removes the next nor sends the message.
+    await page.keyboard.press("Enter");
+    await expect(left).toHaveCount(1);
+    await expect(field(page)).toHaveValue("Not yet.");
+  });
 });
 
 test("a file that another's fitting lets back in is uploaded", async ({

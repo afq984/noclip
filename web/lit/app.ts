@@ -1,12 +1,8 @@
-import type { ChatFilter, ChatSlot } from "../shared/chat.ts";
 import {
   attachmentTray,
   attachButton,
   dropOverlay,
-  chatHint,
-  chatSwitch,
-} from "./chat-controls.ts";
-import { filterBar } from "./chat-view.ts";
+} from "./attachment-controls.ts";
 import type { MediaSelection } from "./viewer.ts";
 import "./viewer.ts";
 import { deskWidth, type FileSelection } from "./file-view.ts";
@@ -375,24 +371,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       this.leavePage();
       return;
     }
-    if (
-      this.hub.chat.on &&
-      this.hub.view === "transcript" &&
-      e.altKey &&
-      !(
-        e.target instanceof HTMLElement &&
-        e.target.closest("input,textarea,[contenteditable]")
-      )
-    ) {
-      const filter = ({ "1": "all", "2": "chat", "3": "log" } as const)[
-        e.key as "1" | "2" | "3"
-      ];
-      if (filter) {
-        e.preventDefault();
-        this.chooseFilter(filter);
-        return;
-      }
-    }
     if ((e.ctrlKey || e.metaKey) && e.key === ".") {
       e.preventDefault();
       this.dock = "";
@@ -469,23 +447,8 @@ export class HubApp extends SignalWatcher(LitElement) {
     this.requestUpdate();
   }
   private leaveAsked = () => this.leavePage();
-  /** What the Chat view holds only in this page, which a reload would take, or "". */
-  private heldInChat() {
-    if (this.hub.chat.attached) return "Files attached in Chat aren't";
-    const answer =
-      [
-        ...this.querySelectorAll<HTMLTextAreaElement>(
-          "[data-testid=chat-text]",
-        ),
-      ].some((field) => field.value.trim()) ||
-      !!this.querySelector("[data-testid=chat-option]:checked");
-    return answer ? "An answer to a question in Chat isn't" : "";
-  }
-  /** Reloads, after asking where something would be lost; answers with why it didn't. */
   private async reloadAsked() {
     if (this.connection.reloading) return;
-    const held = this.heldInChat();
-    if (held && !confirm(`${held} kept over a reload. Reload anyway?`)) return;
     return this.connection.reload();
   }
   private reload = async () => {
@@ -737,10 +700,6 @@ export class HubApp extends SignalWatcher(LitElement) {
     }
     this.hub.keypress(key, "keys", key === "ctrl+c" ? "^C" : label);
   }
-  private chooseFilter(filter: ChatFilter, slot?: ChatSlot) {
-    const transcript = this.querySelector<HubTranscript>("hub-transcript");
-    transcript?.switchFilter(filter, slot);
-  }
   private dragEnter(event: DragEvent) {
     if (
       !matchMedia("(pointer: fine)").matches ||
@@ -748,8 +707,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     )
       return;
     event.preventDefault();
-    if (this.hub.route === newAgent || this.hub.chat.route || !this.hub.chat.on)
-      this.dragFiles = true;
+    this.dragFiles = true;
   }
   private dragLeave(event: DragEvent) {
     if (
@@ -772,7 +730,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         m.boxFiles.say(newDraft, startFiles(m).why);
     } else if (takesFiles(m, m.agent))
       m.boxFiles.add(m, m.draftKey, dropped(data));
-    else if (!m.agent?.box) m.chat.add([...data.files]);
     else if (boxOf(m, m.agent)?.kind !== "host")
       m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
   }
@@ -845,29 +802,14 @@ export class HubApp extends SignalWatcher(LitElement) {
       return;
     }
     if (!event.target.matches("[data-testid=composer-input]")) return;
-    if (!m.chat.route) {
-      const data = event.clipboardData;
-      if (!data || !m.agent?.box) return;
-      if (takesFiles(m, m.agent)) {
-        if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
-      } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
-        event.preventDefault();
-        m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
-      }
-      return;
+    const data = event.clipboardData;
+    if (!data || !m.agent?.box) return;
+    if (takesFiles(m, m.agent)) {
+      if (m.boxFiles.paste(m, m.draftKey, data)) event.preventDefault();
+    } else if (boxOf(m, m.agent)?.kind !== "host" && pastesFiles(data)) {
+      event.preventDefault();
+      m.boxFiles.say(m.draftKey, agentFiles(m, m.agent).why);
     }
-    const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
-      file.type.startsWith("image/"),
-    );
-    if (!images.length) return;
-    event.preventDefault();
-    const now = new Date().toTimeString().slice(0, 5);
-    this.hub.chat.add(
-      images.map(
-        (file) =>
-          new File([file], `Pasted image ${now}.png`, { type: file.type }),
-      ),
-    );
   };
   /** The keys of the command menu, at a desk. False for one that's the field's. */
   private recalled?: Recalled;
@@ -879,7 +821,7 @@ export class HubApp extends SignalWatcher(LitElement) {
     if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing)
       return;
     const m = this.hub;
-    if (!atDesk() || m.chat.route) return;
+    if (!atDesk()) return;
     const field = e.target as HTMLTextAreaElement,
       events = m.page?.events ?? [];
     // A message that failed wasn't said: it has Edit on its line, and no place in the order.
@@ -1005,13 +947,7 @@ export class HubApp extends SignalWatcher(LitElement) {
   /** Stands where the composer is, so that it is seen wherever the transcript is scrolled to. */
   private copyNote() {
     const m = this.hub,
-      away =
-        m.view === "transcript" &&
-        m.page &&
-        m.chat.filter !== "chat" &&
-        !m.chatWithoutTranscript
-          ? m.away()
-          : undefined;
+      away = m.view === "transcript" && m.page ? m.away() : undefined;
     if (away)
       return html`<p class="skeleton away-note">
         ${awayLine(away, " · showing a saved copy")}
@@ -1069,7 +1005,6 @@ export class HubApp extends SignalWatcher(LitElement) {
       planOpen,
       behind: !!behind,
     });
-    const chat = m.chat.on ? chatHint(m, a, hint) : undefined;
     const turn = turnToStop(m, a, held);
     // Stop stays in reach under what waits for it.
     const waitStop =
@@ -1085,38 +1020,28 @@ export class HubApp extends SignalWatcher(LitElement) {
       stop: stopNote,
       waitStop,
       ...(whole && { whole }),
-      ...(chat && { chat }),
     });
     // An answer isn't held: it goes now or not at all.
-    const sendLabel = m.chat.route
-      ? m.online
-        ? "Send"
-        : "Hold"
-      : mode === "answer"
-        ? "Send"
-        : m.sendLabel;
-    const disabled = m.chat.route
-      ? (!m.draft.trim() && !m.chat.chips.length) ||
-        m.chat.chips.some((x) => x.state !== "ready")
-      : !!held ||
-        !m.key ||
-        (!m.draft.trim() && !files.length && !comments.length) ||
-        files.some((f) => f.state !== "ready") ||
-        (files.length > 0 && !takesFiles(m, a)) ||
-        tooManyFiles(m, files) ||
-        (comments.length > 0 &&
-          (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
-        // They stay for a hub that shows changes again.
-        changeRefused(m, changeBox(a.m), comments) ||
-        (mode === "answer" && !m.online) ||
-        (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
-        // It would only be dropped at the Stop: the draft stays.
-        behind === "written";
-    const model = !m.chat.route && takesModel(m, a);
+    const sendLabel = mode === "answer" ? "Send" : m.sendLabel;
+    const disabled =
+      !!held ||
+      !m.key ||
+      (!m.draft.trim() && !files.length && !comments.length) ||
+      files.some((f) => f.state !== "ready") ||
+      (files.length > 0 && !takesFiles(m, a)) ||
+      tooManyFiles(m, files) ||
+      (comments.length > 0 &&
+        (!takesComments(m, a) || tooManyComments(m, m.draft, comments))) ||
+      // They stay for a hub that shows changes again.
+      changeRefused(m, changeBox(a.m), comments) ||
+      (mode === "answer" && !m.online) ||
+      (mode !== "answer" && !!commandTrouble(m, a, m.draft)?.off) ||
+      // It would only be dropped at the Stop: the draft stays.
+      behind === "written";
+    const model = takesModel(m, a);
     // Closed where what's typed would answer an open question or plan.
     const rows =
       a.driver?.state === "live" &&
-      !m.chat.route &&
       this.composerFocused &&
       this.commandsOff !== m.draftKey &&
       // Nor over a message brought back, which would take the arrows that go on from it.
@@ -1312,7 +1237,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : m.chat.on ? (m.chat.route ? `Chat with ${a.label || a.name}…` : `Type into ${a.label || a.name}’s terminal…`) : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : this.feedbackPlaceholder ? `Tell ${a.harnessName ?? "the agent"} what to do instead` : m.sendLabel === "Type" ? "Type into the terminal…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             aria-autocomplete=${a.box ? "list" : "none"}
@@ -1333,7 +1258,7 @@ export class HubApp extends SignalWatcher(LitElement) {
               this.composerFocused = true;
               if (matchMedia("(pointer: coarse)").matches)
                 this.querySelector<HubAsk>("hub-ask")?.collapse();
-              if (a.status === "unknown" && !m.chat.route) m.setView("screen");
+              if (a.status === "unknown") m.setView("screen");
             }}
             @keydown=${(e: KeyboardEvent) => {
               if (rows.length && this.commandKey(e, rows, marked, pick)) return;
@@ -1410,21 +1335,14 @@ export class HubApp extends SignalWatcher(LitElement) {
                     >
                       ${line.text}
                     </p>`
-                  : line?.show === "chat"
+                  : line
                     ? html`<p
-                        class=${`composer-hint ${line.chat.attention ? "composer-hint--attention" : ""}`}
+                        class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${saysOnlyWhen(line.text) ? "composer-hint--when" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
                         id="composer-hint"
                       >
-                        <b>${line.chat.word}</b> · ${line.chat.text}
+                        ${hintWords(line.text)}
                       </p>`
-                    : line
-                      ? html`<p
-                          class=${`composer-hint ${line.whole ? "composer-hint--whole" : ""} ${saysOnlyWhen(line.text) ? "composer-hint--when" : ""} ${line.text === commandHint(m.draft, commands) || line.text.startsWith("noclip ") ? "composer-hint--as-is" : ""}`}
-                          id="composer-hint"
-                        >
-                          ${hintWords(line.text)}
-                        </p>`
-                      : nothing
+                    : nothing
           }
           <button
             type=${turn ? "button" : "submit"}
@@ -1493,20 +1411,12 @@ export class HubApp extends SignalWatcher(LitElement) {
   private dropArea() {
     const m = this.hub,
       a = m.agent;
-    const limits = takesFiles(m, a) ? m.boxSupport?.attach : undefined;
-    const on = !!m.chat.route || !!limits;
+    if (!a?.box) return nothing;
+    const on = takesFiles(m, a) && !!m.boxSupport?.attach;
     return dropOverlay(
       on,
-      on
-        ? "Drop to attach"
-        : a?.box
-          ? "Can't send files"
-          : html`Chat is off for <bdi>${a?.label ?? a?.name ?? ""}</bdi>`,
-      m.chat.route
-        ? `Images and text files · up to ${m.chat.limits.imageBytes >> 20} MB each · ${m.chat.limits.perMessage} per message`
-        : a?.box
-          ? agentFiles(m, a).below
-          : "Turn on chat in ⋯ to send files",
+      on ? "Drop to attach" : "Can't send files",
+      agentFiles(m, a).below,
     );
   }
   /** The head's **‹**. Where the list has made way for a file it closes that, and says how many
@@ -1576,7 +1486,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         if (this.dragFiles) event.preventDefault();
       }}
       @drop=${this.drop}
-      @chat-context=${(event: CustomEvent<ChatSlot>) => this.chooseFilter("all", event.detail)}
       @chat-media=${(event: CustomEvent<MediaSelection>) => (this.media = event.detail)}
       @chat-file=${(event: CustomEvent<FileSelection>) => {
         this.fileShown = event.detail;
@@ -1659,7 +1568,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             : nothing
         }
       </header>
-      ${filterBar(m, (filter) => this.chooseFilter(filter))} ${this.strip()}
+      ${this.strip()}
       <div class="conversation-body">
         ${this.dragFiles ? this.dropArea() : nothing}
         <hub-transcript
@@ -2249,13 +2158,6 @@ export class HubApp extends SignalWatcher(LitElement) {
         }}
       >
         <div class="sheet-handle"></div>
-        ${
-          !this.healthOpen && m.agent?.chat
-            ? html`<div class="chat-sheet-head">
-                <span><bdi>${m.agent.label || m.agent.name}</bdi></span>
-              </div>`
-            : nothing
-        }
         <button
           class="sheet-close icon-button"
           aria-label="Close dialog"
@@ -2295,7 +2197,7 @@ export class HubApp extends SignalWatcher(LitElement) {
                 >
                   Resync
                 </button>`
-            : html`${chatSwitch(m)}${this.workRow()}
+            : html`${this.workRow()}
                 <section class="sheet-prompts">
                   <h2>Jump to prompt</h2>
                   ${
@@ -2319,7 +2221,6 @@ export class HubApp extends SignalWatcher(LitElement) {
                         <span class="prompt-words"
                           >${e.kind === "user" && e.from ? (sender(e.from) ? html`← <bdi>${sender(e.from)}</bdi>: ` : "Sender unknown: ") : nothing}${"text" in e ? e.text : "Prompt"}</span
                         >
-                        ${m.agent?.chat && e.ts && Number.isFinite(at) ? html`<time datetime=${e.ts}>${time(at)}</time>` : nothing}
                       </button>`;
                     })}
                   </div>

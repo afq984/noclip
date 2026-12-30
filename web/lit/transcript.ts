@@ -1,6 +1,4 @@
 import { carryOpen, saidByUser } from "./own-fold.ts";
-import type { ChatFilter, ChatMessage, ChatSlot } from "../shared/chat.ts";
-import { chatBlock, chatTimeline, transcriptChats } from "./chat-view.ts";
 import "./age.ts";
 import { SignalWatcher } from "@lit-labs/signals";
 import { canSendAgain, recoveryText } from "../shared/recovery.ts";
@@ -36,11 +34,9 @@ import { indexAt, offsets, turns } from "./window.ts";
 import type { Turn } from "./window.ts";
 
 type ScrollPosition = number | "end";
-type HistoryAnchor = { msg: string; offset: number };
 type TranscriptAnchor = {
   id: string;
   offset: number;
-  msg?: string;
   uid?: string;
   /** In a turn that began before what's loaded. */
   cut?: true;
@@ -243,8 +239,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   /** Where the transcript was scrolled to when last looked at: elsewhere, it has been scrolled
    * since, and the event that says so is still to come. -1 before it has been looked at. */
   private seenTop = -1;
-  private restoringScroll:
-    { key: string; position: ScrollPosition | HistoryAnchor } | undefined;
+  private restoringScroll: { key: string; position: number } | undefined;
   private frame = 0;
   private turnList: Turn[] = [];
   /** What of the turns on screen is folded. */
@@ -269,251 +264,9 @@ export class HubTranscript extends SignalWatcher(LitElement) {
   /** Go to the oldest rows once they're drawn. */
   private toTop = false;
   private observed = new Set<Element>();
-  private filterAnchor: TranscriptAnchor | undefined;
-  private jumpedMessage = "";
-  @state() private accessor questionOutside = false;
-
   private get scrollKey() {
-    const { filter, agentID } = this.model.chat;
-    return filter === "chat" ? `chat:${agentID}` : this.model.draftKey;
+    return this.model.draftKey;
   }
-  private get scrollReady() {
-    const { chat, page, chatWithoutTranscript } = this.model;
-    return (
-      !chat.on ||
-      (chat.filter === "chat"
-        ? chat.historyReady && !this.waitingForHistoryAnchor
-        : chatWithoutTranscript
-          ? true
-          : !!page)
-    );
-  }
-  private get waitingForHistoryAnchor() {
-    const position = this.restoringScroll?.position;
-    return (
-      typeof position === "object" &&
-      !this.model.chat.history.some((row) => row.msg === position.msg)
-    );
-  }
-  private historyAnchor(
-    log: HTMLElement,
-    sameConversation = false,
-  ): HistoryAnchor | undefined {
-    const bounds = log.getBoundingClientRect();
-    const cards = [
-      ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-    ].filter((card) => {
-      const row = this.model.chat.messages.get(card.dataset.chatMsg ?? "");
-      return row && (!sameConversation || row.conversation === this.model.key);
-    });
-    const card =
-      cards.find((el) => el.getBoundingClientRect().top >= bounds.top) ??
-      cards.at(-1);
-    if (card?.dataset.chatMsg)
-      return {
-        msg: card.dataset.chatMsg,
-        offset: Math.max(
-          0,
-          Math.min(
-            bounds.height - 1,
-            card.getBoundingClientRect().top - bounds.top,
-          ),
-        ),
-      };
-    return undefined;
-  }
-  private transcriptAnchor(log: HTMLElement) {
-    const bounds = log.getBoundingClientRect();
-    const first = [
-      ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-    ].find((el) => {
-      const rect = el.getBoundingClientRect();
-      return (
-        rect.height > 0 &&
-        Math.min(rect.bottom, bounds.bottom) - Math.max(rect.top, bounds.top) >=
-          rect.height / 2
-      );
-    });
-    if (!first) return undefined;
-    const { chat, key } = this.model;
-    if (!key) return undefined;
-    const row =
-      first.dataset.chatMsg && chat.messages.get(first.dataset.chatMsg);
-    const slot = row ? chat.contextSlot(row) : undefined;
-    if (slot?.key === key && row)
-      return {
-        id: slot.event,
-        msg: row.msg,
-        offset: first.getBoundingClientRect().top - bounds.top,
-      };
-    return undefined;
-  }
-  private pageForHistoryAnchor() {
-    const restoration = this.restoringScroll;
-    const position = restoration?.position;
-    const { chat, online } = this.model;
-    if (
-      !restoration ||
-      typeof position !== "object" ||
-      !this.waitingForHistoryAnchor ||
-      !chat.historyReady ||
-      chat.loadingHistory
-    )
-      return;
-    const restoreEnd = () => {
-      this.restoringScroll = { key: restoration.key, position: "end" };
-      this.following = true;
-      this.requestUpdate();
-    };
-    if (online && chat.historyMore)
-      void chat.loadHistory(true).then((loaded) => {
-        if (!loaded && this.restoringScroll === restoration) restoreEnd();
-      });
-    else restoreEnd();
-  }
-  switchFilter(filter: ChatFilter, slot?: ChatSlot) {
-    const current = this.model.chat.filter;
-    const log = this.log;
-    if (!log || current === filter) return;
-    this.seek = undefined;
-    const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop <= 48;
-    if (current === "chat" || filter === "chat") {
-      if (
-        this.scrollKey === this.previousKey &&
-        this.scrollReady &&
-        !this.restoringScroll &&
-        !this.filterAnchor
-      )
-        this.scrollPositions.set(
-          this.scrollKey,
-          nearEnd ? "end" : log.scrollTop,
-        );
-      if (!slot) {
-        this.filterAnchor = undefined;
-        const history =
-          filter === "chat" && !nearEnd ? this.historyAnchor(log) : undefined;
-        this.model.setChatContext(undefined);
-        if (filter === "chat") {
-          const key = `chat:${this.model.chat.agentID}`;
-          this.restoringScroll = {
-            key,
-            position:
-              history ??
-              (nearEnd ? "end" : (this.scrollPositions.get(key) ?? "end")),
-          };
-        } else if (filter === "all") {
-          if (nearEnd) {
-            this.restoringScroll = {
-              key: this.model.draftKey,
-              position: "end",
-            };
-          } else {
-            this.filterAnchor = this.transcriptAnchor(log);
-            if (this.filterAnchor) this.following = false;
-            else {
-              const history = this.historyAnchor(log, true);
-              if (history) {
-                this.restoringScroll = {
-                  key: this.model.draftKey,
-                  position: history,
-                };
-                this.following = false;
-              }
-            }
-          }
-        }
-        this.model.chat.setFilter(filter);
-        return;
-      }
-    }
-    const event = slot?.event && this.placeOf(slot.event);
-    const top = log.getBoundingClientRect().top;
-    const visible = [
-      ...this.querySelectorAll<HTMLElement>("[data-event-id]"),
-    ].find((element) => {
-      const rect = element.getBoundingClientRect();
-      return (
-        (event
-          ? element.dataset.eventId === event
-          : rect.bottom - Math.max(rect.top, top) >= rect.height / 2) &&
-        rect.height > 0
-      );
-    });
-    if (!event && nearEnd) this.latest();
-    else if (visible?.dataset.eventId) {
-      this.following = false;
-      this.filterAnchor = {
-        id: visible.dataset.eventId,
-        offset: visible.getBoundingClientRect().top - top,
-      };
-      this.anchor = this.filterAnchor;
-    } else if (filter === "log") this.latest();
-    if (slot) this.model.setChatContext(slot.key);
-    this.model.chat.setFilter(filter);
-  }
-
-  private restoreFilterAnchor() {
-    const target = this.filterAnchor,
-      log = this.log;
-    const page = this.model.page;
-    if (!target || !log || !page) return;
-    const start = Number(page.start.split(":").at(-1));
-    const targetOffset = Number(target.id.split(":")[0]);
-    const range = transcriptRange(page);
-    if (range && targetOffset >= range.end) return;
-    if (targetOffset < start && !page.fromStart) {
-      // Not again after a refusal: that's for the reader to ask.
-      if (!this.model.earlierRefusal) this.model.earlier();
-      return;
-    }
-    const all = [...this.querySelectorAll<HTMLElement>("[data-event-id]")];
-    const offset = (id?: string) => Number(id?.split(":")[0] ?? "NaN");
-    const after = all.find(
-      (e) => offset(e.dataset.eventId) >= offset(target.id),
-    );
-    const element =
-      all.find((e) => target.msg && e.dataset.chatMsg === target.msg) ??
-      all.find((e) => e.dataset.eventId === target.id) ??
-      after ??
-      all.at(-1);
-    if (!element) return;
-    const rect = element.getBoundingClientRect();
-    if (!rect.height) return;
-    log.scrollTop += rect.top - log.getBoundingClientRect().top - target.offset;
-    this.filterAnchor = undefined;
-    this.rememberAnchor();
-  }
-
-  private jumpChat(msg: string) {
-    const card = [
-      ...this.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-    ].find((e) => e.dataset.chatMsg === msg);
-    if (!card) return false;
-    card.scrollIntoView({ block: "center" });
-    card
-      .querySelector<HTMLElement>("[data-testid=chat-option], textarea")
-      ?.focus({ preventScroll: true });
-    return true;
-  }
-
-  private updateQuestion() {
-    const q = this.model.agent?.chatQuestion,
-      log = this.log;
-    if (!q || !log || this.model.chat.filter === "log" || !this.model.chat.on) {
-      this.questionOutside = false;
-      return;
-    }
-    // Under Screen no card has a place: looked at again once back.
-    if (!log.clientHeight) return;
-    const card = [
-      ...this.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-    ].find((e) => e.dataset.chatMsg === q.msg);
-    const rect = card?.getBoundingClientRect(),
-      area = log.getBoundingClientRect();
-    this.questionOutside =
-      !rect || rect.top >= area.bottom || rect.bottom <= area.top;
-  }
-
   /** The page the rows on screen are of. */
   private get shown() {
     return this.seek ? this.seek.shown : this.model.page;
@@ -537,11 +290,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       "[data-event-id]",
     )) {
       // Closed details may still give descendants layout rectangles in Chromium.
-      const { chatMsg, eventId, uid } = element.dataset;
-      if (
-        (!eventId && !chatMsg) ||
-        element.closest("details:not([open]) > :not(summary)")
-      )
+      const { eventId, uid } = element.dataset;
+      if (!eventId || element.closest("details:not([open]) > :not(summary)"))
         continue;
       const rect = element.getBoundingClientRect();
       if (!rect.height || rect.bottom <= top) continue;
@@ -550,7 +300,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       const at: TranscriptAnchor = {
         id: eventId ?? "",
         offset: rect.top - top,
-        ...(chatMsg ? { msg: chatMsg } : {}),
         ...(cut ? { cut } : {}),
       };
       this.anchor ??= at;
@@ -584,12 +333,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         !elements.some((e) => e.dataset.eventId === at.id);
       const id = gone ? at.id.slice("steps:".length) : at.id;
       for (let element of elements) {
-        if (
-          at.msg
-            ? element.dataset.chatMsg !== at.msg
-            : element.dataset.eventId !== id
-        )
-          continue;
+        if (element.dataset.eventId !== id) continue;
         const folded = element.closest("details:not([open]) > :not(summary)");
         if (folded) {
           if (!("near" in at) && !gone) continue;
@@ -740,7 +484,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
     if (this.following) this.scrollToEnd();
     this.rememberAnchor();
-    this.updateQuestion();
   });
 
   protected createRenderRoot() {
@@ -799,10 +542,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.requestUpdate();
   }
   /** The turns of these events that are folded now. */
-  private readFolds(
-    events: TranscriptEvent[],
-    slots?: ReturnType<typeof transcriptChats>,
-  ) {
+  private readFolds(events: TranscriptEvent[]) {
     const m = this.model,
       view = this.view,
       agent = m.agent,
@@ -826,7 +566,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       thinkingHidden: m.thinkingHidden,
       earlier: !!this.shown && !this.shown.fromStart,
       timed: !!m.page && isBoxTarget(m.page.m),
-      cards: slots?.cards,
     });
   }
   /** Something is about to grow under the reader's finger: the end is no longer followed, so
@@ -909,9 +648,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       up &&
       el.scrollTop < el.clientHeight / 2 &&
       !this.seek &&
-      !this.model.earlierRefusal &&
-      this.model.chat.filter !== "chat" &&
-      !this.model.chatWithoutTranscript
+      !this.model.earlierRefusal
     )
       this.model.earlier();
     this.scrollPositions.set(
@@ -920,7 +657,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     );
     this.rememberAnchor();
     this.windowAt(el.scrollTop);
-    this.updateQuestion();
   };
   private scrollToEnd() {
     const el = this.log;
@@ -1002,21 +738,11 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       this.turnList = [];
       this.groupedEvents = undefined;
       this.start = this.end = 0;
-      if (this.model.chat.on && !this.filterAnchor) {
-        if (this.restoringScroll?.key !== key) {
-          this.restoringScroll = {
-            key,
-            position: this.scrollPositions.get(key) ?? "end",
-          };
-        }
-        this.following = this.restoringScroll.position === "end";
-      } else {
-        // The page may come later than this: until then nothing counts as the reader's scrolling.
-        const position = this.scrollPositions.get(key);
-        this.restoringScroll =
-          typeof position === "number" ? { key, position } : undefined;
-        if (this.restoringScroll) this.following = false;
-      }
+      // The page may come later than this: until then nothing counts as the reader's scrolling.
+      const position = this.scrollPositions.get(key);
+      this.restoringScroll =
+        typeof position === "number" ? { key, position } : undefined;
+      if (this.restoringScroll) this.following = false;
     } else {
       // A scroll the event hasn't told of yet is taken first: the place kept from before it
       // would put the reader back.
@@ -1025,12 +751,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
         this.onScroll();
       if (this.restoreAnchor()) this.rememberAnchor();
       const page = this.model.page;
-      if (
-        page &&
-        this.previousEvents &&
-        page.events !== this.previousEvents &&
-        this.model.chat.filter !== "chat"
-      )
+      if (page && this.previousEvents && page.events !== this.previousEvents)
         this.findPlace(page);
     }
     const workingKey = `${this.model.route}:${this.model.entryVersion}:${this.model.online}`;
@@ -1042,22 +763,10 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (this.model.agent?.status === "working" && !this.workingSince)
       this.workingSince = Date.now();
     const goTo = this.endSeek();
-    const events =
-      this.model.chat.filter === "chat" ? undefined : this.shown?.events;
-    const virtual =
-      !!events &&
-      events.length > 150 &&
-      this.model.chat.filter === "all" &&
-      !this.model.chat.on;
+    const events = this.shown?.events;
+    const virtual = !!events && events.length > 150;
     const folded = this.folds.hidden.size;
-    this.folds = events
-      ? this.readFolds(
-          events,
-          this.model.chat.on && this.model.chat.filter !== "log"
-            ? transcriptChats(this.model, events, this.model.chat.conversation)
-            : undefined,
-        )
-      : noFolds;
+    this.folds = events ? this.readFolds(events) : noFolds;
     if (
       events !== this.groupedEvents ||
       virtual !== this.groupedVirtual ||
@@ -1119,8 +828,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     }
   }
   protected updated() {
-    const chat = this.model.chat.filter === "chat";
-    const events = chat ? undefined : this.model.page?.events,
+    const events = this.model.page?.events,
       key = this.scrollKey;
     const changed = events !== this.previousEvents;
     const sent =
@@ -1129,7 +837,7 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const navigation = key !== this.previousKey;
     this.previousKey = key;
     this.previousEvents = events;
-    this.previousPage = chat ? undefined : this.model.page;
+    this.previousPage = this.model.page;
     this.previousPending = sent;
     // Sending jumps to the end, so what has ended folds now.
     if (pendingChanged && !navigation && events) {
@@ -1167,73 +875,25 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     });
     const restoration = this.restoringScroll;
     // A place in a transcript waits for the page, which after a reload comes after this element.
-    const ready =
-      this.scrollReady &&
-      (chat ||
-        typeof restoration?.position !== "number" ||
-        !!this.model.page ||
-        this.model.chatWithoutTranscript);
-    if (chat) this.pageForHistoryAnchor();
-    void Promise.all(
-      [...this.querySelectorAll("hub-chat-message")].map(
-        (card) => (card as unknown as LitElement).updateComplete,
-      ),
-    ).then(async () => {
-      if (restoration) await eventsReady;
+    void eventsReady.then(() => {
       if (this.scrollKey !== key) return;
       if (
         restoration &&
         restoration === this.restoringScroll &&
-        ready &&
+        !!this.model.page &&
         this.log
       ) {
-        // Child cards finish updating before paint. Until then, scroll events
-        // from the loading row or content swap cannot save a tab position.
         this.restoringScroll = undefined;
         const log = this.log;
         const position = restoration.position;
-        if (position === "end") this.scrollToEnd();
-        else if (typeof position === "number") {
-          log.scrollTop = position;
-          // To the pixel by the rows themselves: heights above them may have been estimates.
-          const rows = this.kept.rows.get(key);
-          if (rows) ({ anchor: this.anchor, places: this.places } = rows);
-          this.restoreAnchor();
-        } else {
-          const card = [
-            ...log.querySelectorAll<HTMLElement>("[data-chat-msg]"),
-          ].find((el) => el.dataset.chatMsg === position.msg);
-          if (card)
-            log.scrollTop +=
-              card.getBoundingClientRect().top -
-              log.getBoundingClientRect().top -
-              position.offset;
-          else this.scrollToEnd();
-        }
+        log.scrollTop = position;
+        // To the pixel by the rows themselves: heights above them may have been estimates.
+        const rows = this.kept.rows.get(key);
+        if (rows) ({ anchor: this.anchor, places: this.places } = rows);
+        this.restoreAnchor();
         this.onScroll();
       }
-      this.restoreFilterAnchor();
       this.fillOnce();
-      this.updateQuestion();
-      if (typeof location !== "undefined") {
-        const msg = new URLSearchParams(location.search).get("msg");
-        if (msg && this.jumpedMessage !== msg) {
-          if (this.jumpChat(msg)) this.jumpedMessage = msg;
-          else {
-            const m = this.model.chat.messages.get(msg);
-            if (
-              m &&
-              m.peer.addr === this.model.chat.agentID &&
-              (chat
-                ? this.model.chat.historyMore
-                : this.model.page && !this.model.page.fromStart) &&
-              this.model.chat.filter !== "log" &&
-              !this.model.earlierRefusal
-            )
-              this.model.earlier();
-          }
-        }
-      }
     });
     const observed = new Set<Element>(
       this.querySelectorAll("[data-turn], .col, [data-testid=transcript]"),
@@ -1245,10 +905,8 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     this.observed = observed;
     if (changed || pendingChanged || navigation) {
       cancelAnimationFrame(this.frame);
-      if (navigation && this.model.chat.on) return;
       this.frame = requestAnimationFrame(() => {
-        if (this.scrollKey !== key || this.restoringScroll || this.filterAnchor)
-          return;
+        if (this.scrollKey !== key || this.restoringScroll) return;
         if (navigation && this.log) {
           const saved = this.scrollPositions.get(key);
           if (saved === "end" || (saved === undefined && events?.length))
@@ -1280,78 +938,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     if (this.folds.hidden.size && log.scrollHeight <= log.clientHeight + 1)
       this.model.earlier(0);
   }
-  private renderHistory() {
-    const m = this.model;
-    const all = m.chatWithoutTranscript;
-    if (!all && this.waitingForHistoryAnchor)
-      return html`<div class="col">
-        <div class="chat-edge">${this.loadingChat()}</div>
-      </div>`;
-    const atTail = (row: ChatMessage) =>
-      row.dir === "out" && row.delivery.state !== "read";
-    const history = all ? m.chat.allHistory : m.chat.history;
-    const rows = all ? history.filter((row) => !atTail(row)) : history;
-    const unlisted = all
-      ? [...history.filter(atTail), ...m.chat.localPending]
-      : m.chat.localPending;
-    const ready = all ? m.chat.allHistoryReady : m.chat.historyReady;
-    const loading = all ? m.chat.loadingAllHistory : m.chat.loadingHistory;
-    const more = all ? m.chat.allHistoryMore : m.chat.historyMore;
-    let previousConv: string | undefined;
-    return html`<div class="col">
-      <div class="chat-edge">
-        ${
-          !ready
-            ? this.loadingChat()
-            : loading
-              ? html`<span class="spinner" aria-hidden="true"></span>Loading
-                  earlier messages…`
-              : more
-                ? html`<button
-                    class="btn btn-quiet"
-                    @click=${() => m.earlier()}
-                  >
-                    Load earlier messages
-                  </button>`
-                : "Start of chat"
-        }
-      </div>
-      ${repeat(
-        rows,
-        (row) => row.msg,
-        (row) => {
-          const conv = row.conversation;
-          const divider = conv && previousConv && conv !== previousConv;
-          if (conv) previousConv = conv;
-          const slot =
-            all || m.agent?.transcript === false
-              ? undefined
-              : m.chat.contextSlot(row);
-          return html`${divider ? html`<div class="chat-conversation-divider">New conversation</div>` : nothing}${chatBlock(row.msg, slot?.event ?? "", m, atTail(row), slot)}`;
-        },
-      )}
-      ${all ? this.renderWorking() : nothing}
-      ${
-        unlisted.length
-          ? html`<div class="chat-pending" data-testid="chat-pending">
-              ${repeat(
-                unlisted,
-                (row) => row.msg,
-                (row) => chatBlock(row.msg, "", m, true),
-              )}
-            </div>`
-          : nothing
-      }
-      ${m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m))}
-      ${all ? inputNotice(m, "stop") : nothing}
-    </div>`;
-  }
-  private loadingChat() {
-    return html`<span role="status"
-      ><span class="spinner" aria-hidden="true"></span>Loading chat…</span
-    >`;
-  }
-  /** "Working", and under it what runs in the background. */
   private renderWorking() {
     const sub = subagentOf(this.model);
     if (sub?.task)
@@ -1448,14 +1034,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
               }</span
             >`
           : awayLine(away));
-    if (m.chat.on && !page && !waiting)
-      return html`<div class="col">
-        <div class="chat-edge">${cannot ?? this.loadingChat()}</div>
-      </div>`;
-    const chat = m.chat.on && m.chat.filter !== "log";
-    const rows = chat ? m.chat.conversation : [];
-    const slots = transcriptChats(m, events, rows);
-    const pending = chat ? [...slots.pending, ...m.chat.localPending] : [];
     const sub = page && !events.length ? subagentOf(m) : undefined;
     const opening = !page && !waiting && !unstarted && !cannot && !m.refusal;
     // Terminal Stop lives in the working row. Keep it available on a slow connection.
@@ -1489,19 +1067,12 @@ export class HubTranscript extends SignalWatcher(LitElement) {
                 (turn) => turn.id,
                 (turn) =>
                   html`<div class="virtual-turn" data-turn=${turn.id}>
-                    ${blocks(turn.events, m, slots, events, !!page && !page.fromStart, this.folds)}
+                    ${blocks(turn.events, m, events, !!page && !page.fromStart, this.folds)}
                   </div>`,
               )}
               ${spacer(Math.max(0, total - (this.positions[this.end] ?? total)))}
             `
-          : blocks(
-              chatTimeline(events, slots, rows),
-              m,
-              slots,
-              events,
-              !!page && !page.fromStart,
-              this.folds,
-            )
+          : blocks(events, m, events, !!page && !page.fromStart, this.folds)
       }
       ${closedQuestions(m)}
       ${repeat(
@@ -1525,19 +1096,6 @@ export class HubTranscript extends SignalWatcher(LitElement) {
       ${m.agent?.answered ? html`<div class="receipt" role="status" aria-live="polite" data-testid="ask-receipt"><span class="ok">✓</span><span>${receiptLead(m.receipt(m.agent.answered))} · ${time(m.agent.answered.at)}</span></div>` : nothing}
       ${opening ? nothing : this.renderWorking()}
       ${page?.liveness.reason === "limited" && m.online && !m.refusal ? html`<p class="skeleton" role="status">Live text is held back until the turn ends.</p>` : nothing}
-      ${chat && !m.chat.tailReady && m.online ? this.loadingChat() : nothing}
-      ${
-        pending.length
-          ? html`<div class="chat-pending" data-testid="chat-pending">
-              ${repeat(
-                pending,
-                (row) => row.msg,
-                (row) => chatBlock(row.msg, "", m, true),
-              )}
-            </div>`
-          : nothing
-      }
-      ${m.chat.filter !== "log" ? m.chat.localReceipts.map((row) => chatBlock(row.msg, "", m)) : nothing}
       ${loginNotice(m)} ${boxEnd(m)} ${inputNotice(m, "stop")}
     </div>`;
   }
@@ -1545,33 +1103,17 @@ export class HubTranscript extends SignalWatcher(LitElement) {
     const m = this.model,
       page = this.shown,
       events = page?.events ?? [];
-    const chatOnly = m.chat.filter === "chat";
-    const loaded = this.scrollReady;
     return html`<div
       data-testid="transcript"
       role="log"
       aria-label="Conversation transcript"
       tabindex="0"
-      data-event-count=${chatOnly ? 0 : events.length}
+      data-event-count=${events.length}
       @scroll=${this.onScroll}
     >
-      ${chatOnly || m.chatWithoutTranscript ? this.renderHistory() : this.renderTranscript()}
+      ${this.renderTranscript()}
       <div class="jumps">
-        ${
-          loaded && this.questionOutside && m.agent?.chatQuestion
-            ? html`<button
-                type="button"
-                class="jump-ask"
-                data-testid="chat-jump"
-                @click=${() => {
-                  if (!this.jumpChat(m.agent!.chatQuestion!.msg)) m.earlier();
-                }}
-              >
-                ▲ <bdi>${m.agent.label || m.agent.name}</bdi> asked you · Show
-              </button>`
-            : nothing
-        }
-        ${loaded && !this.following ? html`<button class="jump-latest" data-testid="jump-latest" @click=${() => this.latest()}>↓ Latest</button>` : nothing}
+        ${!this.following ? html`<button class="jump-latest" data-testid="jump-latest" @click=${() => this.latest()}>↓ Latest</button>` : nothing}
       </div>
     </div>`;
   }

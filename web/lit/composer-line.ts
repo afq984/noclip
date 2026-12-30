@@ -17,9 +17,6 @@ import { clears } from "./clear.ts";
 import { endedAsking } from "./driver-word.ts";
 import type { HubStore } from "./model.ts";
 
-/** Live chat's line, as chat-controls.ts words it. */
-export type ChatLine = { word: string; text: string; attention: boolean };
-
 /**
  * The turn Stop is for, where it takes Send's place: a live agent's open turn, with nothing typed
  * and nothing holding the composer. A suspended or stopping agent keeps its turn, but takes no
@@ -225,8 +222,7 @@ export function resumeOffered(model: HubStore, a: Agent) {
  *    never while the agent is stopping). Beside it: what became of the last tap, or else `hint`.
  *    A refusal of the hub's stands above the field instead (`above`).
  * 4. **Start box…**, for an agent whose box is stopped and can be started. Beside it: `hint`.
- * 5. Live chat's line.
- * 6. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
+ * 5. `hint`: why nothing can be sent (`held`, in the order boxHold has), or how Send will go.
  *    Where what's typed waits behind a plan or the like (`waitStop`), Stop is beside it.
  */
 export function composerLine(
@@ -239,7 +235,6 @@ export function composerLine(
     stop,
     waitStop,
     whole,
-    chat,
   }: {
     hint: string;
     held: string;
@@ -248,7 +243,6 @@ export function composerLine(
     waitStop?: string | undefined;
     /** The hint is a sentence that mustn't be cut. */
     whole?: boolean;
-    chat?: ChatLine;
   },
 ) {
   if (model.sendNote) return { show: "refused", text: model.sendNote } as const;
@@ -299,7 +293,6 @@ export function composerLine(
     const host = box.kind === "host";
     return { show: "stop-box", text, box: box.box, host, stopping } as const;
   }
-  if (chat) return { show: "chat", chat } as const;
   if (waitStop && hint) return { show: "wait", text: hint } as const;
   if (hint)
     return { show: "hint", text: hint, whole: !!held || !!whole } as const;

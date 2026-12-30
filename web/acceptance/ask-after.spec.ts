@@ -88,34 +88,6 @@ test("the line is kept over a reload until something newer goes", async ({
   await expect(page.locator("p.refusal")).toHaveCount(0);
 });
 
-test("a later chat message takes the line away", async ({ page }) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  await expect(page.getByTestId("composer-input")).toBeVisible();
-  // The mock's builder has no prompt of its own: give it the permission agent's.
-  await page.evaluate(() => {
-    const { agents } = window.__mockHub!.inspect();
-    const { ask } = agents.find((a) => a.term === "permission")!;
-    window.__mockHub!.patchAsk(ask!, "local", "builder");
-  });
-  const card = page.getByTestId("ask-card");
-  await card.getByTestId("ask-option").first().click();
-  await page.evaluate(() => window.__mockHub!.loseNextAnswer());
-  await card.getByTestId("ask-send").click();
-  await expect(card.getByRole("alert")).toHaveText(line);
-  await page.evaluate(() =>
-    window.__mockHub!.patchAsk(null, "local", "builder"),
-  );
-  await expect(page.locator("p.refusal")).toHaveText(line);
-  await page.getByTestId("composer-input").fill("Go on");
-  await page.getByTestId("composer-send").click();
-  await expect(page.locator("p.refusal")).toHaveCount(0);
-  expect(
-    await page.evaluate(() =>
-      window.__mockHub!.inspect().chatRequests.map((r) => r.t),
-    ),
-  ).toContain("chat.send");
-});
-
 const prompts = {
   typed: "/a/devbox/question?mock=1",
   questions: "/a/devbox/question?mock=1&scenario=exact-question",

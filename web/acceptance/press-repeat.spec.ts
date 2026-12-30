@@ -40,20 +40,13 @@ const middle = async (page: Page, id: string): Promise<Point> => {
 const sends = (page: Page) =>
   page.evaluate(() => {
     const hub = window.__mockHub!.inspect();
-    const kinds: string[] = [
-      ...hub.sends.map((s) => s.request.kind),
-      ...hub.chatRequests.map((r) => r.t),
-    ];
-    return kinds.filter((kind) => kind !== "chat.read");
+    const kinds: string[] = [...hub.sends.map((s) => s.request.kind)];
+    return kinds;
   });
 
 /** A working agent, ready for a Stop. */
 async function working(newPage: (o: object) => Promise<Page>) {
-  const page = await open(newPage, "/a/local/builder?mock=1&scenario=chat");
-  await expect(page.locator(".chat--ask")).toHaveCount(1);
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "builder", "working"),
-  );
+  const page = await open(newPage, "/a/local/live?mock=1");
   await expect(page.getByTestId("stop")).toBeVisible();
   // Stop takes no press for the first 600 ms of work.
   await page.waitForTimeout(650);
@@ -112,51 +105,8 @@ test("Stop pressed again and again after Dismiss gets through", async ({
   await expect.poll(async () => (await sends(page)).length).toBe(before + 1);
 });
 
-for (const target of ["stop", "composer-send"])
-  test(`a triple tap on a text field does not reach ${target} as the keyboard moves it there`, async ({
-    newPage,
-  }) => {
-    const page = await working(newPage);
-    await page.getByTestId("composer-input").fill("a draft");
-    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
-    const field = page.getByTestId("chat-text");
-    await field.scrollIntoViewIfNeeded();
-    const box = (await field.boundingBox())!;
-    const x = (await middle(page, target)).x;
-    const at = {
-      x: Math.min(x, box.x + box.width - 4),
-      y: box.y + box.height / 2,
-    };
-    // A keyboard of just the height that brings the target under the finger.
-    const keyboard = Math.round((await middle(page, target)).y - at.y);
-    await tapAt(page, 0, at);
-    await page.setViewportSize({
-      width: size.width,
-      height: size.height - keyboard,
-    });
-    await page.waitForTimeout(100);
-    expect(
-      await page.evaluate(
-        (at) =>
-          document
-            .elementFromPoint(at.x, at.y)
-            ?.closest("[data-once]")
-            ?.getAttribute("data-testid"),
-        at,
-      ),
-    ).toBe(target);
-    for (const ms of [250, 520]) await tapAt(page, ms, at);
-    await page.waitForTimeout(150);
-    expect(await sends(page)).toEqual([]);
-  });
-
 for (const [kind, path] of [
   ["messages", "/a/devbox/permission?mock=1"],
-  ["chat messages", "/a/local/builder?mock=1&scenario=chat"],
-  [
-    "chat messages with no transcript",
-    "/a/local/builder?mock=1&scenario=chat-no-transcript",
-  ],
 ] as const)
   test(`a double tap on Cancel cancels one of two held ${kind}`, async ({
     newPage,
@@ -170,7 +120,6 @@ for (const [kind, path] of [
       .getByRole("button", { name: "Cancel", exact: true });
     await expect(page.getByTestId("composer-input")).toBeVisible();
     await page.evaluate(() => window.__mockHub!.online(false));
-    // The chat has a message of its own waiting already; the two held ones come after it.
     const before = await cancel.count();
     for (const text of ["first held", "second held"]) {
       await page.getByTestId("composer-input").fill(text);

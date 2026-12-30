@@ -167,16 +167,6 @@ test("an unknown harness can send typed answers", async ({ page }) => {
   );
 });
 
-test("Antigravity has no Chat switch", async ({ page }) => {
-  await page.goto("/a/local/claude?mock=1&scenario=agy");
-  await expect(page.getByTestId("app-ready")).toBeAttached();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  const sheet = page.getByRole("dialog", { name: "Conversation" });
-  await expect(
-    sheet.getByText("Not available for Antigravity agents yet."),
-  ).toBeVisible();
-});
-
 test("missing capabilities disable typed screen answers", async ({ page }) => {
   await page.goto("/a/devbox/question?mock=1&capabilities=missing");
   await expect(page.getByTestId("app-ready")).toBeAttached();

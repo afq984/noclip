@@ -284,6 +284,7 @@ export class HubCommentsSheet extends SheetElement {
 
 declare global {
   interface HTMLElementEventMap {
+    "chat-file": CustomEvent<FileSelection>;
     "chat-change": CustomEvent<ChangePlace>;
   }
   interface HTMLElementTagNameMap {

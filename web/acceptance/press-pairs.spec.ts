@@ -17,7 +17,6 @@ const middle = async (target: Locator): Promise<Point> => {
 const cards = [
   ["exact approval", "/a/devbox/permission?mock=1&scenario=exact-bash"],
   ["one question", "/a/devbox/question?mock=1"],
-  ["transcript question", "/a/local/builder?mock=1&scenario=chat"],
 ] as const;
 
 async function open(
@@ -30,20 +29,15 @@ async function open(
     hasTouch: touch,
   });
   await page.goto(path);
-  const chat = path.includes("chat");
-  const card = page.locator(chat ? ".chat--ask" : '[data-testid="ask-card"]');
+  const card = page.locator('[data-testid="ask-card"]');
   await expect(card).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-  const options = card.getByTestId(chat ? "chat-option" : "ask-option");
-  const send = card.getByTestId(chat ? "chat-send" : "ask-send");
+  const options = card.getByTestId("ask-option");
+  const send = card.getByTestId("ask-send");
   const tap = (at: Point) =>
     touch ? page.touchscreen.tap(at.x, at.y) : page.mouse.click(at.x, at.y);
   const sent = () =>
-    page.evaluate(
-      () =>
-        window.__mockHub!.inspect().sends.length +
-        document.querySelectorAll(".chat-answer-receipt").length,
-    );
+    page.evaluate(() => window.__mockHub!.inspect().sends.length);
   // A row, whatever the test id sits on: the radio's label, or the button that stands for the row.
   const row = (at: number) =>
     options
@@ -134,9 +128,7 @@ for (const [name, path] of cards.slice(1))
     newPage,
   }) => {
     const { card, send, tap, sent } = await open(newPage, path, false);
-    const field = card.getByTestId(
-      path.includes("chat") ? "chat-text" : "ask-text",
-    );
+    const field = card.getByTestId("ask-text");
     await field.fill("Neither");
     const b = await box(send);
     const x = b.x + b.width / 2;

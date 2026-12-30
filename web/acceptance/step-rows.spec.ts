@@ -80,30 +80,6 @@ for (const size of sizes) {
       .toBeLessThan(2);
   });
 
-  test(`Latest and the question's button have a place each, ${size.name}`, async ({
-    newPage,
-  }) => {
-    const page = await opened(newPage, size);
-    await page.goto("/a/local/builder?mock=1&scenario=chat");
-    const latest = page.getByTestId("jump-latest"),
-      ask = page.getByTestId("chat-jump");
-    await expect.poll(() => top(page)).toBeGreaterThan(100);
-    await scrollUp(page, 2000);
-    await expect(ask).toHaveCount(1);
-    await expect(latest).toHaveCount(1);
-    const upper = await placed(page, ask),
-      lower = await placed(page, latest);
-    expect(upper.y + upper.height).toBeLessThanOrEqual(lower.y);
-    await press(page, upper);
-    // The question is there now, and Latest hasn't moved into the place just pressed.
-    await expect(ask).toHaveCount(0);
-    if (await latest.count()) expect(await placed(page, latest)).toEqual(lower);
-    await scrollUp(page, 2000);
-    await expect(latest).toHaveCount(1);
-    await press(page, await placed(page, latest));
-    await expect(latest).toHaveCount(0);
-  });
-
   test(`every kind of step has its picture first and its arrow at the end, ${size.name}`, async ({
     newPage,
   }) => {
@@ -395,65 +371,6 @@ for (const size of sizes) {
     );
   });
 }
-
-test("the question's button doesn't stay after Screen with its card in sight", async ({
-  page,
-}) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      document.querySelector("hub-transcript")!.model.setView(view);
-    }, view);
-  const ask = page.getByTestId("chat-jump");
-  await expect(page.locator("[data-chat-msg]").first()).toBeAttached();
-  await page.waitForTimeout(500);
-  await expect(ask).toHaveCount(0);
-  await view("screen");
-  // Something that draws the transcript while it's out of sight.
-  await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "builder", "working"),
-  );
-  await page.waitForTimeout(200);
-  await view("transcript");
-  await page.waitForTimeout(200);
-  await expect(ask).toHaveCount(0);
-});
-
-test("a question asked under Screen has its button once back", async ({
-  page,
-}) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
-  const view = (view: "screen" | "transcript") =>
-    page.evaluate((view) => {
-      document.querySelector("hub-transcript")!.model.setView(view);
-    }, view);
-  const ask = page.getByTestId("chat-jump"),
-    log = page.getByTestId("transcript");
-  await expect(page.locator("[data-chat-msg]").first()).toBeAttached();
-  await page.waitForTimeout(500);
-  // Not asked yet, and the reader far above where its card stands.
-  const question = await page.evaluate(() => {
-    const { agent } = document.querySelector("hub-transcript")!.model;
-    const question = agent!.chatQuestion;
-    window.__mockHub!.patchAgent("local", "builder", {
-      chatQuestion: undefined,
-    } as never);
-    return question;
-  });
-  await log.evaluate((el) => (el.scrollTop = 0));
-  await page.waitForTimeout(200);
-  await view("screen");
-  await page.evaluate(
-    (chatQuestion) =>
-      window.__mockHub!.patchAgent("local", "builder", {
-        chatQuestion,
-      } as never),
-    question,
-  );
-  await page.waitForTimeout(200);
-  await view("transcript");
-  await expect(ask).toHaveCount(1);
-});
 
 for (const size of sizes) {
   test(`a change's line numbers stay whole, ${size.name}`, async ({

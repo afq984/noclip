@@ -283,8 +283,6 @@ export function folds(
     /** Whether the times say how long it worked: a terminal agent's wait for a permission
      * isn't recorded. */
     timed: boolean;
-    /** The events a chat message stands at, which stay. */
-    cards?: ReadonlyMap<string, unknown> | undefined;
   },
 ): Folds {
   const found: Folds = {
@@ -311,7 +309,6 @@ export function folds(
     const hides = new Set(
       s.hides.filter(
         (e) =>
-          !now.cards?.has(e.id) &&
           !((e.kind === "call" || e.kind === "result") && still.has(e.callId)),
       ),
     );

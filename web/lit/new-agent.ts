@@ -24,7 +24,7 @@ import {
 import { mountLine } from "./bind-mounts.ts";
 import { startFiles, startFilesHint } from "./box-files.ts";
 import { boxName, boxNote, boxOffer, stoppedNote } from "./boxes.ts";
-import { dropOverlay, startAttach, startTray } from "./chat-controls.ts";
+import { dropOverlay, startAttach, startTray } from "./attachment-controls.ts";
 import { asksPicker } from "./composer-line.ts";
 import "./folder-sheet.ts";
 import { icon } from "./icons.ts";

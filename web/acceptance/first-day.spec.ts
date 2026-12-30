@@ -361,25 +361,16 @@ for (const [completionSeq, words] of [
     await expect(row.getByText("No recent output")).toHaveCount(words ? 1 : 0);
   });
 
-test("the width cuts a long name, and the marks after it stay", async ({
-  page,
-}) => {
+test("a long name is cut to fit its row", async ({ page }) => {
   const label = `Fix the build ${"before the release ".repeat(4)}`.trim();
   await page.setViewportSize(phone);
-  await listOf(page, { label, unreadChat: 2 });
+  await listOf(page, { label });
   const name = page.locator(".row-name").filter({ hasText: label }).first();
-  const cut = await name.evaluate((line) => {
-    const text = line.querySelector("bdi")!;
-    const badge = line.querySelector(".badge")!.getBoundingClientRect();
-    return {
-      name: text.scrollWidth - text.clientWidth,
-      badge: badge.right - line.getBoundingClientRect().right,
-      width: badge.width,
-    };
-  });
-  expect(cut.name).toBeGreaterThan(0);
-  expect(cut.badge).toBeLessThanOrEqual(0);
-  expect(cut.width).toBeGreaterThanOrEqual(20);
+  const text = name.locator("bdi");
+  await expect(text).toBeVisible();
+  expect(
+    await text.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeGreaterThan(0);
 });
 
 test("“Needs you” is there only while something does", async ({ page }) => {

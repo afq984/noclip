@@ -2835,7 +2835,6 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
   const agents = {
     box: { m: "box:host", box: { box: "host", agent: "one" } },
     terminal: { m: "local" },
-    chat: { m: "local" },
   };
   for (const [whose, at] of Object.entries(agents))
     for (const saves of [false, true]) {
@@ -2851,27 +2850,18 @@ test("offline, a message that couldn't be saved stays in its field and isn't que
       } as Agent;
       model.agents = [a];
       const queued = () =>
-        whose === "box"
-          ? model.boxSends.of(a).length
-          : whose === "chat"
-            ? model.chat.hasHeld
-              ? 1
-              : 0
-            : model.sends.length;
+        whose === "box" ? model.boxSends.of(a).length : model.sends.length;
       model.setDraft("Precious words");
-      if (whose === "chat") await model.chat.send(a, model.draft, []);
-      else await model.compose();
+      await model.compose();
       const said = `${whose}, saved: ${saves}`;
       assert.equal(model.draft, saves ? "" : "Precious words", said);
       assert.equal(queued(), saves ? 1 : 0, said);
       assert.equal(/^Not sent/.test(model.error), !saves, said);
       // Words that aren't in the field have nowhere else to be.
       model.setDraft("Something else");
-      if (whose !== "chat") {
-        await model.compose("Sent again");
-        assert.equal(queued(), saves ? 2 : 1, said);
-        assert.equal(model.draft, "Something else", said);
-      }
+      await model.compose("Sent again");
+      assert.equal(queued(), saves ? 2 : 1, said);
+      assert.equal(model.draft, "Something else", said);
       model.dispose();
     }
 });

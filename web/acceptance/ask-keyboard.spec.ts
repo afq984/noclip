@@ -49,28 +49,11 @@ const cards: {
     field: (card) => card.getByTestId("ask-text"),
     send: (card) => card.getByTestId("ask-send"),
   },
-  {
-    name: "transcript question",
-    path: "/a/local/builder?mock=1&scenario=chat",
-    card: (page) => page.locator(".chat--ask"),
-    choose: (card) =>
-      card
-        .getByTestId("chat-option")
-        .first()
-        .evaluate((el: HTMLElement) => el.click()),
-    field: (card) => card.getByTestId("chat-text"),
-    send: (card) => card.getByTestId("chat-send"),
-  },
 ];
 
-/** Every answer that was sent, from either card: the mock keeps the approval cards' sends, and
- * turns an answered question in the transcript into a receipt. */
 const sent = (page: Page) =>
   page.evaluate(() => [
     ...window.__mockHub!.inspect().sends.map((s) => s.request.kind),
-    ...[...document.querySelectorAll(".chat-answer-receipt")].map(
-      () => "chat.answer",
-    ),
   ]);
 
 for (const c of cards)
