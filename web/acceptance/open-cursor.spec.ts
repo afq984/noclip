@@ -9,7 +9,7 @@ const row = (page: Page, agent: string) =>
     .getByTestId("agents-list")
     .locator(`[data-testid=agent-row][data-agent="${agent}"]`)
     .first();
-const open = async (page: Page, path = "/?mock=1&scenario=chat") => {
+const open = async (page: Page, path = "/?mock=1&scenario=box-host-mixed") => {
   await page.goto(path);
   await expect(page.getByTestId("app-ready")).toBeVisible();
 };
@@ -21,11 +21,11 @@ test.describe("at a desk", () => {
     page,
   }) => {
     await open(page);
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("abc");
     await expect(field(page)).toHaveValue("abc");
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await expect(field(page)).toBeFocused();
     await page.keyboard.type("d");
     await expect(field(page)).toHaveValue("abcd");
@@ -34,7 +34,7 @@ test.describe("at a desk", () => {
   test("Alt+arrows walk the agents, the cursor in each one's field", async ({
     page,
   }) => {
-    await open(page, "/?mock=1&scenario=box-host");
+    await open(page);
     await page.keyboard.press("Alt+ArrowDown");
     await expect(field(page)).toBeFocused();
     const first = page.url();
@@ -48,11 +48,11 @@ test.describe("at a desk", () => {
   }) => {
     await page.clock.install();
     await open(page);
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await page.keyboard.type("Not yet.");
-    await row(page, "devbox/permission").click();
+    await row(page, "box:host/a-6-working").click();
     // Back by the keyboard: the second Enter lands in the field.
-    await row(page, "local/builder").focus();
+    await row(page, "box:host/a-2-idle").focus();
     await page.keyboard.press("Enter");
     await expect(field(page)).toBeFocused();
     await page.keyboard.press("Enter");
@@ -68,12 +68,12 @@ test.describe("at a desk", () => {
   }) => {
     await page.clock.install();
     await open(page);
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await page.keyboard.type("Now.");
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await page.keyboard.press("Control+Enter");
     await expect(field(page)).toHaveValue("");
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await page.keyboard.type("Again.");
     await page.keyboard.press("Enter");
     await expect(field(page)).toHaveValue("");
@@ -88,7 +88,7 @@ test.describe("at a desk", () => {
   });
 
   test("an address opened by itself takes no focus", async ({ page }) => {
-    await open(page, "/a/local/builder?mock=1&scenario=chat");
+    await open(page, "/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
     await expect(field(page)).toBeVisible();
     await expect(field(page)).not.toBeFocused();
   });
@@ -103,7 +103,7 @@ test.describe("on a phone", () => {
 
   test("opening an agent brings up no keyboard", async ({ page }) => {
     await open(page);
-    await row(page, "local/builder").click();
+    await row(page, "box:host/a-2-idle").click();
     await expect(field(page)).toBeVisible();
     await expect(field(page)).not.toBeFocused();
   });

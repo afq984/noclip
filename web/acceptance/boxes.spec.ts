@@ -1465,11 +1465,11 @@ test("boxes off is one quiet line, and only for a hub with recorded boxes", asyn
 test("joining a message partway says so without opening anything", async ({
   page,
 }) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.evaluate(() =>
-    window.__mockHub!.appendChatEvents([
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
       {
         id: "900000:0",
         kind: "notice",
@@ -1478,7 +1478,7 @@ test("joining a message partway says so without opening anything", async ({
       },
     ]),
   );
-  const row = page.locator('[data-event-id="900000:0"]');
+  const row = page.locator('[data-event-id="u-900000:0"]');
   await expect(row).toHaveText(
     "Reconnected partway through this message. The rest shows when it's finished.",
   );

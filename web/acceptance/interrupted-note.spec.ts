@@ -5,9 +5,9 @@ import type { TranscriptEvent } from "../shared/protocol.ts";
 // never folded away.
 
 test("an interrupted turn says so between its steps", async ({ page }) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.evaluate(() => {
     const call = (n: number): TranscriptEvent => ({
       id: `${900000 + n}:0`,
@@ -27,13 +27,13 @@ test("an interrupted turn says so between its steps", async ({ page }) => {
       },
       ...[5, 6, 7].map(call),
     ];
-    window.__mockHub!.appendChatEvents(events);
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", events);
   });
-  const row = page.locator('[data-event-id="900004:0"]');
+  const row = page.locator('[data-event-id="u-900004:0"]');
   await expect(row).toBeVisible();
   await expect(row).toHaveText("Interrupted");
   await expect(row.locator("details")).toHaveCount(0);
-  await expect(page.locator('details [data-event-id="900004:0"]')).toHaveCount(
+  await expect(page.locator('details [data-event-id="u-900004:0"]')).toHaveCount(
     0,
   );
   // The steps on each side fold by themselves.
@@ -43,11 +43,11 @@ test("an interrupted turn says so between its steps", async ({ page }) => {
 test("a message that was cut off stays, and the hub's words stand below it", async ({
   page,
 }) => {
-  await page.goto("/a/local/builder?mock=1&scenario=chat");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=box-host-mixed");
   await expect(page.getByTestId("app-ready")).toBeVisible();
-  await expect(page.locator("[data-event-id]").first()).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await page.evaluate(() =>
-    window.__mockHub!.appendChatEvents([
+    window.__mockHub!.appendEvents("box:host", "claude/a-2-idle", [
       { id: "900001:0", kind: "text", text: "The answer is n" },
       {
         id: "900001:1",
@@ -63,7 +63,7 @@ test("a message that was cut off stays, and the hub's words stand below it", asy
       },
     ]),
   );
-  const rows = page.locator('[data-event-id^="90000"]');
+  const rows = page.locator('[data-event-id^="u-90000"]');
   await expect(rows).toHaveText([
     /^\s*The answer is n/,
     "Cut off. It's gone once you leave.",
