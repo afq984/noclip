@@ -2676,7 +2676,7 @@ const exactQuestionFixture: Pick<Ask, "input" | "tool" | "options" | "questions"
 export async function createMockTransport(): Promise<Transport> {
   const params = new URLSearchParams(location.search);
   const scenario = params.get("scenario");
-  const fixtures = await loadFixtures(scenario === "long");
+  const fixtures = await loadFixtures(scenario === "long" || scenario === "host-long");
   if (boxPreview) Object.assign(fixtures, boxFixtures(fixtures));
   const agents = fixtures.agents.agents;
   if (scenario === "long" && fixtures.long) {
@@ -2703,18 +2703,15 @@ export async function createMockTransport(): Promise<Transport> {
       agent.chat = { state: "unavailable", reason: "agy_chat", idleWake: false };
     }
   }
-  if (
-    scenario === "scroll" ||
-    scenario === "scroll-paged" ||
-    scenario === "scroll-threshold" ||
-    scenario === "scroll-growing"
-  )
-    fixtures.claude = scrollConversation(
-      fixtures.claude,
-      scenario === "scroll-growing",
-    );
   const hub = new MockHub(fixtures);
   if (scenario?.startsWith("box-")) hub.boxes.load(scenario.slice(4) as Parameters<typeof hub.boxes.load>[0]);
+  const scroll = scenario === "scroll" || scenario?.startsWith("scroll-");
+  if (scroll || scenario === "host-transcript" || scenario === "host-long" || scenario === "host-midturn") {
+    hub.boxes.load("host-mixed");
+    const page = scroll ? scrollConversation(fixtures.claude, scenario === "scroll-growing") : fixtures.long ?? fixtures.claude;
+    hub.appendEvents("box:host", "claude/a-2-idle", page.events);
+    if (scenario === "host-midturn") hub.pageRows = 2;
+  }
   hub.restoreSent();
   if (scenario === "fresh-agent" || scenario === "fresh-agent-transcript")
     hub.prepareFreshAgents(scenario === "fresh-agent-transcript");
@@ -2754,7 +2751,7 @@ export async function createMockTransport(): Promise<Transport> {
       source: "hook", state: "pending", inputSha: "b".repeat(64), more: true, hold: { until: Date.now() + 3600000 } }, "devbox", "question");
   }
   if (boxPreview) simulateBoxes(hub);
-  if (scenario === "scroll-growing") hub.setStatus("local", "claude", "working");
+  if (scenario === "scroll-growing") hub.setStatus("box:host", "a-2-idle", "working");
   if (scenario === "midturn") hub.pageRows = 2;
   if (scenario === "scroll-paged") hub.pageRows = 1400;
   if (scenario === "scroll-threshold") hub.pageRows = 100;

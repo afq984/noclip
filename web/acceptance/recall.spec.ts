@@ -21,14 +21,14 @@ const answered = (id: string): TranscriptEvent => ({
 
 async function opened(page: Page, events: TranscriptEvent[]) {
   await page.route("**/fixtures/fetch.json", (route) =>
-    route.fulfill({ json: { long: { key: claude.key, text: whole } } }),
+    route.fulfill({ json: { long: { key: "claude/a-2-idle", text: whole } } }),
   );
   await page.route("**/fixtures/claude.json", (route) =>
     route.fulfill({
       json: { ...claude, events, more: false, fromStart: true },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await expect(page.getByTestId("transcript")).toContainText("Done.");
   await page.getByTestId("composer-input").click();

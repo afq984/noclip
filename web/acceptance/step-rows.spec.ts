@@ -53,7 +53,7 @@ for (const size of sizes) {
     newPage,
   }) => {
     const page = await opened(newPage, size);
-    await page.goto("/a/local/claude?mock=1&scenario=long");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-long");
     const latest = page.getByTestId("jump-latest");
     await expect.poll(() => top(page)).toBeGreaterThan(3000);
     await scrollUp(page, 600);
@@ -178,7 +178,7 @@ for (const size of sizes) {
     await page.route("**/fixtures/claude.json", (r) =>
       r.fulfill({ json: { ...claude, events } }),
     );
-    await page.goto("/a/local/claude?mock=1");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
     const rows = page.getByTestId("transcript").locator(".step");
     await expect(page.locator(".step--summary")).toHaveCount(1);
     await page.locator(".step--summary").click();
@@ -261,7 +261,7 @@ test("a step that went wrong says so in words", async ({ page }) => {
   await page.route("**/fixtures/claude.json", (r) =>
     r.fulfill({ json: { ...claude, events } }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const chips = page.locator(".tool-toggle .chip");
   await expect(chips).toHaveText(outcomes.map(([, , words]) => words));
   await expect(page.locator(".tool-toggle .chip--danger")).toHaveCount(3);
@@ -294,7 +294,7 @@ test("a picture that was read is said to be one, not no lines", async ({
   await page.route("**/fixtures/claude.json", (r) =>
     r.fulfill({ json: { ...claude, events } }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await unfold(page);
   await expect(page.locator(".tool-toggle .chip")).toHaveText([
     "picture",
@@ -329,7 +329,7 @@ for (const size of sizes) {
         },
       }),
     );
-    await page.goto("/a/local/claude?mock=1");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
     const rows = page.locator("hub-transcript .step");
     await expect(rows).toHaveCount(2);
     for (const row of await rows.all()) {
@@ -376,7 +376,7 @@ for (const size of sizes) {
     newPage,
   }) => {
     const page = await opened(newPage, size);
-    await page.goto("/a/local/claude?mock=1&scenario=long");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-long");
     await expect.poll(() => top(page)).toBeGreaterThan(3000);
     const log = (await page.getByTestId("transcript").boundingBox())!;
     const edges = await page.locator("hub-transcript").evaluate(
@@ -681,7 +681,7 @@ test("a step's row ends with what it did, told by what it carries", async ({
   await page.route("**/fixtures/claude.json", (r) =>
     r.fulfill({ json: { ...claude, events } }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await unfold(page);
   const rows = page.locator(".tool-toggle");
   await expect(rows).toHaveText([
@@ -1157,7 +1157,7 @@ for (const size of sizes) {
     await page.route("**/fixtures/claude.json", (r) =>
       r.fulfill({ json: { ...claude, events } }),
     );
-    await page.goto("/a/local/claude?mock=1");
+    await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
     // Three or more steps in a row fold: opened first.
     await page.locator(".step--summary").click();
     const steps = page.locator(".tool-step");

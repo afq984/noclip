@@ -40,7 +40,7 @@ const turns: TranscriptEvent[] = [
 async function opened(page: Page, fetch = true) {
   await page.route("**/fixtures/fetch.json", (route) =>
     route.fulfill({
-      json: fetch ? { long: { key: claude.key, text: whole } } : {},
+      json: fetch ? { long: { key: "claude/a-2-idle", text: whole } } : {},
     }),
   );
   await page.route("**/fixtures/claude.json", (route) =>
@@ -53,7 +53,7 @@ async function opened(page: Page, fetch = true) {
       },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   await expect(page.locator(".said-line")).toHaveCount(2);
 }
 const clipboard = (page: Page) =>
@@ -166,11 +166,11 @@ test("on the narrowest phone a long message leaves its Copy room, and the time c
 test("a turn that runs has no line until it ends", async ({ page }) => {
   await opened(page);
   await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "claude", "working"),
+    window.__mockHub!.setStatus("box:host", "a-2-idle", "working"),
   );
   await expect(page.locator(".said-line")).toHaveCount(1);
   await page.evaluate(() =>
-    window.__mockHub!.setStatus("local", "claude", "done"),
+    window.__mockHub!.setStatus("box:host", "a-2-idle", "done"),
   );
   await expect(page.locator(".said-line")).toHaveCount(2);
 });
@@ -204,7 +204,7 @@ test("an answer that may have begun before what's loaded has no Copy until it's 
     }),
   );
   // A page of two events: the answer's last two, and two more at each read back.
-  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-midturn");
   const line = page.locator(".said-line"),
     rest = line.getByRole("button", { name: "Load the rest to copy" });
   await expect(rest).toBeVisible();
@@ -260,7 +260,7 @@ test("the reader's place holds where a turn's start comes in", async ({
     }),
   );
   await page.setViewportSize({ width: 390, height: 420 });
-  await page.goto("/a/local/claude?mock=1&scenario=midturn");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-midturn");
   const earlier = page.getByRole("button", { name: "Load earlier messages" }),
     next = page.locator(".msg-user", { hasText: "Next." }),
     log = page.getByTestId("transcript");
@@ -336,7 +336,7 @@ test("what is opened in a turn that's cut grows downward", async ({ page }) => {
     }),
   );
   await page.setViewportSize({ width: 390, height: 420 });
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const log = page.getByTestId("transcript"),
     group = log.locator("summary", { hasText: "3 steps" }),
     next = page.locator(".msg-user", { hasText: "Next." });

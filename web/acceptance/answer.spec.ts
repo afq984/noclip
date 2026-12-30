@@ -23,7 +23,7 @@ async function answer(
       json: { ...claude, events: [{ kind: "text", id: "0:0", text }] },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const prose = page.locator("hub-transcript .prose");
   await expect(prose).toBeVisible();
   return { page, prose };

@@ -4,7 +4,9 @@ import claude from "../shared/fixtures/claude.json" with { type: "json" };
 test("the virtual transcript spacer reserves height under the hub policy", async ({
   page,
 }) => {
-  const response = await page.goto("/a/local/claude?mock=1&scenario=long");
+  const response = await page.goto(
+    "/a/box:host/a-2-idle?mock=1&scenario=host-long",
+  );
   expect(response?.headers()["content-security-policy"]).toContain(
     "style-src 'self'",
   );
@@ -51,7 +53,7 @@ test("Markdown table alignment applies on the first render under the hub policy"
       },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
   const table = page.getByRole("table");
   for (const [index, align] of ["left", "center", "right"].entries()) {
     await expect(table.getByRole("columnheader").nth(index)).toHaveCSS(

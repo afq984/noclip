@@ -8,7 +8,7 @@ async function open(page: Page, event: object) {
       json: { ...claude, events: [{ id: "0:0", ...event }] },
     }),
   );
-  await page.goto("/a/local/claude?mock=1");
+  await page.goto("/a/box:host/a-2-idle?mock=1&scenario=host-transcript");
 }
 // Written flush left under an indented fence, as agents do: it keeps its own levels.
 const lines = "def f():\n    return 'a' # b";
