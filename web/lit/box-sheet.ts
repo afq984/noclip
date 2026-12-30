@@ -462,8 +462,7 @@ export class HubBoxSheet extends SheetElement {
     );
     // The title covers every harness while none is ticked.
     const named = ticked.length ? ticked : kinds;
-    // The box never got any of these.
-    const first = named.every((kind) => neverCopied(m, box, kind));
+    const first = named.some((kind) => neverCopied(m, box, kind));
     const title = first
       ? `Copy login${named.length > 1 ? "s" : ""} into box ${box.label}?`
       : `Copy login${many ? "s" : ""} into box ${box.label} again?`;
@@ -513,7 +512,7 @@ export class HubBoxSheet extends SheetElement {
           ${ticked.length ? boxWarnings.create(names(ticked), others) : boxWarnings.choose(others)}
         </p>
         <p>
-          ${first ? "" : many ? "They replace those in the box." : "It replaces the one in the box."}
+          ${first ? (named.length > 1 ? "They replace any matching logins in the box." : "") : many ? "They replace those in the box." : "It replaces the one in the box."}
           ${ticked.length ? `This helps only if ${new Intl.ListFormat("en").format(names(ticked))} still ${ticked.length > 1 ? "work" : "works"} on Host.` : "Only copy logins that still work on Host."}
         </p>
         ${
@@ -584,6 +583,7 @@ export class HubBoxSheet extends SheetElement {
       : nothing;
     // Off, with why, for a box that isn't running.
     const off = offer?.press === "start";
+    const first = box.harnesses.some((kind) => neverCopied(m, box, kind));
     const copyRow = copiesLogins(m, box)
       ? html`<button
             type="button"
@@ -599,7 +599,7 @@ export class HubBoxSheet extends SheetElement {
               )?.focus();
             }}
           >
-            ${icon("copy")}${box.harnesses.length > 1 ? "Copy logins again…" : "Copy login again…"}
+            ${icon("copy")}${`Copy login${box.harnesses.length > 1 ? "s" : ""}${first ? "" : " again"}…`}
           </button>
           ${off ? html`<p>Start the box to copy logins.</p>` : nothing}`
       : nothing;
