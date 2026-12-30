@@ -374,14 +374,16 @@ test("what came of an added harness's first login is said under the box", async 
   await expect(group).toContainText("Couldn't copy the Codex login.");
   await expect(group).not.toContainText("still has the old one");
   await expect(group).not.toContainText("No Codex login to copy.");
-  // Copied by itself, it replaces nothing and isn't "again".
+  // Someone may have logged in inside the box.
   await page.getByRole("button", { name: "Box work actions" }).click();
   await sheet(page).getByRole("button", { name: "Copy logins…" }).click();
   const title = sheet(page).locator(".box-sheet-title");
   await expect(title).toHaveText("Copy logins into box work?");
   await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   await expect(title).toHaveText("Copy login into box work?");
-  await expect(sheet(page)).not.toContainText("replace");
+  await expect(sheet(page)).toContainText(
+    "It replaces any login for this harness in the box.",
+  );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
   await expect(title).toHaveText("Copy logins into box work?");
   await expect(sheet(page)).toContainText(
@@ -413,5 +415,25 @@ test("a stopped Antigravity agent needs only a message after a copy", async ({
   await expect(page.getByTestId("login-copied")).toBeVisible();
   await expect(page.getByTestId("login-copied")).toHaveText(
     /Antigravity login copied at \d\d:\d\d\.\s+Send a message\.\s*$/,
+  );
+});
+
+test("a first copy from a conversation warns about a login made inside the box", async ({
+  page,
+}) => {
+  await open(page, ["claude"]);
+  await page.evaluate(() => {
+    window.__mockHub!.patchBox("b-scenario", { noLogin: { claude: "failed" } });
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      loginRejectedAt: 123,
+      loginRejectedSince: 123,
+    });
+  });
+  await page
+    .getByTestId("login-rejected")
+    .getByRole("button", { name: "Copy login…" })
+    .click();
+  await expect(sheet(page)).toContainText(
+    "It replaces any login for this harness in the box.",
   );
 });
