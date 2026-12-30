@@ -891,6 +891,42 @@ test("the copy dates from the newest end, even after reading further back", (t) 
   assert.equal(model.page?.seenAt, 12000);
 });
 
+test("leaving while older messages load keeps the cursor and saved date", async (t) => {
+  const hub = new MockHub(fixtures);
+  hub.pageRows = 2;
+  const model = new HubStore();
+  const transport = hub.transport();
+  const send = transport.send.bind(transport);
+  let re = "";
+  transport.send = (q) => {
+    if (q.t === "conv.before") re = q.id;
+    else send(q);
+  };
+  model.route = `/c/local/${fixtures.claude.key}`;
+  t.after(() => model.dispose());
+  await model.start(new Session(transport, mockAuth, model.resume));
+  await settle();
+  const tail = model.page!;
+  model.earlier();
+  assert.ok(re);
+  model.route = "/";
+  model.openRoute();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60000 });
+  transport.emit({
+    ...tail,
+    t: "conv.page",
+    re,
+    cursor: `c3:fixture:gen:${tail.stream.pv}:${tail.start.split(":").at(-1)}:anchor`,
+    start: "fixture:gen:0",
+    fromStart: true,
+    events: [{ id: "0:0", kind: "text", text: "Earlier" }],
+  });
+  await settle();
+  const saved = model.pages.get(`${tail.m}/${tail.key}`)!;
+  assert.equal(saved.cursor, tail.cursor);
+  assert.equal(saved.seenAt, tail.seenAt);
+});
+
 test("a page that grows is stored at most every 2 s, and at once when it matters", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 });
   const { model, stored, write, receive, agent } = writing();
@@ -1974,6 +2010,16 @@ test("a box conversation that can't be opened says why on its page, not in the b
   const receive = (message: object) =>
     model["receive"](message as Parameters<(typeof model)["receive"]>[0]);
   receive({ t: "err", re, code: "box_unavailable", msg: "box_unavailable" });
+  assert.equal(model.refusal, "The box can’t be read right now.");
+  const stopped: Box = {
+    box: "b-1",
+    phase: "stopped",
+    label: "shop",
+    harnesses: [],
+  };
+  model.boxes = [stopped];
+  assert.match(model.refusal!, /Start the box to read it/);
+  model.boxes = [{ ...stopped, reason: "unit_active" }];
   assert.equal(model.refusal, "The box can’t be read right now.");
   assert.equal(model.error, "");
   receive({

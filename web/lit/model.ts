@@ -46,7 +46,12 @@ import {
   type StoredPage,
   type ChangePlace,
 } from "./state.ts";
-import { takesModel, asksPicker, commandTrouble } from "./composer-line.ts";
+import {
+  takesModel,
+  asksPicker,
+  commandTrouble,
+  composerLine,
+} from "./composer-line.ts";
 import { endedAsking } from "./driver-word.ts";
 import { Commands, goesAlone, isCommand } from "./commands.ts";
 import {
@@ -316,9 +321,12 @@ export class HubStore extends HubState {
       !sessionOf(a)
     )
       return "Nothing written yet.";
-    if (!host && this.boxUnavailable && !this.page) {
+    if (a && !host && this.boxUnavailable && !this.page) {
       const box = boxOf(this, a);
-      if (box?.phase === "stopped")
+      if (
+        box?.phase === "stopped" &&
+        composerLine(this, a, { hint: "", held: "" })?.show === "start-box"
+      )
         return `${boxName(box)} is stopped, and nothing of this conversation is on this device. Start the box to read it.`;
     }
     return boxReadText(r.code, host);
@@ -994,9 +1002,12 @@ export class HubStore extends HubState {
         if (this.deleted.has(m.m)) break;
         const id = conversationID(m.m, m.key),
           previous = this.pages.get(id);
-        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         const asked = this.before.get();
         const earlier = !!asked && !asked.refused && m.re === asked.re;
+        // A late conv.before after leaving would look like the newest page.
+        // Only a reply still requested or a live update without a request ID belongs here.
+        if (m.re && !earlier && m.re !== this.opened?.id) break;
+        if (this.boxRefusal.get()?.id === id) this.boxRefusal.set(undefined);
         if (earlier) this.before.set(undefined);
         if (this.opened && this.opened.id === m.re) this.opened.answered = true;
         const generationChanged =
