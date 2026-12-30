@@ -19,7 +19,7 @@ type OpenReply struct {
 
 // OpenStream is transcript.open, once the request names its pane.
 func (r Resolver) OpenStream(ctx context.Context, req OpenRequest) (OpenReply, error) {
-	loc := r.Open(ctx, req)
+	loc := r.Open(req)
 	out := OpenReply{Liveness: loc.Liveness}
 	if loc.Key != "" && loc.Liveness.State != "stale" {
 		header, e := r.Service(loc).Header()
@@ -46,7 +46,7 @@ func (r Resolver) Read(ctx context.Context, raw json.RawMessage) (any, error) {
 	if _, e := transcript.ParseKey(p.Key); e != nil {
 		return nil, e
 	}
-	loc, _ := r.Lookup(ctx, p.Key)
+	loc := r.ByKey(p.Key)
 	svc := r.Service(loc)
 	svc.ctx = ctx
 	if svc.Path == "" {

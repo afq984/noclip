@@ -20,7 +20,6 @@ go_library(
     visibility = ["//:__subpackages__"],
     deps = [
         "//internal/coordapi",
-        "//internal/screen",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/codex",

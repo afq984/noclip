@@ -34,7 +34,7 @@ func (c *Computer) Home() string { return c.resolver.Home }
 
 // New reads below home, the user's.
 func New(home string) *Computer {
-	return &Computer{resolver: conv.Resolver{Home: home, Unwatched: true}}
+	return &Computer{resolver: conv.Resolver{Home: home}}
 }
 
 func (c *Computer) Call(ctx context.Context, method string, params, out any) error {
