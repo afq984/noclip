@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
 	"github.com/afq984/noclip/internal/hub/history"
 )
@@ -86,6 +87,12 @@ func (x *connection) history(req map[string]json.RawMessage, id string) {
 			return
 		}
 		rows = append(rows, x.agentRows(rows)...)
+		past, err := x.clearedRows(rows)
+		if err != nil {
+			x.err(id, "internal")
+			return
+		}
+		rows = append(rows, past...)
 	}
 	short := func(path string) string { return path }
 	if x.s.Files != nil {
@@ -220,6 +227,34 @@ func (x *connection) agentRows(hosts []historyRow) (out []historyRow) {
 		}
 	}
 	return out
+}
+
+// clearedRows are the conversations that agents of boxes left behind at a /clear.
+// Host's are files of this computer, which History lists as such.
+func (x *connection) clearedRows(listed []historyRow) (out []historyRow, err error) {
+	if ok, err := x.hostTables(); err != nil || !ok {
+		return nil, err
+	}
+	past, err := boxes.Cleared(x.ctx, x.s.Store)
+	if err != nil {
+		return nil, err
+	}
+	had := map[string]bool{}
+	for _, r := range listed {
+		had[r.M+" "+r.Key] = true
+	}
+	agents := x.s.State.All()
+	for _, p := range past {
+		m, key := "box:"+p.Box, "claude/"+p.Session
+		i := slices.IndexFunc(agents, func(a hub.Agent) bool { return a.M == m && a.Box != nil && a.Box.Agent == p.Agent })
+		if i < 0 || had[m+" "+key] || !p.Said {
+			continue
+		}
+		had[m+" "+key] = true
+		out = append(out, historyRow{M: m, Key: key, Kind: "claude", Label: "Before /clear: " + cmp.Or(agents[i].Name, agents[i].Term),
+			Cwd: agents[i].Cwd, FirstSeenAt: p.At, LastSeenAt: p.At, EndedAt: &p.At, Open: true})
+	}
+	return out, nil
 }
 
 // written dates host rows by their files, and gives them the files to take a

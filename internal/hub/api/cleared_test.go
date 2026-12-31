@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -184,4 +186,97 @@ func TestSubagentOverClear(t *testing.T) {
 	other := "claude/" + sessionID(3) + "/a7654321"
 	send(t, c, map[string]any{"t": "conv.open", "id": "3", "m": "local", "key": other})
 	nextCleared(t, c).is(t, "conv.page", other, "", clearedPage{})
+}
+
+// A box's conversations are read in the box: the one before a /clear is offered, opens and is
+// in History. One that nothing was said in has no file, and is neither.
+func TestClearedInBox(t *testing.T) {
+	f := newAPI(t)
+	home := t.TempDir()
+	computer := history.New(home)
+	f.s.Local, f.s.Files = computer, computer
+	var opened []string
+	f.s.Boxes = &Boxes{
+		Converse: func(_, agent string) (Conversation, error) { return newReader(whole(said(10, "now"))), nil },
+		ConversePast: func(box, agent, session string) (Conversation, error) {
+			opened = append(opened, box+" "+agent+" "+session)
+			return newReader(whole(said(10, "then"))), nil
+		},
+	}
+	check(t, f.s.Store.InstallBoxes())
+	exec := func(q string, args ...any) {
+		_, err := f.s.Store.DB.Exec(q, args...)
+		check(t, err)
+	}
+	hostAgent(exec, home, sessionID(9)) // Host's /clears aren't listed from the records
+	exec(`INSERT INTO boxes(id,label,created_at,phase,home,config_home,data_home,runtime_dir,state_dir,
+		create_device,create_key,create_label,create_harnesses)
+		VALUES('b-1','Work',1,'creating','/h','/c','/d','/r2','/s2','phone','k2','Work','["claude"]')`)
+	exec(`INSERT INTO box_settings VALUES('b-1',1,'program','["claude"]','[]','/s2','[]')`)
+	exec(`UPDATE boxes SET desired_revision=1,launch_revision=1,phase='running' WHERE id='b-1'`)
+	exec(`INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-1','i',1,1,1)`)
+	exec(`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
+		operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
+		VALUES('b-1','i',1,'j-1','agent','device','k','a-1','claude',1,?,'create','/h','m','m','owner',1,'default',0)`, sessionID(4))
+	// A message into each of the first two sessions, none into the third.
+	for hub, clears := range map[int]bool{5: false, 10: true, 15: false, 20: true, 30: true} {
+		exec(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
+			VALUES('b-1',?1,'phone','m'||?1,'j-1','message','dispatched',zeroblob(32))`, hub)
+		if clears {
+			exec(`INSERT INTO agent_clears(box,hub_id) VALUES('b-1',?)`, hub)
+		}
+	}
+	for n := range 3 {
+		moved(t, f, "b-1", "j-1", sessionID(n+1), sessionID(n+2), 1000*(n+1))
+	}
+	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running"})
+	f.s.State.BoxAgents("b-1", []hub.Agent{{M: "box:b-1", Term: "a-1", Name: "Helper", Cwd: "~", Kind: "claude",
+		Box: &hub.BoxRef{Box: "b-1", Agent: "a-1"}, Driver: &hub.Driver{State: "live"},
+		Conv: &hub.Conv{Key: "claude/" + sessionID(4), Liveness: "live"}}})
+	c, _ := connectWelcome(t, f)
+
+	for i, want := range []struct {
+		n       int
+		texts   string
+		cleared clearedPage
+	}{
+		{4, "now", clearedPage{3000, "claude/" + sessionID(3)}},
+		{3, "then", clearedPage{2000, "claude/" + sessionID(2)}}, // only its /clear is in it
+		{2, "then", clearedPage{1000, "claude/" + sessionID(1)}},
+		{1, "then", clearedPage{}},
+	} {
+		key, id := "claude/"+sessionID(want.n), string(rune('a'+i))
+		send(t, c, map[string]any{"t": "conv.open", "id": id, "m": "box:b-1", "key": key})
+		var page clearedFrame
+		check(t, json.Unmarshal(replyTo(t, c, id), &page))
+		page.is(t, "conv.page", key, want.texts, want.cleared)
+	}
+	if got, want := strings.Join(opened, ","), "b-1 a-1 "+sessionID(3)+",b-1 a-1 "+sessionID(2)+",b-1 a-1 "+sessionID(1); got != want {
+		t.Errorf("opened %q, want %q", got, want)
+	}
+	send(t, c, map[string]any{"t": "conv.open", "id": "none", "m": "box:b-1", "key": "claude/" + sessionID(7)})
+	if page := string(replyTo(t, c, "none")); !strings.Contains(page, `"code":"not_found"`) {
+		t.Error("one that the box never had opens:", page)
+	}
+
+	send(t, c, map[string]any{"t": "history.query", "id": "h"})
+	var got []string
+	reply := replyTo(t, c, "h")
+	var page struct{ Rows []historyRow }
+	check(t, json.Unmarshal(reply, &page))
+	if page.Rows == nil {
+		t.Fatal(string(reply))
+	}
+	for _, r := range page.Rows {
+		if r.M != "box:b-1" {
+			continue // Host's own
+		}
+		got = append(got, fmt.Sprintf("%s %s term=%q open=%v at=%d", r.Label, r.Key, r.Term, r.Open, r.LastSeenAt))
+	}
+	want := []string{`Before /clear: Helper claude/` + sessionID(2) + ` term="" open=true at=2000`,
+		`Before /clear: Helper claude/` + sessionID(1) + ` term="" open=true at=1000`,
+		`Helper claude/` + sessionID(4) + ` term="a-1" open=true at=0`}
+	if !slices.Equal(got, want) {
+		t.Errorf("History has %q, want %q", got, want)
+	}
 }

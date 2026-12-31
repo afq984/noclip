@@ -156,14 +156,14 @@ func (w *world) count(box string) int {
 func (w *world) agent(box, agent string) AgentRun {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.recs[viewKey{box, agent}] = viewRecord{session: "s-" + box + agent, run: "r-" + agent}
+	w.recs[viewKey{box: box, agent: agent}] = viewRecord{session: "s-" + box + agent, run: "r-" + agent}
 	return AgentRun{box, agent, "r-" + agent}
 }
 
 func (w *world) add(a AgentRun, line string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.files[w.recs[viewKey{a.Box, a.Agent}].session] += line + "\n"
+	w.files[w.recs[viewKey{box: a.Box, agent: a.Agent}].session] += line + "\n"
 }
 
 func rowID(n int) string { return claude.LineID("test", "row", fmt.Sprint(n)) }
@@ -332,7 +332,7 @@ func TestViewsEnded(t *testing.T) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		r.session = session
-		w.recs[viewKey{"b", "a"}] = r
+		w.recs[viewKey{box: "b", agent: "a"}] = r
 	}
 	filed := 0
 	file := func(line string) {
@@ -426,7 +426,7 @@ func TestViewsUnfinished(t *testing.T) {
 	w.starts(a, "m2", "again")
 	w.sees(e, "user:hi|text:again")
 	w.mu.Lock()
-	w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", exited: true}
+	w.recs[viewKey{box: "b", agent: "a"}] = viewRecord{session: "s-ba", run: "r-a", exited: true}
 	w.mu.Unlock()
 	w.m.convs.changed(a)
 	w.sees(e, "user:hi")
@@ -516,7 +516,7 @@ func TestViewsEight(t *testing.T) {
 	w.open(ninth)
 	w.m.convs.mu.Lock()
 	defer w.m.convs.mu.Unlock()
-	if w.m.convs.views[viewKey{"b", "5"}] != nil || w.m.convs.views[viewKey{"b", "2"}] == nil || len(w.m.convs.views) != maxViews {
+	if w.m.convs.views[viewKey{box: "b", agent: "5"}] != nil || w.m.convs.views[viewKey{box: "b", agent: "2"}] == nil || len(w.m.convs.views) != maxViews {
 		t.Error("open", slices.Collect(maps.Keys(w.m.convs.views)))
 	}
 }
@@ -734,7 +734,7 @@ func TestViewsMoved(t *testing.T) {
 	w.clock.move(20 * time.Second)
 	until(t, "a read", func() bool { return w.count("b") == before+1 })
 	w.mu.Lock()
-	w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", moved: true}
+	w.recs[viewKey{box: "b", agent: "a"}] = viewRecord{session: "s-ba", run: "r-a", moved: true}
 	w.mu.Unlock()
 	w.m.convs.changed(a)
 	settle()
@@ -769,7 +769,7 @@ func TestViewsCleared(t *testing.T) {
 			w.clock.move(20 * time.Second)
 			until(t, "a read", func() bool { return w.count("b") == before+1 })
 			w.mu.Lock()
-			w.recs[viewKey{"b", "a"}] = viewRecord{session: "new", run: "r-a", begun: true}
+			w.recs[viewKey{box: "b", agent: "a"}] = viewRecord{session: "new", run: "r-a", begun: true}
 			w.mu.Unlock()
 			w.add(a, promptLine(2, "/clear"))
 			if first == "record" {
@@ -1007,7 +1007,7 @@ func TestViewsLimitedThenEnds(t *testing.T) {
 				w.m.convs.ended(a)
 			} else {
 				w.mu.Lock()
-				w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", exited: true}
+				w.recs[viewKey{box: "b", agent: "a"}] = viewRecord{session: "s-ba", run: "r-a", exited: true}
 				w.mu.Unlock()
 				w.m.convs.changed(a)
 			}
@@ -1085,7 +1085,7 @@ func TestViewsFileGone(t *testing.T) {
 	begun := func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		w.recs[viewKey{"b", "a"}] = viewRecord{session: "s-ba", run: "r-a", begun: true}
+		w.recs[viewKey{box: "b", agent: "a"}] = viewRecord{session: "s-ba", run: "r-a", begun: true}
 	}
 	w.m.convs.box("b", true)
 	w.add(a, promptLine(1, "hi"))
@@ -1122,7 +1122,7 @@ func TestViewsRecordBegun(t *testing.T) {
 		`echo '{"type":"result","subtype":"success","is_error":false}'; `
 	dir := f.agent(t, id, "a", "wait go; "+result+"wait quit")
 	begun := func() bool {
-		got, err := f.m.viewRecord(t.Context(), viewKey{id, "a"})
+		got, err := f.m.viewRecord(t.Context(), viewKey{box: id, agent: "a"})
 		check(t, err)
 		return got.begun
 	}

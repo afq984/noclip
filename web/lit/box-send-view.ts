@@ -8,7 +8,7 @@ import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
 import { runOver, type BoxMessage } from "./box-send.ts";
-import { shows } from "./box-copies.ts";
+import { clearedAway, shows } from "./box-copies.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
@@ -91,7 +91,9 @@ export function trouble(
     return own && ended ? { why: "Not sent" } : { why, risky, fault: !ended };
   }
   // Stop can reach us before the started receipt for a message already on screen.
-  return runOver(model.agent, m) && !shows(events, m)
+  return runOver(model.agent, m) &&
+    !shows(events, m) &&
+    !clearedAway(model.page, m)
     ? {
         why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
         risky: true,
@@ -170,7 +172,8 @@ export function boxPending(
     message = `send:${m.rid}`;
   if (echo) carryOpen(model, message, (e) => e.uid === echo);
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && shows(events, m)) return nothing;
+  if (!wrong && (shows(events, m) || clearedAway(model.page, m)))
+    return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.

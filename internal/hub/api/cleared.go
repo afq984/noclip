@@ -53,8 +53,29 @@ func (x *connection) readable(key string) bool {
 	return err == nil && opened.Stream != nil && opened.Stream.Gen != ""
 }
 
-// cleared is nil unless the conversation began with a /clear. Only what the host's
-// agents wrote is on this computer.
+// past is what a box's agent, not one of Host's, left behind at a /clear in the conversation with
+// this key, or nil if the box has no such conversation of anyone's to read.
+func (x *connection) past(box, key string) *boxes.Past {
+	session, ok := strings.CutPrefix(key, "claude/")
+	if !ok || box == launch.HostID || x.s.Store == nil {
+		return nil
+	}
+	if ok, err := x.hostTables(); err != nil || !ok {
+		return nil
+	}
+	all, err := boxes.Cleared(x.ctx, x.s.Store)
+	if err != nil {
+		log.Printf("the conversation %s: %v", key, err)
+	}
+	for _, p := range all {
+		if p.Box == box && p.Session == session {
+			return &p
+		}
+	}
+	return nil
+}
+
+// cleared is nil unless the conversation began with a /clear.
 func (x *connection) cleared(box, key string) *clearedPage {
 	was, at := x.before(box, key)
 	if was == "" {
@@ -64,7 +85,7 @@ func (x *connection) cleared(box, key string) *clearedPage {
 		if was = x.partBefore(key); was == "" {
 			return nil // it began after the /clear
 		}
-	} else if box != launch.HostID || !x.readable(was) {
+	} else if box == launch.HostID && !x.readable(was) || box != launch.HostID && x.past(box, was) == nil {
 		was = ""
 	}
 	return &clearedPage{at, was}

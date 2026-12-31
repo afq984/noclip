@@ -226,6 +226,24 @@ func TestClear(t *testing.T) {
 	if got := f.sessions(t, launch.HostID, who.Run); got != third+" "+fourth {
 		t.Error(got)
 	}
+
+	// What can be read of it later, as a box's are listed, from the host's records. The one
+	// between two of the commands has a file, with only the command that began it.
+	clear(clear(fourth))
+	past, err := clearedBut(t.Context(), f.db, "no box")
+	check(t, err)
+	var left []string
+	for _, p := range past {
+		if p.Agent == who.Agent {
+			left = append(left, fmt.Sprint(p.Session, p.Said))
+		}
+	}
+	fifth := f.sessions(t, launch.HostID, who.Run)
+	want := []string{first + "true", second + "true", third + "true", fourth + "true",
+		strings.Fields(fifth)[2] + "false"}
+	if !slices.Equal(left, want) {
+		t.Errorf("left %q, want %q", left, want)
+	}
 }
 
 // What is sent behind a /clear waits until that is done, and so goes to the new session,

@@ -320,6 +320,21 @@ func (h *hubBoxes) converse(box, agent string) (api.Conversation, error) {
 	return r, nil
 }
 
+// conversePast opens what an agent left behind at a /clear, the same way.
+func (h *hubBoxes) conversePast(box, agent, session string) (api.Conversation, error) {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return nil, errors.New("boxes are off")
+	}
+	r, err := m.ConversePast(box, agent, session)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
 // send runs the app's box.send. It turns nothing on: whoever has an agent to
 // write to has had boxes.
 func (h *hubBoxes) send(ctx context.Context, q boxes.Send, text, perAgent int) (boxes.SendState, error) {

@@ -3370,3 +3370,22 @@ test("a refused Resume says what the hub's host refused", () => {
     "Can’t continue: the host was started with …",
   );
 });
+
+test("an old conversation of a stopped box says what would show it, with no agent", async (t) => {
+  const { model } = await setup(t);
+  model.boxes = [
+    { box: "b-1", phase: "stopped", label: "shop", harnesses: [] } as Box,
+  ];
+  model.route = "/c/box:b-1/claude/old";
+  model.openRoute();
+  model["receive"]({
+    t: "err",
+    re: model["opened"]!.id,
+    code: "box_unavailable",
+    msg: "box_unavailable",
+  });
+  assert.equal(
+    model.refusal,
+    "Box shop is stopped, and nothing of this conversation is on this device. Start the box to read it.",
+  );
+});

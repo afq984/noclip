@@ -325,11 +325,15 @@ export class HubStore extends HubState {
       !sessionOf(a)
     )
       return "Nothing written yet.";
-    if (a && !host && this.boxUnavailable && !this.page) {
-      const box = boxOf(this, a);
+    if (!host && this.boxUnavailable && !this.page) {
+      // An old conversation of a box has no agent, and no field to start it from.
+      const box = a
+        ? boxOf(this, a)
+        : this.boxes.find((b) => boxMachine(b.box) === this.machine);
       if (
         box?.phase === "stopped" &&
-        composerLine(this, a, { hint: "", held: "" })?.show === "start-box"
+        (!a ||
+          composerLine(this, a, { hint: "", held: "" })?.show === "start-box")
       )
         return `${boxName(box)} is stopped, and nothing of this conversation is on this device. Start the box to read it.`;
     }

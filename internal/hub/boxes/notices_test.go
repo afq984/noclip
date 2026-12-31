@@ -246,7 +246,7 @@ func TestNotices(t *testing.T) {
 		event = strings.Split(event, "/")[1]
 		read := func(text string) (transcript.From, string) {
 			u := &transcript.UserMsg{Clip: transcript.Clip{Text: text}, Sends: []string{line}}
-			f.m.markAgents(viewKey{launch.HostID, f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
+			f.m.markAgents(viewKey{box: launch.HostID, agent: f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
 			if u.From == nil {
 				t.Fatal(c.play, ": the user's")
 			}
@@ -354,7 +354,7 @@ func TestUndelivered(t *testing.T) {
 			var id string
 			check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE request_key GLOB 'notice/undelivered/*' LIMIT 1").Scan(&id))
 			u := &transcript.UserMsg{Clip: transcript.Clip{Text: line}, Sends: []string{id}}
-			f.m.markAgents(viewKey{launch.HostID, f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
+			f.m.markAgents(viewKey{box: launch.HostID, agent: f.boss.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
 			said := line
 			if from.Agent != "" {
 				said = text

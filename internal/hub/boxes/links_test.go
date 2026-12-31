@@ -76,7 +76,7 @@ func TestListFiles(t *testing.T) {
 	agent := map[string]string{launch.HostID: f.boss.Agent, f.made: boxed.Agent}
 	read := func(box string, writing bool) *transcript.Text {
 		text := &transcript.Text{Clip: transcript.Clip{Text: "In `" + name + ":3`, not `no-" + name + "`."}}
-		f.m.mark(viewKey{box, agent[box]}, []conv.Entry{{Writing: writing, Events: []transcript.Event{{Kind: "text", Text: text}}}}, map[string]promptRecord{})
+		f.m.mark(viewKey{box: box, agent: agent[box]}, []conv.Entry{{Writing: writing, Events: []transcript.Event{{Kind: "text", Text: text}}}}, map[string]promptRecord{})
 		return text
 	}
 	if got := read(launch.HostID, false).Links; len(got) != 1 || got[0].Path != folder+"/"+name || got[0].Line != 3 {
@@ -268,7 +268,7 @@ func TestBoxLinks(t *testing.T) {
 	check(t, os.WriteFile(file, boxGIF(3, 2, 0, 0, 1, 1, ""), 0600))
 	name := strings.TrimPrefix(file, "/tmp/")
 	text := &transcript.Text{Clip: transcript.Clip{Text: "[link](link/../a%2520#L3-L8) [H](~/a#Heading) [home](~) [local](file:///tmp/x:9) [bad](file://other/hi) [query](a?bad) [bad](%00) [bad](a:0)\n\n`" + name + ":3-8` `missing.go`\n\n![picture](" + name + ")"}, Row: 1}
-	k := viewKey{f.made, agent.Agent}
+	k := viewKey{box: f.made, agent: agent.Agent}
 	entry := conv.Entry{Events: []transcript.Event{{Kind: "text", Text: text}}}
 	entry.Writing = true
 	f.m.listFiles(k, []conv.Entry{entry})

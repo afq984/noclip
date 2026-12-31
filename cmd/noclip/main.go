@@ -447,6 +447,7 @@ func run() error {
 	web.handler.Boxes.EndLeft = host.endLeft(serving)
 	web.handler.Boxes.Models, web.handler.Boxes.Configure = host.models, host.configure
 	web.handler.Boxes.Rename, web.handler.Boxes.Commands, web.handler.Boxes.Remove = host.rename, host.commands, host.remove
+	web.handler.Boxes.ConversePast = host.conversePast
 	web.handler.Boxes.Converse, web.handler.Boxes.Send, web.handler.Boxes.Cancel = host.converse, host.send, host.cancel
 	web.handler.Boxes.Changed = host.read
 	web.handler.Boxes.FileOut, web.handler.Boxes.ListFolder = host.fileOut, host.listFolder

@@ -204,7 +204,7 @@ func agySenders(t *testing.T, f *fleet, id string) {
 	}
 	looked := func() (words [][32]byte) {
 		t.Helper()
-		sent, err := f.m.agySent(t.Context(), viewKey{id, a.Agent}, thread1)
+		sent, err := f.m.agySent(t.Context(), viewKey{box: id, agent: a.Agent}, thread1)
 		check(t, err)
 		for _, m := range sent {
 			words = append(words, m.Words)

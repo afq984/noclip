@@ -1,3 +1,4 @@
+import { boxMachine } from "../shared/box-address.ts";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
 
 /** Whether a message is the command /clear, by any of its names: the agent goes on with an
@@ -13,3 +14,8 @@ export const beginsCleared = (page: Page | undefined) => {
     : undefined;
   return e?.kind === "user" && e.source === "command" && clears(e.text);
 };
+
+/** Where the conversation before a /clear is read, from a page at the address `m`: a box's
+ * through that box, the host's and this computer's as this computer's. */
+export const earlierPath = (m: string | undefined, before: string) =>
+  `/c/${m && m !== boxMachine("host") ? m : "local"}/${before}`;
