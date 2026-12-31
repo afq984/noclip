@@ -84,7 +84,9 @@ Settings; below it *Needs you*, then the box groups. All ten fixture rows fit on
   "Revision 2" while all are of one. Once sent they stay at their lines on that revision, with no
   frame and a grey line at the side, "Sent 14:20".
 - **Sheets** with one thing to do have its button at the end, 24 px below the words: at the right at a
-  desk, across the sheet on a phone. Explanations are muted; what one loses or risks is in the text
+  desk, across the sheet on a phone. It's the blue primary button, grey until it's ready; what deletes
+  is red instead, and Stop box, at the foot of a box's rows, stays plain. Ticks and dots are the same
+  blue. Explanations are muted; what one loses or risks is in the text
   colour. A second thing to do ("Delete box…") is a row under a line at the foot, as in "⋯".
   Cancel stands beside what it cancels, to its left.
 - **Marks among words** are drawn (`marked` in icons.ts), as each device draws characters such as ◷ and

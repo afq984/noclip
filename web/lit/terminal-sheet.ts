@@ -124,7 +124,7 @@ export class HubTerminalSheet extends SheetElement {
       ${warning ? html`<p class="terminal-warning">${warning}</p>` : nothing}
       ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
       <button
-        class="btn box-sheet-act"
+        class="btn btn-primary box-sheet-act"
         data-once
         ?disabled=${!m.online || !stoppableAgent(m, a)}
         @click=${() => {

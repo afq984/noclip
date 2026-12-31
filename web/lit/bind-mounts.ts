@@ -369,7 +369,7 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
         </fieldset>
         <button
           type="button"
-          class="btn box-sheet-act folder-use"
+          class="btn btn-primary box-sheet-act folder-use"
           data-once
           ?disabled=${folder === undefined || long || this.busy}
           @click=${() => {

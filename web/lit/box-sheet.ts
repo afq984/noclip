@@ -251,7 +251,7 @@ export class HubBoxSheet extends SheetElement {
             Cancel
           </button>
           <button
-            class="btn"
+            class="btn btn-primary"
             data-once
             ?disabled=${!m.online || running}
             @click=${() => void this.give(box, kind, true)}
@@ -317,7 +317,7 @@ export class HubBoxSheet extends SheetElement {
             Cancel
           </button>
           <button
-            class="btn"
+            class="btn btn-primary"
             data-once
             ?disabled=${!m.online || m.boxAsks.pending(box) === "stop"}
             @click=${() => {
@@ -412,7 +412,7 @@ export class HubBoxSheet extends SheetElement {
                   restart
                     ? html`<button
                         type="button"
-                        class="btn box-sheet-act mount-restart"
+                        class="btn btn-primary box-sheet-act mount-restart"
                         @click=${this.showRestart}
                       >
                         Restart box…
@@ -488,7 +488,7 @@ export class HubBoxSheet extends SheetElement {
             ? html`<div class="sheet-acts">
                 <button class="btn cancel" @click=${leave}>Done</button>
                 <button
-                  class="btn"
+                  class="btn btn-primary"
                   data-once
                   ?disabled=${!m.online}
                   @click=${() => void m.boxLogins.copy(m, box, again)}
@@ -542,7 +542,7 @@ export class HubBoxSheet extends SheetElement {
             Cancel
           </button>
           <button
-            class="btn"
+            class="btn btn-primary"
             data-once
             ?disabled=${!m.online || running || stopped || !ticked.length}
             @click=${() => void m.boxLogins.copy(m, box, ticked)}
@@ -684,7 +684,7 @@ export class HubBoxSheet extends SheetElement {
         ${offer.press === "stop" ? this.stopSays(box, why) : why ? html`<p>${why}</p>` : nothing}
         ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
         <button
-          class="btn box-sheet-act"
+          class="btn ${offer.press === "start" ? "btn-primary " : ""}box-sheet-act"
           data-once
           ?disabled=${!m.online || pending === "stop" || pending === offer.press}
           @click=${async () => {

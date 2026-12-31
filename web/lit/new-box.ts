@@ -194,7 +194,7 @@ export class HubNewBox extends SheetElement {
           ${why && !onRow ? html`<p role="alert">${why}</p>` : nothing}
           ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
           <button
-            class="btn box-sheet-act"
+            class="btn btn-primary box-sheet-act"
             type="submit"
             data-once
             ?disabled=${!m.online || waiting || long || !label.trim() || !picked.length}
