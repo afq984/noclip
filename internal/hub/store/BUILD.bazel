@@ -35,6 +35,7 @@ go_library(
         "migrations/ext_0023_presented_changes.sql",
         "migrations/ext_0024_bind_asks.sql",
         "migrations/ext_0025_agent_removals.sql",
+        "migrations/ext_0026_move_words.sql",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/store",
     visibility = ["//:__subpackages__"],

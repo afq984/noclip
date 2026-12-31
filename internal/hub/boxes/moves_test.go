@@ -689,7 +689,8 @@ func TestLeftAfterClearCutOff(t *testing.T) {
 }
 
 // Of what an agent began with, the words are those of the message that started it, where
-// that was the user's: one that another agent started was given a name instead.
+// that was the user's: one that another agent started was given a name instead. Of a later
+// one they're what the user wrote first in it, whoever started the agent.
 func TestLeftFirstWords(t *testing.T) {
 	f := newPlayers(t)
 	mine, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "mine", Box: launch.HostID, Harness: "claude",
@@ -698,13 +699,26 @@ func TestLeftFirstWords(t *testing.T) {
 	theirs := f.start(t, "helper", "look at the logs")
 	for _, c := range []struct {
 		made  StartedAgent
-		words string
+		first string
 	}{{mine, "Mend the login page"}, {theirs, ""}} {
 		who := f.up(t, launch.HostID, c.made.Agent)
-		first := f.session(t, who.Agent)
-		f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
-		until(t, "another session", func() bool { return f.session(t, who.Agent) != first })
-		if got, want := f.words(t, who.Agent), []string{c.words}; !slices.Equal(got, want) {
+		clear := func() {
+			t.Helper()
+			from := f.session(t, who.Agent)
+			f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
+			until(t, "another session", func() bool { return f.session(t, who.Agent) != from })
+		}
+		say := func(text string) {
+			t.Helper()
+			f.message(t, "dev_phone", launch.HostID, who.Agent, text)
+			f.heard(t, who, text)
+		}
+		clear()
+		say("Now the settings")
+		say("and their tests")
+		clear()
+		clear()
+		if got, want := f.words(t, who.Agent), []string{c.first, "Now the settings", ""}; !slices.Equal(got, want) {
 			t.Errorf("the words are %q, want %q", got, want)
 		}
 	}

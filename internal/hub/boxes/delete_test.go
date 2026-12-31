@@ -351,7 +351,7 @@ func TestDeleteTransaction(t *testing.T) {
 		"login_copies":     "?,'claude',1",
 		"agent_names":      "?,'one','name','user'",
 		"agent_commands":   "?,'one','[]'",
-		"agent_moves":      "?,'a',1,'s','before',1,0",
+		"agent_moves":      "?,'a',1,'s','before',1,0,'words'",
 		"send_files":       "?,'one','r',1,'x','a','x',2,0,0",
 		"send_comments":    "?,'one','r',x'12','words','[]'",
 		"elsewhere_said":   "?,'one','s','x','x',1,2,0,0,0",
