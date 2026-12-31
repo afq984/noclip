@@ -135,7 +135,7 @@ type Proposal struct { Clip; Sum string } // Sum: of the whole text without the 
 
 type ToolResult struct {
 	CallID  string  // "" when the row names none
-	Status  string  // ok|error|denied|stopped|running
+	Status  string  // ok|error|denied|stopped|interrupted|running
 	Clip            // the output
 	Lines   int     // full line count of the output (ux.md §7.2 chips: "12 lines", "7 matches")
 	Exit    *int    `json:"exit"`

@@ -143,8 +143,9 @@ type EventBody =
   | ({
       kind: "result";
       callId: string;
-      /** "stopped": the user's Interrupt ended the call. Nobody had refused it. */
-      status: "ok" | "error" | "denied" | "stopped" | "running";
+      /** "stopped": the user's Interrupt ended the call. Nobody had refused it. "interrupted": it
+       * may go on, as a command does, but the agent no longer waits for it. */
+      status: "ok" | "error" | "denied" | "stopped" | "interrupted" | "running";
       lines: number;
       exit?: number;
       diff?: Diff;

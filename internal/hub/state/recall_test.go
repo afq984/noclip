@@ -36,7 +36,7 @@ func TestRecalled(t *testing.T) {
 		}
 	}
 	r.Doing("b", "stepped", "r", "", "", true)
-	if said := r.lines.line(key("box:b", "stepped"), "idle"); string(said) != `{"src":"reply","text":"All done."}` {
+	if said := r.lines.line(key("box:b", "stepped"), hub.Agent{Status: "idle"}); string(said) != `{"src":"reply","text":"All done."}` {
 		t.Error("after the turn:", string(said))
 	}
 	for term, want := range map[string]struct {
@@ -55,6 +55,27 @@ func TestRecalled(t *testing.T) {
 		if term != "seen" && string(a.Line2) != want.line {
 			t.Error(term, string(a.Line2))
 		}
+	}
+}
+
+// The line of an agent whose turn ended with a question is that question, also from a hub before.
+func TestLineOfAQuestion(t *testing.T) {
+	r := New()
+	r.Box(hub.Box{Box: "b", Phase: "running"})
+	asks := func(term string) hub.Agent {
+		return hub.Agent{M: "box:b", Term: term, Status: "blocked", Driver: &hub.Driver{Run: "r", State: "live"}}
+	}
+	r.Doing("b", "seen", "r", "ask_question Which color?", "Which color?", false)
+	r.Doing("b", "seen", "r", "", "", true)
+	r.BoxAgents("b", []hub.Agent{asks("seen"), asks("late")})
+	r.Recalled("b", "late", "r", "ask_question Which color?", "Which color?", 100, nil)
+	for _, term := range []string{"seen", "late"} {
+		if a, _ := r.Get("box:b", term); string(a.Line2) != `{"src":"reply","text":"Which color?"}` {
+			t.Error(term, string(a.Line2))
+		}
+	}
+	if a, _ := r.Get("box:b", "late"); a.Since != 100 {
+		t.Error("it has waited since", a.Since)
 	}
 }
 

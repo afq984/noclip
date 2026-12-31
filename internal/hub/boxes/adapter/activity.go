@@ -29,6 +29,9 @@ func (a *Activity) Take(e transcript.Event, folder string) {
 		}
 	case e.Call != nil:
 		a.Step = step(e.Call, folder)
+		if q := e.Call.Questions; len(q) > 0 { // it wrote that too
+			a.Reply = transcript.FirstLine(q[0].Question)
+		}
 	}
 }
 

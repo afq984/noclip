@@ -143,7 +143,7 @@ function split(events: readonly TranscriptEvent[]): Stretch[] {
       } else if (e.kind === "result") {
         const status = ending(e);
         if (status === "error" || status === "denied") failed++;
-        if (status === "stopped") broken = true;
+        if (status === "stopped" || status === "interrupted") broken = true;
       } else if (
         e.kind === "notice" &&
         ["failed", "interrupted", "cut-off"].includes(e.code)

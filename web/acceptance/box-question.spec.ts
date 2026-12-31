@@ -94,6 +94,127 @@ test("a question that ended the turn is answered by the next message", async ({
   await expect(send(page)).toHaveAccessibleName("Send");
 });
 
+for (const [several, parts] of [
+  [false, [{ question: "Which color?", options: ["Blue", "Green"] }]],
+  [
+    true,
+    [
+      { question: "Which color?", options: ["Blue", "Green"] },
+      { question: "Which sizes?", options: ["S", "L"] },
+    ],
+  ],
+] as const)
+  test(`${several ? "questions" : "a question"} that ended the turn can be read before the answer`, async ({
+    page,
+  }) => {
+    await page.goto(
+      "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+    );
+    await expect(field(page)).toHaveAttribute(
+      "placeholder",
+      "Message the agent…",
+    );
+    const row = page.getByTestId("question-row");
+    const append = (event: object) =>
+      page.evaluate((event) => {
+        const hub = window.__mockHub!;
+        const a = hub.inspect().agents.find((a) => a.term === "a-scenario")!;
+        hub.appendEvents("box:b-scenario", a.conv!.key, [
+          event as TranscriptEvent,
+        ]);
+      }, event);
+    const scene = (agent: object) =>
+      page.evaluate(
+        (agent) => window.__mockHub!.boxScene("a-scenario", agent),
+        agent,
+      );
+    await append({
+      id: "900000001:0",
+      uid: "asked-call",
+      kind: "call",
+      callId: "asked",
+      name: "ask_question",
+      tool: "question",
+      title: "Which color?",
+      questions: parts.map((q) => ({
+        question: q.question,
+        options: q.options.map((label) => ({ label })),
+      })),
+    });
+    await scene({ status: "blocked", turn: "" });
+    const says = `Your next message answers ${several ? "these" : "this"}.`;
+    for (const again of [false, true]) {
+      if (again) {
+        // A page that comes later has it too.
+        await page.getByRole("button", { name: "Back" }).first().click();
+        await page.locator('[data-agent$="/a-scenario"]').first().click();
+      }
+      for (const q of parts) {
+        await expect(row).toContainText(q.question);
+        await expect(row.getByRole("listitem")).toContainText(
+          parts.flatMap((q) => q.options),
+        );
+      }
+      await expect(row).toContainText(says);
+      await expect(row.getByText(says)).toBeInViewport();
+      // The choices are to be read: the answer is written.
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(card(page)).toHaveCount(0);
+      await expect(field(page)).toHaveAttribute(
+        "placeholder",
+        "Answer the question…",
+      );
+    }
+    await field(page).fill("Blue");
+    // Answered from another device: nothing says any more that these words are the answer.
+    await scene({ status: "working", turn: "t-next" });
+    await expect(row).toContainText("Which color?");
+    await expect(row).not.toContainText("Your next message");
+    await expect(hint(page)).not.toContainText("Answers the question");
+    await expect(field(page)).toHaveValue("Blue");
+    await append({
+      id: "900000002:0",
+      uid: "asked-result",
+      kind: "result",
+      callId: "asked",
+      status: "ok",
+      lines: 1,
+      text: "Green",
+      answers: [{ question: several ? "" : "Which color?", answer: "Green" }],
+    });
+    await expect(row.locator(".question-answer")).toHaveText("Green");
+    await expect(row.getByRole("button")).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+test("a question that the agent was stopped at takes no answer", async ({
+  page,
+}) => {
+  await page.goto(
+    "/a/box:b-scenario/a-scenario?mock=1&scenario=box-agent-working",
+  );
+  await expect(field(page)).toBeVisible();
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", { status: "blocked", turn: "" }),
+  );
+  await field(page).fill("Blue");
+  await expect(hint(page)).toHaveText("Answers the question");
+  await page.evaluate(() =>
+    window.__mockHub!.boxScene("a-scenario", {
+      status: "unknown",
+      driver: { run: "j-scenario", state: "stopped", resume: true },
+    }),
+  );
+  await expect(hint(page)).toHaveText("Send resumes the agent");
+  await expect(field(page)).toHaveValue("Blue");
+  await expect(field(page)).toHaveAttribute(
+    "placeholder",
+    "Message the agent…",
+  );
+});
+
 test("the line above the field goes once the question's row shows the answer", async ({
   page,
 }) => {

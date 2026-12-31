@@ -26,7 +26,7 @@ import { copyOwn } from "./said-line.ts";
 import { stepIcon, marked } from "./icons.ts";
 import { placeKey } from "./grouping.ts";
 import { boxHold } from "./boxes.ts";
-import { cutOffLine } from "./driver-word.ts";
+import { cutOffLine, endedAsking } from "./driver-word.ts";
 import { copied } from "./box-copies.ts";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { lineCount, shownFile, shownPath } from "./presentation.ts";
@@ -122,6 +122,9 @@ const planning = "EnterPlanMode";
 const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
+/** The user cut the step short, which is no failure. */
+const cutShort = (r: Result) =>
+  r.status === "stopped" || r.status === "interrupted";
 /** How much a cut text holds, as the button that asks for it says. */
 const leftOut = (more: { lines: number; bytes: number }) =>
   `${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB`;
@@ -137,7 +140,7 @@ const size = (r: Result) =>
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
-    : r.status === "denied" || r.status === "stopped"
+    : r.status === "denied" || cutShort(r)
       ? r.status
       : r.status === "error"
         ? "failed"
@@ -240,6 +243,8 @@ export class HubEvent extends SignalWatcher(LitElement) {
   protected createRenderRoot() {
     return this;
   }
+  /** The call of a question that waited here for the user's next message, so there's no card. */
+  private waited = "";
   protected willUpdate(changed: Map<string, unknown>) {
     if (
       changed.has("event") &&
@@ -331,7 +336,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
    * carry and never by the harness. */
   private rowEnd(e: Extract<TranscriptEvent, { kind: "call" }>) {
     const r = this.result;
-    if (r && (wentWrong(r) || r.exit || r.status === "stopped"))
+    if (r && (wentWrong(r) || r.exit || cutShort(r)))
       return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
         >${marked(outcome(r))}</span
       >`;
@@ -613,10 +618,19 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
     </div>`;
   }
   /** A question is what the agent asked and the user answered, not a tool's output: the question,
-   * the answer under it, and opened the choices with the chosen ones marked. */
+   * the answer under it, and opened the choices with the chosen ones marked. One that the next
+   * message answers is all in sight until then. */
   private question(e: Extract<TranscriptEvent, { kind: "call" }>) {
-    const r = this.result;
-    if (!r && this.onCard(e.callId)) return nothing;
+    const r = this.result,
+      a = this.model.agent;
+    if (!r && this.onCard(e.callId)) {
+      if (a && endedAsking(a)) {
+        this.waited = e.callId;
+        return this.waiting(e);
+      }
+      // Its answer is on the way, and the row stays.
+      if (this.waited !== e.callId) return nothing;
+    }
     const questions = e.questions ?? [];
     const answers = r?.answers ?? [];
     const answered = answers.map((a) => a.answer).join(" · ");
@@ -683,6 +697,30 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
             </div>`
           : nothing
       }
+    </div>`;
+  }
+  /** A question that the next message answers. The choices are to be read, not pressed. */
+  private waiting(e: Extract<TranscriptEvent, { kind: "call" }>) {
+    const questions = e.questions ?? [];
+    return html`<div class="plan-row question-row" data-testid="question-row">
+      <div class="step step--said">
+        ${stepIcon("question")}<span class="tool">Question</span>
+      </div>
+      <div class="refused">
+        ${questions.map(
+          (q) =>
+            html`<p>${q.question}</p>
+              <ul class="question-options">
+                ${q.options?.map(
+                  (o) => html`<li><b>${o.label}</b> ${o.description}</li>`,
+                )}
+              </ul>`,
+        )}
+        ${questions.length ? nothing : asWritten(e.title)}
+        <p class="muted">
+          Your next message answers ${questions.length > 1 ? "these" : "this"}.
+        </p>
+      </div>
     </div>`;
   }
   /** A message from another agent.
@@ -1061,7 +1099,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
           class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}
         >
           <small
-            >${{ ok: "✓", running: "◐", stopped: "■" }[e.status as string] ?? "✕"}
+            >${{ ok: "✓", running: "◐", stopped: "■", interrupted: "■" }[e.status as string] ?? "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
           >${!this.quiet && (e.text || e.more) ? this.clip(e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff, this.row)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}

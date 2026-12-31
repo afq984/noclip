@@ -666,6 +666,15 @@ The field answers too. Written into an empty field, it replies to the whole card
 question, instead of the options"). Text that was there when the question came is a message, which
 waits ("Goes in once the question is answered").
 
+A question that ended the turn has no card (Antigravity's): the next message answers it, whatever it
+says. It stands at the end of the conversation with its choices, which are to be read and not pressed,
+and "Your next message answers this." (of several, "these"). The empty field reads "Answer the
+question…", and with something in it the line under it says "Answers the question", or of a command
+"noclip can't run Antigravity's commands yet. This answers the question." All of it goes once the
+question is answered, on any device, or the agent is stopped; what's typed stays. The row then folds
+like any other question's, with the answer under it. In the list the question's words stand where a
+card's would.
+
 What became of an answer is said where the card was: "You chose ‹label›", "You typed an answer",
 "Can't tell if your answer counted.", "The question is gone, so your answer wasn't used.", "Already
 answered from ‹device›" or "Already answered on another device.", "The agent ended, so your answer
@@ -933,7 +942,8 @@ mark, and the word shows for a dropped or blocked one, whose mark is a pending o
 that ended with nothing to show says "No output.", also under what it was asked.
 
 A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
-Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.
+Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed. So does `interrupted`, where the
+harness only says that it no longer waited for the call: a Codex command goes on running after Stop.
 Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
 count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
 While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it

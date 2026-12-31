@@ -13,12 +13,16 @@ import (
 	"strings"
 )
 
-const Version = "codex11"
+const Version = "codex12"
 
 var hookWrapper = regexp.MustCompile(`(?s)^<hook_prompt(?:[[:space:]]+([^>]*))?>(.*)</hook_prompt>$`)
 var hookRunID = regexp.MustCompile(`(?:^|[[:space:]])hook_run_id[[:space:]]*=`)
 
-var refused = regexp.MustCompile(`(?i)rejected by user|aborted by user`)
+var refused = regexp.MustCompile(`(?i)rejected by user`)
+
+// aborted is what Codex writes as the output of a call that was running when the user interrupted
+// the turn or the agent was stopped. A command can have printed the same words further on.
+var aborted = regexp.MustCompile(`^(?:Wall time: \S+ seconds\n)?(?:command )?aborted by user\b`)
 
 func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 	defer t.Guard(&got, v, ctx.Off)
@@ -132,6 +136,9 @@ func Parse(v *t.Value, ctx t.Context) (got []t.Event) {
 			}
 			if refused.MatchString(text) {
 				status = "denied"
+			}
+			if aborted.MatchString(text) {
+				status = "interrupted"
 			}
 			r := &t.ToolResult{CallID: t.Pick(p, "call_id", "id"), Status: status, Clip: t.Clip{Text: t.StripANSI(text)}, Lines: t.Lines(t.StripANSI(text)), Exit: exit}
 			if sub == "custom_tool_call_output" && (p.Get("name").String() == "" || p.Get("name").String() == "exec") {

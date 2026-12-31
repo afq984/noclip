@@ -1956,7 +1956,8 @@ hub-own-words,
   padding: 0 var(--space-2) var(--space-2) calc(2 * var(--space-2) + 14px);
   overflow-wrap: anywhere;
 }
-/* What the agent asked and noclip couldn't pass on, all of it in sight under its head. */
+/* What the agent asked, all of it in sight under its head: noclip couldn't pass it on, or the next
+   message answers it. */
 .refused {
   display: grid;
   gap: var(--space-1);
