@@ -1,3 +1,4 @@
+import { boxMachine } from "../shared/box-address.ts";
 import {
   attachmentTray,
   attachButton,
@@ -1842,7 +1843,10 @@ export class HubApp extends SignalWatcher(LitElement) {
     const machine = placeName(m, row.m);
     // A box or host agent that the hub still has is opened as itself.
     const agent = this.rowAgent(row);
-    const box = thisComputer(row.m) ? undefined : boxOf(m, agent);
+    // By the row's address, as its name is, also where no agent of it is listed.
+    const box = thisComputer(row.m)
+      ? undefined
+      : m.boxes.find((b) => boxMachine(b.box) === row.m);
     const note =
       box && box.phase === "stopped" ? conversationBoxNote(m, box) : "";
     const word = agent

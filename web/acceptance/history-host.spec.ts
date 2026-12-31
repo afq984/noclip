@@ -107,6 +107,32 @@ for (const [device, viewport] of [
     });
   });
 
+test("a stopped box's row says so, also with no agent of it listed", async ({
+  page,
+}) => {
+  await withHistory(page, [
+    row({ m: "box:b-shop", term: "a-gone", key: "claude/gone", title: "Gone" }),
+  ]);
+  await page.goto("/history?mock=1&scenario=box-host-mixed");
+  await expect(rows(page)).toHaveCount(1);
+  await page.evaluate(() =>
+    window.__mockHub!.upsert(
+      [],
+      [
+        {
+          box: "b-shop",
+          label: "shop",
+          harnesses: ["claude"],
+          phase: "stopped",
+        },
+      ],
+    ),
+  );
+  await expect(rows(page).locator(".history-line")).toContainText(
+    "Box shop (Stopped)",
+  );
+});
+
 test("what's in the list of agents is left out, but for a search", async ({
   page,
 }) => {
