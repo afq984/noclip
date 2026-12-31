@@ -156,7 +156,7 @@ export class HubFolderSheet extends SheetElement {
           .value=${this.typed}
           @input=${(event: Event) => (this.typed = (event.target as HTMLInputElement).value)}
         />
-        <button class="btn box-sheet-act folder-use" type="submit">
+        <button class="btn btn-primary box-sheet-act folder-use" type="submit">
           <span>Use <bdi>${attachmentName(shownFolder(folder))}</bdi></span>
         </button>
       </form>`;
@@ -248,7 +248,7 @@ export class HubFolderSheet extends SheetElement {
         ${long ? html`<p class="folder-wrong" role="alert">This path is too long to start an agent in.</p>` : nothing}
         <button
           type="button"
-          class="btn box-sheet-act folder-use"
+          class="btn btn-primary box-sheet-act folder-use"
           ?disabled=${folder === undefined || long}
           @click=${() => this.choose(homeRelative(folder!))}
         >

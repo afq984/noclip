@@ -129,7 +129,9 @@ test("New box leaves out a harness offered only on Host", async ({ page }) => {
   await offer(page, [claude, codex]);
   await page.getByRole("button", { name: "New box" }).click();
   const sheet = page.getByRole("dialog", { name: "New box" });
-  await expect(sheet).toContainText("Your Claude Code login is copied in.");
+  await expect(sheet).toContainText(
+    "Your Claude Code login is copied in, if Host has one.",
+  );
   await expect(sheet).not.toContainText("Codex");
   await expect(sheet.getByRole("checkbox")).toHaveCount(0);
 });
@@ -150,9 +152,9 @@ test("New box ticks what the newest box has, and without a box the first harness
     await expect(sheet.getByRole("checkbox")).toHaveCount(2);
     if (on.length)
       await expect(sheet).toContainText(
-        `Your ${on.join(" and ")} ${on.length > 1 ? "logins are" : "login is"} copied in.`,
+        `Your ${on.join(" and ")} ${on.length > 1 ? "logins are copied in, where Host has them" : "login is copied in, if Host has one"}.`,
       );
-    else await expect(sheet).not.toContainText("copied in.");
+    else await expect(sheet).not.toContainText("copied in");
   };
   await ticks("Claude Code");
   const named = (label: string, ...has: string[]) => ({
@@ -204,11 +206,13 @@ test("a saved Create names every login even after the hub changes its offers", a
   const sheet = page.getByRole("dialog", { name: "New box" });
   await expect(sheet.getByLabel("Name")).toBeDisabled();
   await expect(sheet).toContainText(
-    "Your Claude Code and Codex logins are copied in. Your agents on Host may get logged out.",
+    "Your Claude Code and Codex logins are copied in, where Host has them. Your agents on Host may get logged out.",
   );
   await page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
   await expect(sheet.getByRole("alert")).toContainText("Codex");
-  await expect(sheet).toContainText("Your Claude Code login is copied in.");
+  await expect(sheet).toContainText(
+    "Your Claude Code login is copied in, if Host has one.",
+  );
   await expect(sheet.getByLabel("Name")).toBeEnabled();
 });
 

@@ -57,16 +57,20 @@ for (const [device, viewport] of [
   test.describe(`on ${device}`, () => {
     test.use({ viewport });
 
-    test("rows that open say nothing of a connection, nor name this computer", async ({
+    test("every row begins with its place, with the program at a desk", async ({
       page,
     }) => {
       await withHistory(page, files());
       await openHistory(page, "claude");
-      await expect(rows(page).first().locator(".history-where")).toHaveText(
-        "~/s",
+      const line = (n: number) => rows(page).nth(n).locator(".history-line");
+      await expect(line(0)).toHaveText("Host · Claude Code · ~/s · 3d");
+      await expect(line(1)).toHaveText(/^Host · Claude Code · ~\s·\s/);
+      const program = line(0).getByText("Claude Code");
+      if (viewport.width >= 900) await expect(program).toBeVisible();
+      else await expect(program).toBeHidden();
+      await expect(page.locator(".history-page")).not.toContainText(
+        /box:|Local/,
       );
-      await expect(rows(page).nth(1)).not.toContainText(/box:|Host|Local/);
-      await expect(page.locator(".history-page")).not.toContainText("Local");
     });
 
     test("an old terminal conversation is only read only", async ({ page }) => {
@@ -102,6 +106,32 @@ for (const [device, viewport] of [
       );
     });
   });
+
+test("a stopped box's row says so, also with no agent of it listed", async ({
+  page,
+}) => {
+  await withHistory(page, [
+    row({ m: "box:b-shop", term: "a-gone", key: "claude/gone", title: "Gone" }),
+  ]);
+  await page.goto("/history?mock=1&scenario=box-host-mixed");
+  await expect(rows(page)).toHaveCount(1);
+  await page.evaluate(() =>
+    window.__mockHub!.upsert(
+      [],
+      [
+        {
+          box: "b-shop",
+          label: "shop",
+          harnesses: ["claude"],
+          phase: "stopped",
+        },
+      ],
+    ),
+  );
+  await expect(rows(page).locator(".history-line")).toContainText(
+    "Box shop (Stopped)",
+  );
+});
 
 test("what's in the list of agents is left out, but for a search", async ({
   page,
@@ -276,12 +306,28 @@ test.describe("a box conversation in History on a phone", () => {
         }
         const box = "Box work";
         await expect(past).toContainText(
-          stopped ? "Box work (Stopped) · ~/shop" : "Box work · ~/shop",
+          `${stopped ? "Box work (Stopped)" : "Box work"} · Claude Code · ~/shop`,
         );
         if (stopped) {
-          const folder = past.locator(".history-where");
+          const folder = past.locator(".history-folder");
           expect(
             await folder.evaluate((el) => el.scrollWidth > el.clientWidth),
+          ).toBe(true);
+          // The start is what's cut: the folder's own name, at the path's end, stays in sight.
+          expect(
+            await folder.evaluate((el) => {
+              const text = el.querySelector("bdi")!;
+              const node = [...text.childNodes].find(
+                (n) => n.nodeType === Node.TEXT_NODE && n.textContent,
+              )!;
+              const range = document.createRange();
+              const length = node.textContent!.length;
+              range.setStart(node, length - 4);
+              range.setEnd(node, length);
+              const end = range.getBoundingClientRect();
+              const seen = el.getBoundingClientRect();
+              return end.left >= seen.left && end.right <= seen.right + 1;
+            }),
           ).toBe(true);
           const state = past.getByText("(Stopped)", { exact: true });
           await expect(state).toBeInViewport({ ratio: 1 });

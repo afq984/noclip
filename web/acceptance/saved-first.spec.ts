@@ -94,9 +94,13 @@ test("a Create says Creating… once it's saved, and a reload keeps it", async (
   await holdWrites(page);
   const create = dialog.locator('button[type="submit"]');
   await create.click();
-  await create.click();
+  // A second press, though the button takes none.
+  await create.click({ force: true });
   await page.waitForTimeout(shows);
   await expect(create).toHaveText("Create box");
+  // Pressed, it takes no other press, and doesn't look as if it would.
+  // Asked at once: a second on, the app goes on without the write and it's disabled anyway.
+  expect(await create.isDisabled()).toBe(true);
   await expect(row).not.toContainText("Creating…");
   // What's typed now wouldn't be what's made.
   await expect(dialog.getByLabel("Name")).toBeDisabled();

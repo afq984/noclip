@@ -413,9 +413,9 @@ counts as the user's Stop. `start_failed`, `check_failed`, `unit_active` and `se
 the last attempt. A hub restart forgets them, and the next start or stop finds what is wrong again. `check_failed` never
 replaces `incomplete` or `pending_install`.
 
-**Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins copied in and warns that this may log out
-agents on Host, and in other boxes where there are any. It says a box can't be deleted yet unless the hub offers
-deletion.
+**Warnings** (`boxWarnings` in `box-status.ts`). New box names the logins that are copied in, each where the hub's
+account has one, and warns that this may log out agents on Host, and in other boxes where there are any. It says a box
+can't be deleted yet unless the hub offers deletion.
 Before stopping a box the app warns that unfinished work may be lost and files stay. Where no agent can have
 unfinished work, it says only that files stay.
 

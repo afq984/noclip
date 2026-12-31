@@ -327,7 +327,7 @@ test("History names a box's agent by its box and its folder from home", async ({
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(
     page.locator(".history-row", { hasText: "boxed" }).locator(".history-line"),
-  ).toContainText(/Box \S+ · ~\/shop\s·/);
+  ).toContainText(/Box \S+ · Claude Code · ~\/shop\s·/);
 });
 
 test("a refusal that comes on another agent's page names its own", async ({

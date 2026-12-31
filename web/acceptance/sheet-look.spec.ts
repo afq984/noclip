@@ -23,6 +23,40 @@ const sheets = [
   ],
 ] as const;
 
+const accent = (page: Page) =>
+  page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--accent)";
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+
+test("the other sheets' one button is blue too, and the ticks", async ({
+  page,
+}) => {
+  await page.goto("/?mock=1&scenario=box-agent-ended-stopped-box");
+  await expect(page.getByTestId("app-ready")).toBeAttached();
+  const blue = await accent(page);
+  await page.getByRole("button", { name: /^Box .+ actions$/ }).click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Start", exact: true }),
+  ).toHaveCSS("background-color", blue);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "New box" }).click();
+  const sheet = page.getByRole("dialog", { name: "New box" });
+  await expect(sheet.getByRole("button", { name: "Create box" })).not.toHaveCSS(
+    "background-color",
+    blue,
+  );
+  await expect(sheet.getByRole("checkbox").first()).toHaveCSS(
+    "accent-color",
+    blue,
+  );
+});
+
 for (const [size, viewport] of [
   ["a desk", { width: 1106, height: 723 }],
   ["a phone", { width: 390, height: 844 }],
@@ -34,13 +68,22 @@ for (const [size, viewport] of [
       const sheet = page.getByRole("dialog", { name });
       const button = sheet.getByRole("button", { name: act, exact: true });
       await expect(button).toBeVisible();
+      // New box's has nothing to make yet; then it's ready, and blue as the others are.
+      if (name === "New box") await sheet.getByLabel("Name").fill("work");
+      // Not under the pointer that opened the sheet, which would show its hover colour.
+      await page.mouse.move(0, 0);
+      await expect(button).toHaveCSS("background-color", await accent(page));
       const [left, right, above] = await button.evaluate((el) => {
         const sheet = el.closest(".sheet")!,
           { paddingLeft, borderLeftWidth } = getComputedStyle(sheet),
           edge = parseFloat(paddingLeft) + parseFloat(borderLeftWidth),
           box = sheet.getBoundingClientRect(),
           own = el.getBoundingClientRect(),
-          before = el.previousElementSibling!.getBoundingClientRect();
+          // New box's stands in a foot of its own, which follows the words.
+          before = (
+            el.previousElementSibling ??
+            el.parentElement!.previousElementSibling!
+          ).getBoundingClientRect();
         return [
           own.left - box.left - edge,
           box.right - own.right - edge,

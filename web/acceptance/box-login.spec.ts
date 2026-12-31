@@ -72,7 +72,7 @@ test("the box's sheet copies its login, and closing it doesn't end the copy", as
   await sheet(page).getByRole("button", { name: "Copy login again…" }).click();
   await expect(sheet(page)).toContainText("Copy login into box work again?");
   await expect(sheet(page)).toContainText(
-    "Your Claude Code login is copied in. Your agents on Host may get logged out.",
+    "Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged out.",
   );
   await expect(sheet(page)).toContainText(
     "It replaces the one in the box, if there is one. This helps only if Claude Code still works on Host.",
@@ -122,7 +122,7 @@ test("what didn't work is said, also under the box, and is tried again alone", a
   );
   await sheet(page).getByRole("checkbox", { name: "Claude Code" }).check();
   await expect(sheet(page)).toContainText(
-    "Your Claude Code login is copied in.",
+    "Your Claude Code login is copied in, if Host has one.",
   );
   await sheet(page).getByRole("checkbox", { name: "Codex" }).check();
   const tick = (await sheet(page).getByRole("checkbox").first().boundingBox())!;
@@ -332,7 +332,7 @@ for (const phase of ["running", "stopped"] as const)
     await add.click();
     await expect(sheet(page)).toContainText("Add Codex to box work?");
     await expect(sheet(page)).toContainText(
-      "The box has it from its next start. Your Codex login is copied in then. Your agents on Host may get logged out.",
+      "The box has it from its next start. Your Codex login is copied in then, if Host has one. Your agents on Host may get logged out.",
     );
     const press = sheet(page).getByRole("button", {
       name: "Add Codex",

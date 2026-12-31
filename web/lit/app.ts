@@ -1,3 +1,4 @@
+import { boxMachine } from "../shared/box-address.ts";
 import {
   attachmentTray,
   attachButton,
@@ -1835,13 +1836,17 @@ export class HubApp extends SignalWatcher(LitElement) {
     const agent = this.rowAgent(row);
     return !!agent && !agent.removed;
   }
-  /** A past conversation, as a row of the list: its name, then where it ran and how long ago. */
+  /** A past conversation, as a row of the list: its name, then where it ran, at a desk with which
+   * program, and how long ago. */
   private pastRow(row: HistoryRow) {
     const m = this.hub;
-    const machine = thisComputer(row.m) ? "" : placeName(m, row.m);
+    const machine = placeName(m, row.m);
     // A box or host agent that the hub still has is opened as itself.
     const agent = this.rowAgent(row);
-    const box = machine ? boxOf(m, agent) : undefined;
+    // By the row's address, as its name is, also where no agent of it is listed.
+    const box = thisComputer(row.m)
+      ? undefined
+      : m.boxes.find((b) => boxMachine(b.box) === row.m);
     const note =
       box && box.phase === "stopped" ? conversationBoxNote(m, box) : "";
     const word = agent
@@ -1851,7 +1856,8 @@ export class HubApp extends SignalWatcher(LitElement) {
         : "";
     // A box's folder is written from its home, as where it was chosen.
     const folder = agent?.box && row.cwd ? shownFolder(row.cwd) : row.cwd;
-    const where = machine || folder;
+    // By the name the hub reports for its harness, where it does, as in a conversation's heading.
+    const program = reportOf(m, row.kind)?.name ?? row.kind;
     const days = Math.floor((m.now - row.lastSeenAt) / 86_400_000);
     return html`<button
       class="row history-row"
@@ -1861,7 +1867,21 @@ export class HubApp extends SignalWatcher(LitElement) {
         ><bdi>${row.label || row.title || row.term}</bdi></span
       >
       <span class="row-line2 history-line"
-        >${machine ? html`<span class="history-machine">${machine}</span>` : nothing}${note ? html`<span>&nbsp;(${note})</span>` : nothing}${folder ? html`<span class="history-where">${machine ? " · " : ""}${folder}</span>` : nothing}${where ? html`<span>&nbsp;·&nbsp;</span>` : nothing}<span
+        ><span class="history-machine">${machine}</span
+        >${note ? html`<span>&nbsp;(${note})</span>` : nothing}<span
+          class="history-program"
+          >${" · "}${program}</span
+        >${
+          folder
+            ? html`<span class="history-where"
+                ><span>${" · "}</span
+                ><span class="history-folder"
+                  ><bdi dir="ltr">${folder}</bdi></span
+                ></span
+              >`
+            : nothing
+        }<span>&nbsp;·&nbsp;</span
+        ><span
           >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${word && word !== note ? ` · ${word}` : ""}</span
         ></span
       >
