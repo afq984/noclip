@@ -221,7 +221,8 @@ A later resume never moves a cursor backwards. Message recovery is in §2.9.
     and then `term` is its ID. A session with a Host row is listed only once.
   - What a box's agent left at a `/clear`, where something was written to it, or where the
     hub can't tell: `m` is the box's, `term` empty, the
-    label `Earlier conversation of <agent's name now>`, dated by the `/clear`. They stay when the agent is removed, and go
+    label the conversation's own first words and, where those aren't known, `Earlier conversation of <agent's name
+    now>`, dated by the `/clear`. They stay when the agent is removed, and go
     with its box.
   - Other boxes’ agents with a conversation, from the hub’s records. The same key in two boxes
     gives two rows. The latest known state change dates the row, or the run’s start when unknown.

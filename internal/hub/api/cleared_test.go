@@ -218,6 +218,7 @@ func TestClearedInBox(t *testing.T) {
 	exec(`INSERT INTO box_starts(box,instance,start_id,job,kind,source,request_key,agent,harness,revision,session,
 		operation,folder,mode,model,starter,stock_version,snapshot_policy,accept_incomplete_scan)
 		VALUES('b-1','i',1,'j-1','agent','device','k','a-1','claude',1,?,'create','/h','m','m','owner',1,'default',0)`, sessionID(4))
+	exec(`UPDATE box_starts SET requested_name='Mend the login page' WHERE job='j-1'`)
 	// A message into each of the first two sessions, none into the third.
 	for hub, clears := range map[int]bool{5: false, 10: true, 15: false, 20: true, 30: true} {
 		exec(`INSERT INTO box_requests(box,hub_id,source,request_key,job,kind,state,body_sha)
@@ -274,7 +275,7 @@ func TestClearedInBox(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %s term=%q open=%v at=%d", r.Label, r.Key, r.Term, r.Open, r.LastSeenAt))
 	}
 	want := []string{`Earlier conversation of Helper claude/` + sessionID(2) + ` term="" open=true at=2000`,
-		`Earlier conversation of Helper claude/` + sessionID(1) + ` term="" open=true at=1000`,
+		`Mend the login page claude/` + sessionID(1) + ` term="" open=true at=1000`,
 		`Helper claude/` + sessionID(4) + ` term="a-1" open=true at=0`}
 	if !slices.Equal(got, want) {
 		t.Errorf("History has %q, want %q", got, want)

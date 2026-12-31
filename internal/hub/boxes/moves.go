@@ -56,8 +56,9 @@ func (w input) clears() bool {
 
 // clearOrName saves of a message, as it goes to the agent, that it is a /clear: those
 // after it wait until its turn is over. The first other one with words of the user's own after
-// a move gives the agent its name, as the app names an agent after its first message.
-// An agent that another one started keeps the name it was given.
+// a move gives the agent its name, as the app names an agent after its first message, and
+// stays with the move as that conversation's words. An agent that another one started keeps
+// the name it was given.
 func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 	if w.clears() { // it may go again, if the box didn't take it
 		_, err := c.ExecContext(ctx, "INSERT OR IGNORE INTO agent_clears(box,hub_id) VALUES(?,?)", w.Box, w.HubID)
@@ -74,8 +75,8 @@ func clearOrName(ctx context.Context, c *sql.Conn, w input) error {
 	if !strings.HasPrefix(w.Key, "send/") || strings.Contains(w.Source, ":") || name == "" || strings.LastIndex(first, "/") == 0 {
 		return nil
 	}
-	moved, err := c.ExecContext(ctx, `UPDATE agent_moves AS m SET named=1 FROM box_drivers d JOIN box_starts s USING(box,agent,harness)
-		WHERE d.box=?1 AND d.job=?2 AND m.box=?1 AND m.job=s.job AND m.session=d.session AND m.named=0`, w.Box, w.Job)
+	moved, err := c.ExecContext(ctx, `UPDATE agent_moves AS m SET named=1,words=?3 FROM box_drivers d JOIN box_starts s USING(box,agent,harness)
+		WHERE d.box=?1 AND d.job=?2 AND m.box=?1 AND m.job=s.job AND m.session=d.session AND m.named=0`, w.Box, w.Job, name)
 	if err != nil {
 		return err
 	}
