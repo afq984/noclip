@@ -7359,12 +7359,11 @@ hub-sent-comments .text-button {
 
 /* ---------- another folder (folder-sheet.ts, folder-list.ts) ---------- */
 /* One height whatever folder it shows, so that the button stays where it is and the rows
-   scroll. */
+   scroll. Where that's too low for the rows and the foot, the whole sheet scrolls too. */
 .sheet:has(> .folder-sheet, > hub-mount-picker) {
   display: flex;
   flex-direction: column;
   height: min(36rem, calc(var(--app-height, 100dvh) * 0.8));
-  overflow: hidden;
 }
 .sheet:has(> .folder-sheet, > hub-mount-picker) > h2 {
   margin: 0 0 var(--space-3);
@@ -7375,8 +7374,7 @@ hub-sent-comments .text-button {
   right: var(--space-5);
 }
 .folder-sheet {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
 }
@@ -7411,8 +7409,11 @@ hub-sent-comments .text-button {
   margin: 0;
 }
 .folder-scroll {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0;
+  /* The path and two rows, whatever the foot takes. What's in it doesn't count towards the
+     sheet's height. */
+  min-height: calc(3 * var(--target));
+  contain: size;
   overflow: auto;
   /* Room for the rows' rings, which reach out past the words. */
   margin: 0 calc(-1 * var(--space-2));

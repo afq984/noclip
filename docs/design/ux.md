@@ -315,18 +315,19 @@ or unanswered Stop, or another press on the box, no Start follows, and no agent 
 app. Where the box says why it waits, a Start might not follow: "Restart required: stop the box and
 start it again." and **Stop box…**, which goes to the box's actions, where Stop has its warning.
 **Add folder…** opens the host's folder picker in the sheet, with Read-only ticked each time; × and
-Escape there go back with nothing lost. Above the choice the picker always says the whole of it:
-"Agents in this box can read everything in this folder, keys and hidden files too, and talk to
-programs on Host through sockets and pipes in it.", then "They can't change files there." or "They
-can change and delete files, also programs, scripts and git hooks that you run on Host later." New
-box has the same list below the login's words, with a short warning under the rows: "Agents in this
-box can read everything in these folders, keys too.", or with a read-write one "Agents in this box
-can read everything in these folders, keys too, and change the read-write ones, also scripts that
-you run on Host later." A picked folder is only checked, and is mounted with Create box; a refusal
-makes no box and says why on that folder's row. Under a box's heading, grey and never in *Needs
-you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders") opens them. On New agent the box's line
-ends with what it has: "Bind-mounted folders: ~/d/noclip, read-only.", from two on "3 bind-mounted
-folders, 1 read-write."
+Escape there go back with nothing lost. Where the screen is too low for the folders and what stands
+below them, the whole sheet scrolls, so that two rows stay in sight. Above the choice the picker
+always says the whole of it: "Agents in this box can read everything in this folder, keys and hidden
+files too, and talk to programs on Host through sockets and pipes in it.", then "They can't change
+files there." or "They can change and delete files, also programs, scripts and git hooks that you
+run on Host later." New box has the same list below the login's words, with a short warning under
+the rows: "Agents in this box can read everything in these folders, keys too.", or with a read-write
+one "Agents in this box can read everything in these folders, keys too, and change or delete files
+in the read-write ones, also scripts that you run on Host later." A picked folder is only checked,
+and is mounted with Create box; a refusal makes no box and says why on that folder's row. Under a
+box's heading, grey and never in *Needs you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders")
+opens them. On New agent the box's line ends with what it has: "Bind-mounted folders: ~/d/noclip,
+read-only.", from two on "3 bind-mounted folders, 1 read-write."
 While any row waits for a restart, the running box may have other access than was chosen: the line
 says only "Bind-mounted folders: restart required.", and the warning doesn't say that files can't be
 changed.

@@ -97,6 +97,57 @@ const oneReads =
 const brief =
   "Agents in this box can read everything in these folders, keys too.";
 
+for (const [screen, viewport] of [
+  ["a small phone on its side", { width: 568, height: 320 }],
+  ["a phone with its keyboard open", { width: 390, height: 420 }],
+] as const)
+  test.describe(screen, () => {
+    test.use({ viewport, hasTouch: true, isMobile: true });
+
+    test(`on ${screen}, a folder can be browsed to and the warning read`, async ({
+      page,
+    }) => {
+      await open(page);
+      const picking = await picker(page, await newBox(page));
+      const list = picking.locator(".folder-scroll");
+      const row = picking.locator(".folder-row", { hasText: "blog" });
+      const warned = picking.locator(".mount-warning");
+      // It opens at its top, however far down New box was.
+      await expect(
+        picking.getByRole("heading", { name: "Add folder" }),
+      ).toBeInViewport({ ratio: 1 });
+      /** As a finger or a wheel does: what's merely cut off stays so. */
+      const scroll = async (by: number) => {
+        const at = (await picking.locator(".folder-foot").boundingBox())!;
+        await page.mouse.move(
+          at.x + at.width / 2,
+          Math.min(at.y + 4, viewport.height - 8),
+        );
+        await page.mouse.wheel(0, by);
+        await page.waitForTimeout(200);
+      };
+      for (const choice of ["Read-only", "Read-write"]) {
+        await scroll(1000);
+        await picking.getByLabel(choice).check();
+        await scroll(1000);
+        // The whole of what's said of this choice, and the button under it.
+        await expect(warned).toBeInViewport({ ratio: 1 });
+        await expect(
+          picking.getByRole("button", { name: /^Add / }),
+        ).toBeInViewport({ ratio: 1 });
+        await scroll(-1000);
+        // The path and two rows at least, however long the words below are.
+        expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(132);
+        await expect(row).toBeInViewport({ ratio: 1 });
+      }
+      await apart(page);
+      await row.click();
+      await expect(
+        picking.getByRole("button", { name: "Add ~/blog", exact: true }),
+      ).toBeEnabled();
+    });
+  });
+
 for (const size of sizes) {
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
@@ -302,7 +353,7 @@ for (const size of sizes) {
       await add(page, sheet, "~/.ssh", true);
       await expect(mounts(sheet).nth(1)).toContainText("Has login keys");
       await expect(short).toHaveText(
-        "Agents in this box can read everything in these folders, keys too, and change the read-write ones, also scripts that you run on Host later.",
+        "Agents in this box can read everything in these folders, keys too, and change or delete files in the read-write ones, also scripts that you run on Host later.",
       );
       await sheet.getByLabel("Access to ~/.ssh").selectOption("Read-only");
       await expect(short).toHaveText(brief);

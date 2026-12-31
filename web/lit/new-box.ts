@@ -199,7 +199,7 @@ export class HubNewBox extends SheetElement {
               class="btn btn-primary box-sheet-act"
               type="submit"
               data-once
-              ?disabled=${!m.online || waiting || long || !label.trim() || !picked.length}
+              ?disabled=${!m.online || fixed || long || !label.trim() || !picked.length}
             >
               ${waiting && m.online ? html`<span class="spinner"></span>Creating…` : "Create box"}
             </button>

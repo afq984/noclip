@@ -137,7 +137,7 @@ const readsAll =
   "Agents in this box can read everything in these folders, keys too";
 const briefly = (write: boolean) =>
   write
-    ? `${readsAll}, and change the read-write ones, also scripts that you run on Host later.`
+    ? `${readsAll}, and change or delete files in the read-write ones, also scripts that you run on Host later.`
     : `${readsAll}.`;
 /** What the picker says of the folder that's about to be added. */
 const oneReads =
@@ -296,6 +296,11 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
   private tried: string | undefined;
   protected createRenderRoot() {
     return this;
+  }
+  /** It takes the place of what was in its sheet, which may have been scrolled down. */
+  protected firstUpdated() {
+    const sheet = this.closest(".sheet");
+    if (sheet) sheet.scrollTop = 0;
   }
   /** Closes a field of the list, and reports whether there was one. */
   closeField() {
