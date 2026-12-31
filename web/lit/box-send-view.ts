@@ -148,7 +148,8 @@ function progress(model: HubStore, m: BoxMessage) {
       !endedAsking(a!)
     )
       return "Sending…";
-    if (clears(m.text) && command && !command.own) return `◷ ${clearsAfter}`;
+    if (clears(m.text) && command && !command.own)
+      return "◷ Waiting · clears after this turn";
     return `◷ ${waiting(model, a, m.rid)}`;
   }
   if (s.state !== "done")
@@ -156,24 +157,20 @@ function progress(model: HubStore, m: BoxMessage) {
   // An acknowledged message can still be dropped on Stop.
   if (s.receipt?.includes("started"))
     return `✓ Taken by the agent ${time(s.at)}`;
-  // The harness holds it, for a turn that runs: it goes in where one that the hub holds would.
+  // The harness holds it. Only a turn that was open at the tap, and still is, is known not to be
+  // the message's own: then it goes in where one that the hub holds would. A command that gets a
+  // turn of its own is sent only when none is open, so of one this never holds.
   const a = model.agent;
   // Of a harness that takes none during a turn nothing is claimed.
   if (!(
-    a?.turn &&
+    m.turn &&
+    a?.turn === m.turn &&
     a.driver?.state === "live" &&
     reportOf(model, a.kind)?.midTurn
   ))
     return "◷ Waiting";
-  const command = commandOf(m.text, model.commands.taken(model, a));
-  if (clears(m.text) && command && !command.own) return `◷ ${clearsAfter}`;
-  // A command that gets a turn of its own isn't taken up during another.
-  return command?.alone
-    ? "◷ Waiting · goes in after this turn"
-    : `◷ ${waiting(model, a, m.rid)}`;
+  return `◷ ${waiting(model, a, m.rid)}`;
 }
-
-const clearsAfter = "Waiting · clears after this turn";
 
 /** The user's messages to the box agent on screen that its conversation doesn't show yet, or
  * that need a word. Only this device's own: nobody else's ever stands here. */

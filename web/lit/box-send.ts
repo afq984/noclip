@@ -36,6 +36,8 @@ export type BoxMessage = {
   run: string;
   /** The agent's completionSeq at the tap, which tells the hub what question it can answer. */
   seen?: number;
+  /** The turn that was open at the tap. */
+  turn?: string;
   text: string;
   /** The pictures and files the hub keeps for this message. */
   files?: SentFile[];
@@ -422,6 +424,7 @@ export class BoxSends {
         agent: a.box!.agent,
         run: a.driver?.run ?? "",
         seen: a.completionSeq,
+        ...(a.turn ? { turn: a.turn } : {}),
         ...(a.driver?.resume
           ? { resumes: anyway ? { anyway: true } : {} }
           : {}),
