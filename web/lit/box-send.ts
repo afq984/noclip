@@ -741,12 +741,8 @@ export class BoxSends {
   /** A new message with the same text, aimed at the run the agent has now. */
   async again(model: HubStore, m: BoxMessage, anyway?: boolean) {
     const a = model.agent;
-    if (
-      !this.find(m.rid) ||
-      !a?.box ||
-      !this.of(a).some((x) => x.rid === m.rid)
-    )
-      return;
+    // A newer receipt while confirming invalidates the offer the user saw.
+    if (!a?.box || !this.of(a).includes(m)) return;
     this.drop(m.rid);
     model.storage.tellRemoved([m.rid]);
     await this.press(

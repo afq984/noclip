@@ -595,7 +595,11 @@ test("a message the agent started on waits for the conversation to show it, but 
   await app.model.compose("One.");
   await settle();
   // The conversation doesn't show it yet, as on a slow link.
+  const before = app.model.boxSends.all[0]!;
   startedOn(app, "not-shown");
+  // A confirmation from before the receipt must not send a second copy.
+  await app.model.boxSends.again(app.model, before);
+  assert.equal(app.model.boxSends.all[0]!.rid, before.rid);
   t.mock.timers.tick(9_999);
   assert.equal(app.model.boxSends.all.length, 1);
   // A later run of the app waits again, and lets it go.

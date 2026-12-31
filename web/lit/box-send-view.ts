@@ -25,7 +25,11 @@ const twice = "Sending it again could deliver it twice.";
  * the agent merely ended or was stopped. */
 type Trouble = { why: string; risky?: boolean; fault?: boolean };
 
-export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
+export function trouble(
+  model: HubStore,
+  m: BoxMessage,
+  events = model.page?.events ?? [],
+): Trouble | undefined {
   if (m.notResumed) return { why: m.notResumed.text, fault: true };
   if (m.elsewhere)
     return m.posted
@@ -86,7 +90,8 @@ export function trouble(model: HubStore, m: BoxMessage): Trouble | undefined {
       s.reason === "run_changed";
     return own && ended ? { why: "Not sent" } : { why, risky, fault: !ended };
   }
-  return runOver(model.agent, m)
+  // Stop can reach us before the started receipt for a message already on screen.
+  return runOver(model.agent, m) && !shows(events, m)
     ? {
         why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
         risky: true,
@@ -160,7 +165,7 @@ export function boxPending(
   m: BoxMessage,
   events: TranscriptEvent[],
 ) {
-  const wrong = trouble(model, m);
+  const wrong = trouble(model, m, events);
   const echo = m.state?.promptUid,
     message = `send:${m.rid}`;
   if (echo) carryOpen(model, message, (e) => e.uid === echo);
@@ -227,7 +232,10 @@ export function boxPending(
                       @click=${() => {
                         if (
                           !wrong.risky ||
-                          window.confirm("It may already be there. Send again?")
+                          (window.confirm(
+                            "It may already be there. Send again?",
+                          ) &&
+                            trouble(model, m))
                         )
                           void sends.again(model, m, m.notResumed?.anyway);
                       }}

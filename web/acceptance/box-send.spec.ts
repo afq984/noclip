@@ -204,15 +204,61 @@ test("a starting agent's message is held until the agent is ready, and can be ca
   await expect(field(page)).toHaveValue("When you're up.");
 });
 
-test("a message never started on is shown again once the run ends", async ({
+// The receipts come before the transcript catches up.
+const receipt = (page: Page, last: "acknowledged" | "started" | "discarded") =>
+  page.evaluate((last) => {
+    const model = document.querySelector("hub-transcript")!.model;
+    const { rid, state } = model.boxSends.all[0]!;
+    model.boxSends.receive(model, {
+      t: "box.send.state",
+      rid,
+      version: (state?.version ?? 0) + 1,
+      at: Date.now(),
+      state: "done",
+      outcome: "delivered",
+      promptUid: state?.promptUid ?? "not-shown",
+      receipt: last === "acknowledged" ? [last] : ["acknowledged", last],
+    });
+  }, last);
+async function stopped(page: Page) {
+  await page.evaluate(() =>
+    window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+      status: "unknown",
+      driver: {
+        run: "j-scenario",
+        state: "stopped",
+        userStopped: true,
+        resume: true,
+      },
+    }),
+  );
+  await page.waitForFunction(
+    () =>
+      document.querySelector("hub-transcript")!.model.agent?.driver
+        ?.userStopped,
+  );
+}
+test("Stop before the started receipt never offers a message already in the conversation again", async ({
   page,
 }) => {
   await open(page, "background");
-  // The harness takes it and doesn't say it started on it.
   await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
-  await send(page, "After this, the index.");
-  await expect(said(page)).toHaveText(["After this, the index."]);
+  await send(page, "Only once.");
+  await expect(said(page)).toHaveText(["Only once."]);
+  await stopped(page);
   await expect(pending(page)).toHaveCount(0);
+  await receipt(page, "started");
+  await expect(said(page)).toHaveText(["Only once."]);
+  await expect(pending(page)).toHaveCount(0);
+});
+
+test("an acknowledged message missing from the conversation is shown once the run ends", async ({
+  page,
+}) => {
+  await open(page, "working");
+  await send(page, "After this, the index.");
+  await expect.poll(() => sends(page)).toBe(1);
+  await receipt(page, "acknowledged");
   await page.evaluate(() => {
     const [a] = window
       .__mockHub!.inspect()
@@ -268,44 +314,13 @@ for (const started of [false, true])
     await open(page, "working");
     await send(page, "After this, the index.");
     await expect.poll(() => sends(page)).toBe(1);
-    // The receipts come before the transcript catches up.
-    const receipt = (last: "acknowledged" | "started" | "discarded") =>
-      page.evaluate((last) => {
-        const model = document.querySelector("hub-transcript")!.model;
-        const { rid, state } = model.boxSends.all[0]!;
-        model.boxSends.receive(model, {
-          t: "box.send.state",
-          rid,
-          version: (state?.version ?? 0) + 1,
-          at: Date.now(),
-          state: "done",
-          outcome: "delivered",
-          promptUid: "not-shown",
-          receipt: last === "acknowledged" ? [last] : ["acknowledged", last],
-        });
-      }, last);
-    await receipt("acknowledged");
+    await receipt(page, "acknowledged");
     await expect(pending(page).locator(".msg-meta")).toHaveText("Waiting");
     if (started) {
-      await receipt("started");
+      await receipt(page, "started");
       await expect(pending(page)).toContainText("Taken by the agent");
-    } else await receipt("discarded");
-    await page.evaluate(() =>
-      window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
-        status: "unknown",
-        driver: {
-          run: "j-scenario",
-          state: "stopped",
-          userStopped: true,
-          resume: true,
-        },
-      }),
-    );
-    await page.waitForFunction(
-      () =>
-        document.querySelector("hub-transcript")!.model.agent?.driver
-          ?.userStopped,
-    );
+    } else await receipt(page, "discarded");
+    await stopped(page);
     await expect(pending(page)).toContainText(
       started ? "Taken by the agent" : "Not sent",
     );
