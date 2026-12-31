@@ -1359,9 +1359,15 @@ test("a Stop says what would end, of the agents that still run", () => {
   const agent = (status: Agent["status"], state = "live") =>
     ({ status, driver: { state, run: "j" } }) as Agent;
   const ended = agent("done", "stopped");
+  const busy = { ...agent("idle"), kind: "codex", background: { commands: 2 } };
+  assert.equal(
+    stopWarning(box, [busy], true),
+    "1 agent is running, 1 with unfinished work. It will be stopped.",
+  );
   for (const [agents, says] of [
     [[ended], "No agents running. Files stay."],
     [[agent("idle"), ended], "1 agent running. Files stay."],
+    [[busy], "1 agent with unfinished work. It may be lost; files stay."],
     [
       [agent("working"), agent("blocked"), agent("idle")],
       "3 agents running, 2 with unfinished work. It may be lost; files stay.",

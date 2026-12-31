@@ -396,7 +396,8 @@ export function stopWarning(box: Box, agents: Agent[], deleting = false) {
   const unfinished = runs.filter(
     (a) =>
       ["working", "blocked", "unknown"].includes(a.status) ||
-      a.background?.agents,
+      a.background?.agents ||
+      a.background?.commands,
   ).length;
   if (deleting) {
     if (
