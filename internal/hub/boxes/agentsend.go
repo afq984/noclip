@@ -220,7 +220,7 @@ func (m *Manager) saveAgentSend(ctx context.Context, q AgentRequest, rid, sum st
 			return err
 		}
 		if waiting >= agentQueue {
-			if ok, err := awaits(ctx, c, k, msg.Device); err != nil {
+			if ok, err := awaits(ctx, c, k, msg.Device, nil); err != nil {
 				return err
 			} else if !ok {
 				return ErrQueueFull

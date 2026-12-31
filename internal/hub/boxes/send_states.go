@@ -57,6 +57,7 @@ type Send struct {
 	Approve bool
 	Blocks  json.RawMessage
 	HeldMS  int64
+	Seen    *int64
 	// Comments is payload.comments as posted.
 	Comments json.RawMessage
 	// Resume runs agent.resume, for a message that asks for one: nil if it
@@ -69,7 +70,7 @@ type Send struct {
 // reads then. text and perAgent are welcome.limits. SendCode explains an error.
 func (m *Manager) Send(ctx context.Context, q Send, text, perAgent int) (SendState, error) {
 	s := boxSend{Device: q.Device, RID: q.RID, Box: q.Box, Agent: q.Agent, Kind: q.Kind, Run: q.Run, Turn: q.Turn,
-		Question: q.Question, Text: q.Text, Answers: q.Answers, Approve: q.Approve, HeldMS: q.HeldMS}
+		Question: q.Question, Text: q.Text, Answers: q.Answers, Approve: q.Approve, HeldMS: q.HeldMS, Seen: q.Seen}
 	if q.Blocks != nil {
 		s.Blocks = []promptBlock{{Kind: "blocks", Data: q.Blocks}}
 	}

@@ -36,6 +36,7 @@ type boxSend struct {
 	Blocks   []promptBlock
 	Comments []transcript.Comment
 	HeldMS   int64  // since the tap, new on each post
+	Seen     *int64 // how many turns of the agent's had ended at the tap, as the app saw it
 	sum      string // what an agent's repeat is compared by
 	fault    string // why it is refused, found before a resume
 }
@@ -71,7 +72,7 @@ func clean(text string) bool { return utf8.ValidString(text) && !strings.Contain
 // Text carries no control character but newline and tab (api.md §2.9).
 func control(c rune) bool { return c == 127 || c < 32 && c != '\n' && c != '\t' }
 
-// A retry is the same message if this is the same. HeldMS stays out. Each
+// A retry is the same message if this is the same. HeldMS and Seen stay out. Each
 // field is framed by its length.
 func (s boxSend) digest() []byte {
 	if s.sum != "" {
@@ -214,6 +215,11 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 			digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(s.Text)}})}
 		if err := insertRequest(ctx, c, &w); err != nil {
 			return out, err
+		}
+		if s.Seen != nil {
+			if err := unseen(ctx, c, w, *s.Seen); err != nil {
+				return out, err
+			}
 		}
 		if model := namedModel(s.Text); model != "" && line.LineVersion == claude.LineVersion {
 			if err := choose(ctx, c, w, "model", model); err != nil {
@@ -470,7 +476,7 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 				return err
 			}
 			if n >= limits.PerAgent {
-				if ok, err := awaits(ctx, c, k, s.Device); err != nil {
+				if ok, err := awaits(ctx, c, k, s.Device, s.Seen); err != nil {
 					return err
 				} else if !ok {
 					return sendError("queue_full")

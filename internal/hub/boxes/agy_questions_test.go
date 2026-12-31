@@ -5,9 +5,11 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -177,6 +179,40 @@ func TestAgyQuestionLive(t *testing.T) {
 	status("idle")
 }
 
+// What the user wrote before the app had the question isn't the answer, when it comes after the
+// question too. It takes no place behind a full queue, and goes in once a turn ends without one.
+func TestAgyQuestionUnseen(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1, "question", "wait-prompt")
+	f.ready(t, id, a.Agent)
+	f.sendsAgy(t, a, "One.")
+	until(t, "the prompt", func() bool { return len(agyHeard(t, dir)) == 1 })
+	before, err := readAgent(t.Context(), f.db, id, a.Agent)
+	check(t, err)
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
+	var asked hub.Agent
+	until(t, "the question", func() bool {
+		asked, err = readAgent(t.Context(), f.db, id, a.Agent)
+		check(t, err)
+		return asked.Status == "blocked"
+	})
+	send := func(text string, seen int64, room int) error {
+		_, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Run: a.Run, Kind: "text", Text: text, Seen: &seen}, 1<<10, room)
+		return err
+	}
+	check(t, send("Late.", before.CompletionSeq, 1))
+	if err := send("Later.", before.CompletionSeq, 1); err != sendError("queue_full") {
+		t.Error("a second that didn't see it:", err)
+	}
+	time.Sleep(time.Second) // long enough for the first to go, if it could
+	check(t, send("Blue.", asked.CompletionSeq, 1))
+	until(t, "the message that waited", func() bool { return len(agyHeard(t, dir)) == 3 })
+	if got := agyHeard(t, dir); !slices.Equal(got, []string{"One.", "Blue.", "Late."}) {
+		t.Errorf("heard %q", got)
+	}
+}
+
 // A version that hides Antigravity can run in between, as after an update and a way back: it reads
 // on and sends nothing, and the next one goes on where the first left off.
 func TestAgyQuestionHiddenBetween(t *testing.T) {
@@ -240,7 +276,7 @@ func TestAgyQuestionRoom(t *testing.T) {
 	room := func(source string) (ok bool) {
 		t.Helper()
 		check(t, p.db.Tx(t.Context(), func(c *sql.Conn) (err error) {
-			ok, err = awaits(t.Context(), c, p.k, source)
+			ok, err = awaits(t.Context(), c, p.k, source, nil)
 			return err
 		}))
 		return ok

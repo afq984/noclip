@@ -657,7 +657,9 @@ says. It stands at the end of the conversation with its choices, which are to be
 and "Your next message answers this." (of several, "these"). The empty field reads "Answer the
 question…", and with something in it the line under it says "Answers the question", or of a command
 "noclip can't run Antigravity's commands yet. This answers the question." All of it goes once the
-question is answered, on any device, or the agent is stopped; what's typed stays. The row then folds
+question is answered, on any device, or the agent is stopped; what's typed stays. A message written
+before the question was on screen, as one held offline, isn't the answer: it says "Waiting · goes in
+once the question is answered", and Cancel puts its words back into the field. The row then folds
 like any other question's, with the answer under it. In the list the question's words stand where a
 card's would.
 
