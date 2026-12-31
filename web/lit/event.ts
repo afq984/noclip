@@ -706,7 +706,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
       <div class="refused">
         ${questions.map(
           (q) =>
-            html`<p>${q.question}</p>
+            html`${asWritten(q.question)}
               <ul class="question-options">
                 ${q.options?.map(
                   (o) => html`<li><b>${o.label}</b> ${o.description}</li>`,
