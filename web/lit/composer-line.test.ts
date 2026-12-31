@@ -48,10 +48,10 @@ const line = (on: Box, a: Agent, more: Parameters<typeof model>[1] = {}) => {
 };
 const ended = { state: "stopped", resume: true } as const;
 /** What the line says of an agent with nothing typed. */
-const said = (on: Box, a: Agent, sendLabel = "Send") => {
+const said = (on: Box, a: Agent, sendLabel = "Send", draft = "") => {
   const m = {
     ...model(on),
-    draft: "",
+    draft,
     key: "k",
     sendLabel,
     commands: { taken: () => [] },
@@ -377,4 +377,21 @@ test("what can't run as a command is said, unless it answers a question", () => 
   assert.equal(hint("/compact").hint, after);
   assert.equal(hint("Go on", { turnAlone: true }).hint, after);
   assert.equal(hint("Go on", {}, {}, true).hint, after);
+});
+
+test("a question that ended the turn is said to be answered by any message", () => {
+  const says = (draft: string, a: Partial<Agent> = {}) =>
+    said(
+      host,
+      { ...agent(host, { state: "live" }), status: "blocked", ...a },
+      "Send",
+      draft,
+    );
+  assert.equal(says(""), "");
+  assert.equal(says("What did you ask?"), "Answers the question");
+  assert.match(says("/clear"), / yet\. This answers the question\.$/);
+  assert.match(
+    says("/clear", { status: "idle" }),
+    / yet\. This goes as a message\.$/,
+  );
 });

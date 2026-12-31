@@ -126,7 +126,12 @@ import { isBoxTarget } from "../shared/box-address.ts";
 import "./age.ts";
 import "./keyboard.ts";
 import { atDesk, cameByItself, enterToSend } from "./enter.ts";
-import { lostOutcome, lostTrack, stoppedMidway } from "./driver-word.ts";
+import {
+  endedAsking,
+  lostOutcome,
+  lostTrack,
+  stoppedMidway,
+} from "./driver-word.ts";
 import "./quote-button.ts";
 import "./change-view.ts";
 import "./changes-sheet.ts";
@@ -1111,7 +1116,7 @@ export class HubApp extends SignalWatcher(LitElement) {
             id="message-input"
             data-testid="composer-input"
             .value=${m.draft}
-            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : "Message the agent…"}
+            placeholder=${planOpen && mode === "answer" ? "Ask for changes…" : endedAsking(a) ? "Answer the question…" : "Message the agent…"}
             rows="1"
             enterkeyhint="enter"
             aria-autocomplete=${a.box ? "list" : "none"}

@@ -143,7 +143,7 @@ export function sendHint(
     slashWord(model.draft)
   )
     return {
-      hint: `noclip can't run ${a.harnessName ?? "the agent"}'s commands yet. This goes as a message.`,
+      hint: `noclip can't run ${a.harnessName ?? "the agent"}'s commands yet. This ${endedAsking(a) ? "answers the question" : "goes as a message"}.`,
       whole: true,
     };
   return {
@@ -182,7 +182,7 @@ function howItGoes(
   const follows = commandHint(model.draft, list);
   if (follows) return follows;
   if (model.sendLabel !== "Queue")
-    return endedAsking(a) && model.draft ? "Answers the question" : "";
+    return endedAsking(a) && written ? "Answers the question" : "";
   // A box agent takes a message at the earliest point its harness allows without interrupting;
   // noclip holds it until then. For some that's the end of the turn.
   return a.driver?.state === "starting" || a.driver?.state === "initializing"

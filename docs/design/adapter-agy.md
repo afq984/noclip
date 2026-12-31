@@ -62,6 +62,10 @@ would have asked whether to trust the folder (**measured**). There is no setting
 agent in a folder is to trust what is in it. New agent says so while Antigravity is picked for the host
 (`folderPrograms` in [api.md](api.md)). It says the same of Claude Code and [Codex](adapter-codex.md).
 
+**When it asks.** `ask_question` ends the turn, and the next prompt is the answer, whatever it says. The question and its
+choices are in the protocol and in the conversation's file before the answer (**measured** with 1.6.4 and 1.6.6), and
+the page has them from the file, also after a restart of the hub ([ux.md](ux.md), 5.1).
+
 **When the model can't answer.** With an error that may pass, as a used-up quota (429) or an overloaded provider (503),
 Antigravity asks again up to eight times, which takes about two and a half minutes. The page shows each error as it
 comes, and Interrupt works meanwhile. With others, as a login that is refused, the turn ends at once (**measured**).

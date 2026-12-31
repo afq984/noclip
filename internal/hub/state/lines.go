@@ -74,7 +74,7 @@ func (r *Registry) Recalled(box, agent, run, step, reply string, at int64, asked
 	old := a
 	r.date(k, &a)
 	r.lines.settle(k, a)
-	a.Line2 = r.lines.line(k, a.Status)
+	a.Line2 = r.lines.line(k, a)
 	if !reflect.DeepEqual(old, a) {
 		r.agents[k] = a
 		r.publish(Delta{Upsert: []hub.Agent{a}})
@@ -103,7 +103,7 @@ func (r *Registry) date(k string, a *hub.Agent) {
 	switch {
 	case a.Since != 0:
 		return
-	case !working(a.Status):
+	case resting(*a):
 		a.Since = was.at
 	case a.Status == "blocked" && len(a.Questions) > 0:
 		a.Since = a.Questions[0].Since
@@ -170,16 +170,16 @@ func shownLine(text string) string {
 	return line
 }
 
-// line is the line2 of the agent at k with status, or nil for none.
-func (l *lines) line(k, status string) json.RawMessage {
+// line is the line2 of the agent a at k, or nil for none.
+func (l *lines) line(k string, a hub.Agent) json.RawMessage {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	a := l.of[k]
-	text, src := a.reply, "reply"
-	if working(status) {
-		if a.step != "" {
-			text, src = a.step, "step"
-		} else if a.ended {
+	is := l.of[k]
+	text, src := is.reply, "reply"
+	if !resting(a) {
+		if is.step != "" {
+			text, src = is.step, "step"
+		} else if is.ended {
 			return nil
 		}
 	}
@@ -190,11 +190,15 @@ func (l *lines) line(k, status string) json.RawMessage {
 	return out
 }
 
-func working(status string) bool { return status == "working" || status == "blocked" }
+// resting says that no turn of a's is open. It can wait even so: for the answer to the question that
+// its last turn ended with.
+func resting(a hub.Agent) bool {
+	return a.Status != "working" && (a.Status != "blocked" || a.Turn == "" && len(a.Questions) == 0)
+}
 
 // settle ends k's turn if, as its records have it, that is over.
 func (l *lines) settle(k string, a hub.Agent) {
-	if !working(a.Status) || a.Driver != nil && a.Driver.Run != l.run(k) {
+	if resting(a) || a.Driver != nil && a.Driver.Run != l.run(k) {
 		l.stop(k)
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -255,7 +259,7 @@ func (r *Registry) sendLines() {
 		if !ok {
 			continue // not listed yet: it gets its line when it is
 		}
-		line := r.lines.line(k, a.Status)
+		line := r.lines.line(k, a)
 		if string(line) == string(a.Line2) {
 			continue
 		}

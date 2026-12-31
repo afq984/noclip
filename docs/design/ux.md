@@ -652,6 +652,15 @@ The field answers too. Written into an empty field, it replies to the whole card
 question, instead of the options"). Text that was there when the question came is a message, which
 waits ("Goes in once the question is answered").
 
+A question that ended the turn has no card (Antigravity's): the next message answers it, whatever it
+says. It stands at the end of the conversation with its choices, which are to be read and not pressed,
+and "Your next message answers this." (of several, "these"). The empty field reads "Answer the
+question…", and with something in it the line under it says "Answers the question", or of a command
+"noclip can't run Antigravity's commands yet. This answers the question." All of it goes once the
+question is answered, on any device, or the agent is stopped; what's typed stays. The row then folds
+like any other question's, with the answer under it. In the list the question's words stand where a
+card's would.
+
 What became of an answer is said where the card was: "You chose ‹label›", "You typed an answer",
 "Can't tell if your answer counted.", "The question is gone, so your answer wasn't used.", "Already
 answered from ‹device›" or "Already answered on another device.", "The agent ended, so your answer

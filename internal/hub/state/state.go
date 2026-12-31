@@ -212,7 +212,7 @@ func (r *Registry) Box(b hub.Box) {
 		r.lines.stop(k) // what it does from here on isn't read
 		if !a.Stale {
 			a.Stale, a.AsOf = true, time.Now().UnixMilli() // the last contact
-			a.Line2 = r.lines.line(k, a.Status)
+			a.Line2 = r.lines.line(k, a)
 			r.agents[k] = a
 			d.Upsert = append(d.Upsert, a)
 		}
@@ -256,7 +256,7 @@ func (r *Registry) boxAgents(box string, agents []hub.Agent, d Delta) {
 			r.lines.forget(k) // it's of the conversation before
 		}
 		if a.Line2 = old.Line2; !ok || !reflect.DeepEqual(old, a) {
-			a.Line2 = r.lines.line(k, a.Status)
+			a.Line2 = r.lines.line(k, a)
 			r.agents[key(m, a.Term)] = a
 			d.Upsert = append(d.Upsert, a)
 		}

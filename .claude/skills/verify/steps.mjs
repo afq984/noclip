@@ -227,7 +227,7 @@ export const steps = [
     await until("no turn after the Interrupt", inOrder("Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
     if (/turn_aborted|AGENTS\.md|for every project/.test(await words())) throw Error(`what Codex tells the model is on the page: ${await words()}`);
   }]] : []),
-  ...(process.env.NOCLIP_AGY ? [["an Antigravity agent starts another, asks, is answered and interrupted, and goes on", async ({ page, url }) => {
+  ...(process.env.NOCLIP_AGY ? [["an Antigravity agent starts another, asks, is answered and interrupted, and goes on", async ({ page, url, out }) => {
     const words = () => transcript(page).innerText();
     const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
     const say = async (text) => { await composer(page).fill(text); await page.getByTestId("composer-send").last().click(); };
@@ -236,10 +236,23 @@ export const steps = [
     await startAgent(page, url, `Ask it ${call("run_command", { CommandLine: start, WaitMsBeforeAsync: 20_000, toolSummary: "Ask it" })}`, "Antigravity");
     await until("the Antigravity agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "Command", "Done: ", "fox\nfinished", "Say fox."), 60_000);
     await say(`Ask me ${call("ask_question", { questions: [{ question: "Which color?", options: ["Blue", "Green"] }] })}`);
+    // Its words are in the message above too, so only its own row counts, and only the agent's in the list.
+    const asks = () => until("the question can't be read before the answer", async () => {
+      const row = await page.getByTestId("question-row").last().innerText({ timeout: 1000 }).catch(() => "");
+      return ["Which color?", "Blue", "Green", "Your next message answers this."].every((part) => row.includes(part)) && page.getByText("Has a question").count();
+    }, 30_000);
+    await asks();
+    await page.screenshot({ path: path.join(out, "next-message-answers.png") });
+    await page.reload();
+    await asks();
+    const agent = page.url();
+    await page.goto(`${url}/`);
+    await until("the list doesn't have the question", () => page.getByTestId("agent-row").filter({ hasText: "Has a question" }).filter({ hasText: "Which color?" }).count());
+    await page.goto(agent);
+    await asks();
     // What was sent before the agent waits for the answer isn't one.
-    await until("the question isn't there", async () => await inOrder("Ask me", "Which color?", "Blue")() && page.getByText("Has a question").count(), 30_000);
     await say("Green, please.");
-    await until("the answer didn't reach it", inOrder("Which color?", "Done: A1: Green, please."), 30_000);
+    await until("the answer didn't reach it", inOrder("Which color?", "Green, please.", "Done: ", "A1: Green, please."), 30_000);
     await say("Interrupt me. @slow 60");
     await until("no answer to interrupt", inOrder("Interrupt me.", "word0"), 30_000);
     // Just after Send, a press in the same place doesn't count as Stop.
@@ -252,7 +265,7 @@ export const steps = [
     await send(page, "Say shrew.");
     await page.reload();
     await until("after a reload the conversation isn't as it was", inOrder("Ask it", "Command", "fox\nfinished", "Say fox.", "Ask me", "Which color?",
-      "Done: A1: Green, please.", "Interrupt me.", "Interrupted", "Break off.", "Stopped by an error", "Say shrew.", "Done: Say shrew."));
+      "Done: ", "A1: Green, please.", "Interrupt me.", "Interrupted", "Break off.", "Stopped by an error", "Say shrew.", "Done: Say shrew."));
     const shown = (await words()).split("\n").filter(Boolean);
     const odd = shown.findIndex((line) => /unknown|USER_REQUEST|Started by/.test(line));
     if (odd >= 0) throw Error(`something of its file isn't understood: ${JSON.stringify(shown.slice(Math.max(0, odd - 1), odd + 2))}`);

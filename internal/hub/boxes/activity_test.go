@@ -110,4 +110,9 @@ func TestAgyActivity(t *testing.T) {
 	if want := (claude.Activity{Step: "make", Reply: "I'll look."}); what != want || when != 1798000002000 {
 		t.Error("recalled", what, when)
 	}
+	const asked = `{"questions":[{"question":"Which color?","options":["Blue","Green"]}]}`
+	file.put(3, 132, 9, at(3)+proto(4, proto(1, "q")+proto(2, "ask_question")+proto(3, asked)), proto(140, ""))
+	if what, when = f.recalled(t); what.Reply != "Which color?" || when != 1798000003000 {
+		t.Error("recalled of a question", what, when)
+	}
 }
