@@ -315,7 +315,13 @@ for (const started of [false, true])
     await send(page, "After this, the index.");
     await expect.poll(() => sends(page)).toBe(1);
     await receipt(page, "acknowledged");
-    await expect(pending(page).locator(".msg-meta")).toHaveText("Waiting");
+    // The harness holds it: it says when it goes in, and there's nothing to take back.
+    await expect(pending(page).locator(".msg-meta")).toHaveText(
+      "Waiting · goes in at a safe point",
+    );
+    await expect(
+      pending(page).getByRole("button", { name: "Cancel" }),
+    ).toHaveCount(0);
     if (started) {
       await receipt(page, "started");
       await expect(pending(page)).toContainText("Taken by the agent");
