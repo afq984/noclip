@@ -1494,7 +1494,7 @@ test("New box makes a box, closes its sheet and starts the box", async ({
     "A box is a separate place on the hub's computer where agents work.",
   );
   await expect(dialog).toContainText(
-    "Your Claude Code login is copied in. Your agents on Host may get logged out.",
+    "Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged out.",
   );
   await expect(dialog).toContainText("A box can't be deleted yet.");
   await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(1);

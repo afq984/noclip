@@ -27,11 +27,12 @@ const loggedOut = (others: boolean) => `Your agents on Host${others ? " and in o
 /** What the app says before it asks the hub to create, change or stop a box. */
 export const boxWarnings = {
   choose: (others: boolean) => `Choose the logins to copy. ${loggedOut(others)}`,
-  /** `others`: there are boxes beside the one that gets the logins. */
+  /** `others`: there are boxes beside the one that gets the logins. The app can't know before
+   * the copy whether Host has a login, so it claims none. */
   create: (names: string[], others: boolean) =>
-    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is" : "logins are"} copied in. ${loggedOut(others)}`,
+    `Your ${new Intl.ListFormat("en").format(names)} ${names.length === 1 ? "login is copied in, if Host has one" : "logins are copied in, where Host has them"}. ${loggedOut(others)}`,
   add: (name: string, others: boolean) =>
-    `The box has it from its next start. Your ${name} login is copied in then. ${loggedOut(others)}`,
+    `The box has it from its next start. Your ${name} login is copied in then, if Host has one. ${loggedOut(others)}`,
   stop: "Unfinished work may be lost; files stay.",
 };
 /** What a check found. The box's status doesn't change with it. */

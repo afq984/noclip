@@ -648,7 +648,7 @@ export class HubBoxSheet extends SheetElement {
           ${m.boxes.some((b) => b !== box && b.label === box.label) ? html`<p>${names ? "Its agents: " + names : "It has no agents."}</p>` : nothing}
           ${warning ? html`<p>${warning}</p>` : nothing}
           <p>
-            Its files, its agents and their conversations are deleted, and the
+            Its files, its agents and their conversations are deleted, and any
             logins copied into it. They can't be brought back.
           </p>
           ${agents.some((a) => messagesWait(m, a)) ? html`<p>Messages that haven't gone in are deleted too.</p>` : nothing}
