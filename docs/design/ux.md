@@ -131,11 +131,13 @@ appear even without a conversation. A row from a stopped box says so with the bo
 The hub combines them as in [api.md](api.md) §2.3.
 
 **Layout.** The page starts at the top, as wide as a phone or as a conversation. A row is the Agents
-list's row: the name, then folder and age, and "Live" where it is. A folder too long for the row
-loses its start, so that its own name stays. A box is named before the folder; this computer's
-conversations aren't, whether from a terminal or a host agent. Where one of those needs a name, as
-in the header of an old conversation, it's "Terminal" or "Host". A box or Host agent's row opens the
-agent while listed. A conversation from a file opens read-only.
+list's row: the name, then place, folder and age, and "Live" where it is. A folder too long for the
+row loses its start, so that its own name stays. Every row begins with its place, a box by its name
+and this computer as "Host", whether the conversation is from a terminal or a host agent: "Host ·
+~/work · 2m". At desk width the program follows the place, as in a conversation's header: "Box work
+(Stopped) · Codex · ~/shop · 1d". There are no icons or headings for days: the rows are in the order
+of their times. The header of an old terminal conversation says "Terminal". A box or Host agent's
+row opens the agent while listed. A conversation from a file opens read-only.
 
 **States.** Loading: skeletons, or the last list cached in IndexedDB. Offline: cached list plus
 "Search needs the hub". Empty: "No conversations yet. They appear once the hub has seen an agent.";

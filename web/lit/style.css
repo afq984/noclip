@@ -3918,6 +3918,16 @@ p {
 .history-folder {
   direction: rtl;
 }
+/* Which program it was: where there's room for it. */
+.history-program {
+  display: none;
+  white-space: pre;
+}
+@media (min-width: 900px) {
+  .history-program {
+    display: inline;
+  }
+}
 /* A list with no agents. */
 .list-none,
 .list-how {

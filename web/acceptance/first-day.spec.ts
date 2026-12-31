@@ -228,9 +228,12 @@ for (const [what, viewport] of [
     await page.goto("/history?mock=1&scenario=box-host");
     const rows = page.locator(".history-row");
     await expect(rows).toHaveCount(2);
-    // This computer isn't named; nothing says an ended one is ended.
+    // Its place, at a desk with the program; nothing says an ended one is ended.
     await expect(rows.first()).toContainText("Fix the sendq retry");
-    await expect(rows.first()).toContainText("~/s · 3d");
+    await expect(rows.first()).toContainText("Host · Claude Code · ~/s · 3d");
+    const program = rows.first().getByText("Claude Code");
+    if (viewport === phone) await expect(program).toBeHidden();
+    else await expect(program).toBeVisible();
     await expect(rows.first()).not.toContainText(/Ended|Live|claude/);
     const title = (await page
       .getByRole("heading", { name: "History" })

@@ -57,16 +57,20 @@ for (const [device, viewport] of [
   test.describe(`on ${device}`, () => {
     test.use({ viewport });
 
-    test("rows that open say nothing of a connection, nor name this computer", async ({
+    test("every row begins with its place, with the program at a desk", async ({
       page,
     }) => {
       await withHistory(page, files());
       await openHistory(page, "claude");
-      await expect(rows(page).first().locator(".history-where")).toHaveText(
-        "~/s",
+      const line = (n: number) => rows(page).nth(n).locator(".history-line");
+      await expect(line(0)).toHaveText("Host · Claude Code · ~/s · 3d");
+      await expect(line(1)).toHaveText(/^Host · Claude Code · ~\s·\s/);
+      const program = line(0).getByText("Claude Code");
+      if (viewport.width >= 900) await expect(program).toBeVisible();
+      else await expect(program).toBeHidden();
+      await expect(page.locator(".history-page")).not.toContainText(
+        /box:|Local/,
       );
-      await expect(rows(page).nth(1)).not.toContainText(/box:|Host|Local/);
-      await expect(page.locator(".history-page")).not.toContainText("Local");
     });
 
     test("an old terminal conversation is only read only", async ({ page }) => {
@@ -276,7 +280,7 @@ test.describe("a box conversation in History on a phone", () => {
         }
         const box = "Box work";
         await expect(past).toContainText(
-          stopped ? "Box work (Stopped) · ~/shop" : "Box work · ~/shop",
+          `${stopped ? "Box work (Stopped)" : "Box work"} · Claude Code · ~/shop`,
         );
         if (stopped) {
           const folder = past.locator(".history-folder");
