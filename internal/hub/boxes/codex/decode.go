@@ -40,6 +40,9 @@ type state struct {
 	Steered string `json:",omitempty"`
 	Heard   string `json:",omitempty"`
 	Ended   string `json:",omitempty"`
+	// Runs is the commands that run. Background is what the app gets of them.
+	Runs       []command   `json:",omitempty"`
+	Background *background `json:"background,omitempty"`
 	// Context is how full the thread's context is, as Codex counted last.
 	Context count `json:"context,omitzero"`
 	// Compacts is the user's /compact that Codex has accepted and not begun. Its answer doesn't
@@ -263,6 +266,9 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 			}
 			_ = json.Unmarshal(p.Turn.Error, &detail)
 			result := object{"status": status, "error": clip(detail.Message)}
+			if n := s.outlast(out, s.Reviews && s.Alone == o.Turn); n > 0 {
+				result["commands"] = n
+			}
 			// Codex's word for a login that can't be renewed any more. A bare 401 can be about
 			// another provider's key, which no copy of the login mends.
 			if status == "failed" && string(detail.CodexErrorInfo) == `"unauthorized"` {
@@ -296,6 +302,7 @@ func (s *state) frame(out *adapter.Output, raw []byte, end int64) bool {
 		}
 		if f.Method == "item/started" || f.Method == "item/completed" {
 			s.hear(f.Params, f.Method == "item/completed")
+			s.ran(out, f.Params, f.Method == "item/completed")
 		}
 		if f.Method == "item/started" {
 			if taken := s.begin(f.Params); taken != "" {

@@ -226,6 +226,12 @@ export const steps = [
     await page.reload();
     await until("no turn after the Interrupt", inOrder("Interrupt me.", "Interrupted", "Say shrew.", "Done: Say shrew."));
     if (/turn_aborted|AGENTS\.md|for every project/.test(await words())) throw Error(`what Codex tells the model is on the page: ${await words()}`);
+    // What a turn leaves running is said until it ends.
+    await composer(page).fill(`Leave it @do ${JSON.stringify([["exec_command", { cmd: "sleep 8", yield_time_ms: 250 }]])}`);
+    await page.getByTestId("composer-send").last().click();
+    const runs = page.locator(".conv-header .counts").getByText("1 command running");
+    await until("the header doesn't have the command that runs on", () => runs.count());
+    await until("the header still has it once it has ended", async () => !(await runs.count()));
   }]] : []),
   ...(process.env.NOCLIP_AGY ? [["an Antigravity agent starts another, asks, is answered and interrupted, and goes on", async ({ page, url, out }) => {
     const words = () => transcript(page).innerText();
