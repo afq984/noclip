@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import type { Cleared, Page } from "../shared/protocol.ts";
-import { beginsCleared } from "./clear.ts";
+import { beginsCleared, earlierPath } from "./clear.ts";
 import type { HubStore } from "./model.ts";
 import { dayOrTime, time } from "./presentation.ts";
 import { openOver } from "./subagent.ts";
@@ -20,7 +20,7 @@ export function clearedLine(model: HubStore, { at, before }: Partial<Cleared>) {
             <button
               type="button"
               class="text-button"
-              @click=${() => openOver(model, `/c/local/${before}`)}
+              @click=${() => openOver(model, earlierPath(model.machine, before))}
             >
               Show earlier conversation
             </button>`

@@ -272,7 +272,7 @@ func TestViewsCodexBegins(t *testing.T) {
 		w.m.convs.said = func(context.Context, viewKey) (codex.Said, error) { return codex.Said{}, nil }
 		w.m.convs.place = func(_, home string) ops.Place { return ops.Host(home) }
 		a := w.agent("b", "x")
-		k := viewKey{"b", "x"}
+		k := viewKey{box: "b", agent: "x"}
 		is := func(got viewRecord) {
 			w.mu.Lock()
 			defer w.mu.Unlock()

@@ -140,7 +140,7 @@ func TestInterrupted(t *testing.T) {
 				t.Fatalf("%q, want %q", said, lines)
 			}
 			page := []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: &transcript.UserMsg{Sends: ids[2:3]}}}}}
-			f.m.markAgents(viewKey{box, a.Agent}, page, map[string]promptRecord{})
+			f.m.markAgents(viewKey{box: box, agent: a.Agent}, page, map[string]promptRecord{})
 			if got := page[0].Events[0].User.Interrupted; got != "user" {
 				t.Fatalf("a reader's message: %q", got)
 			}
@@ -149,7 +149,7 @@ func TestInterrupted(t *testing.T) {
 				`"<command-name>/compact</command-name>\n <command-message>compact</command-message>\n <command-args></command-args>"}}`))
 			check(t, err)
 			command := []conv.Entry{{Events: rows.Parse(row, transcript.Context{})}}
-			f.m.markAgents(viewKey{box, a.Agent}, command, map[string]promptRecord{})
+			f.m.markAgents(viewKey{box: box, agent: a.Agent}, command, map[string]promptRecord{})
 			if u := command[0].Events[0].User; u == nil || u.Source != "command" || u.Interrupted != "user" {
 				t.Fatalf("a command: %+v", u)
 			}

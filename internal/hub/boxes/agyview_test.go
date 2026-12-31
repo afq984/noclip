@@ -377,7 +377,7 @@ func TestAgyRefusedCall(t *testing.T) {
 // itself asks for goes by the wall clock, and is never due here.
 func TestViewsAgy(t *testing.T) {
 	w, home := newWorld(t), t.TempDir()
-	a, k := w.agent("b", "x"), viewKey{"b", "x"}
+	a, k := w.agent("b", "x"), viewKey{box: "b", agent: "x"}
 	w.m.convs.place = func(_, home string) ops.Place { return ops.Host(home) }
 	w.m.convs.links = func(context.Context, viewKey, string) (map[int64]agy.Link, []agy.Sent, error) { return nil, nil, nil }
 	w.m.convs.refused = func(context.Context, viewKey) (map[string]agy.Refused, error) { return nil, nil }

@@ -1,5 +1,5 @@
 import { Signal } from "signal-polyfill";
-import { boxMachine } from "../shared/box-address.ts";
+import { boxMachine, isBoxTarget } from "../shared/box-address.ts";
 import type { HistoryRow, HubMessage } from "../shared/protocol.ts";
 import { notReady } from "./box-asks.ts";
 import { folderTrouble } from "./box-resume.ts";
@@ -76,7 +76,8 @@ export class Continues {
     const reply = await model.askRequest({
       t: "history.query",
       id: model.id(),
-      m,
+      // The hub refuses a box's address here; the rows are matched below.
+      ...(isBoxTarget(m) ? {} : { m }),
       q: key.slice(key.indexOf("/") + 1),
     });
     if (reply?.t !== "history.page") return;

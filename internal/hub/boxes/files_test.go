@@ -176,7 +176,7 @@ func TestSendFiles(t *testing.T) {
 		entries = append(entries, conv.Entry{Events: []transcript.Event{{Kind: "user", User: u}}})
 	}
 	known := map[string]promptRecord{}
-	f.m.markAgents(viewKey{launch.HostID, who.Agent}, entries, known)
+	f.m.markAgents(viewKey{box: launch.HostID, agent: who.Agent}, entries, known)
 	var marked []string
 	for _, e := range entries {
 		for _, event := range e.Events {
@@ -238,7 +238,7 @@ func TestSendFiles(t *testing.T) {
 			_, err = f.db.DB.Exec("ALTER TABLE send_files RENAME TO send_files_away")
 			check(t, err)
 		}
-		f.m.markAgents(viewKey{launch.HostID, who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: u}}}}, records)
+		f.m.markAgents(viewKey{box: launch.HostID, agent: who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: u}}}}, records)
 		three = append(three, u)
 	}
 	if len(three[2].Files) != 2 || three[2].Text != "look at this" || three[2].From != nil {
@@ -251,7 +251,7 @@ func TestSendFiles(t *testing.T) {
 
 	// The files still can't be read: what was known of them stays.
 	again := f.shown(t, who)
-	f.m.markAgents(viewKey{launch.HostID, who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: again[1]}}}}, known)
+	f.m.markAgents(viewKey{box: launch.HostID, agent: who.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: again[1]}}}}, known)
 	if again[1].Text != "look at this" || len(again[1].Files) != 2 || again[1].From != nil {
 		t.Errorf("with the records unread: %q %v %v", again[1].Text, again[1].Files, again[1].From)
 	}

@@ -68,7 +68,7 @@ func TestStartWithFiles(t *testing.T) {
 		t.Error("saved", after, before)
 	}
 	shown := f.shown(t, made)
-	f.m.markAgents(viewKey{launch.HostID, made.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: shown[0]}}}}, map[string]promptRecord{})
+	f.m.markAgents(viewKey{box: launch.HostID, agent: made.Agent}, []conv.Entry{{Events: []transcript.Event{{Kind: "user", User: shown[0]}}}}, map[string]promptRecord{})
 	if u := shown[0]; u.Text != "" || u.From != nil || len(u.Files) != 1 || u.Files[0].Name != "notes.md" {
 		t.Errorf("the message shows as %+v", u)
 	}

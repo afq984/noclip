@@ -212,7 +212,7 @@ func TestAutomaticResume(t *testing.T) {
 	if _, err = f.m.ResumeAgent(ctx, f.s, q); !errors.Is(err, Refusal("record_missing")) {
 		t.Fatalf("missing record: %v", err)
 	}
-	v, err := f.m.viewRecord(ctx, viewKey{launch.HostID, a.Agent})
+	v, err := f.m.viewRecord(ctx, viewKey{box: launch.HostID, agent: a.Agent})
 	check(t, err)
 	path := filepath.Join(f.s.Home, ".claude/projects/-tmp", v.session+".jsonl")
 	check(t, os.MkdirAll(filepath.Dir(path), 0700))

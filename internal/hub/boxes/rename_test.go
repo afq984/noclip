@@ -123,7 +123,7 @@ func TestRenamedInNotices(t *testing.T) {
 		var id string
 		check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE source=? ORDER BY hub_id DESC LIMIT 1", source).Scan(&id))
 		u.Sends = []string{id}
-		f.m.markAgents(viewKey{launch.HostID, to.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
+		f.m.markAgents(viewKey{box: launch.HostID, agent: to.Agent}, []conv.Entry{{Events: []transcript.Event{{User: u}}}}, map[string]promptRecord{})
 		if u.From == nil {
 			t.Fatalf("no one wrote %q", want)
 		}

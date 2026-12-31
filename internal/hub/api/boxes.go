@@ -66,6 +66,8 @@ type Boxes struct {
 	Remove func(ctx context.Context, box, agent, run string, removed bool) error
 	// Converse opens a box agent's conversation; without it there is none.
 	Converse func(box, agent string) (Conversation, error)
+	// ConversePast opens what an agent left behind at a /clear.
+	ConversePast func(box, agent, session string) (Conversation, error)
 	// Changed puts a box's agents in the app's list again, after a request changed
 	// their records.
 	Changed func(box string)

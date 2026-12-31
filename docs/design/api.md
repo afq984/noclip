@@ -219,6 +219,9 @@ A later resume never moves a cursor backwards. Message recovery is in §2.9.
 - **Sources**
   - Host agents' conversations (`m` is `box:host`), from the hub's records, `live` while the agent runs
     and then `term` is its ID. A session with a Host row is listed only once.
+  - What a box's agent left at a `/clear`, where something was written to it: `m` is the box's, `term` empty, the
+    label `Before /clear: <agent's name>`, dated by the `/clear`. They stay when the agent is removed, and go
+    with its box.
   - Other boxes’ agents with a conversation, from the hub’s records. The same key in two boxes
     gives two rows. The latest known state change dates the row, or the run’s start when unknown.
     Opening the row reads the agent’s file in its box, which may first need starting. Deleting a
@@ -1402,9 +1405,10 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   under the other's key: until the hub reads the new one it sends nothing, and answers `conv.before` and the like with
   `not_found`. The app opens the new key.
   - **`cleared: {at, before?}`** is on every whole page of a conversation that an agent began with a `/clear`, also on one
-    read as an old conversation: when, in ms, and the key of the conversation before it, to be opened with `m` `local`.
-    `before` is missing for a box's agent, whose files the hub can't read, and where the `/clear` was the first
-    message, which leaves no file. The page's first event is the command itself, a `user` event with `source: "command"`.
+    read as an old conversation: when, in ms, and the key of the conversation before it. For Host it is opened with
+    `m` `local`; for another box with the box's `m`, and read in the box, so while it is stopped `conv.open` answers
+    `box_unavailable`. `before` is missing where that conversation has no file, as where the `/clear` was
+    the first message. The page's first event is the command itself, a `user` event with `source: "command"`.
   - **A subagent that runs over a `/clear`** goes on under the new session's key, and Claude Code writes the rest of its
     file there, from its next step on. Until then the hub answers for the new key with the part before. Then it sends a
     `conv.page` without `re` and with another `gen`, which has only the new part. Its `cleared.before` is the key of the

@@ -230,7 +230,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	// With records that have nothing of this box, noclip's line is enough.
 	lost := []conv.Entry{{Events: transcript.Copy(entries[5].Events)}}
 	lost[0].Events[0].User.From = nil
-	f.m.markAgents(viewKey{"b-newer", boss.Agent}, lost, map[string]promptRecord{})
+	f.m.markAgents(viewKey{box: "b-newer", agent: boss.Agent}, lost, map[string]promptRecord{})
 	if got, said := mark(lost[0]); got != mixed || said != fromA {
 		t.Error("with no record of the line:", got, said)
 	}
@@ -242,7 +242,7 @@ func TestMarkAgentMessages(t *testing.T) {
 		"first\u2028" + notice:           mixed,
 	} {
 		e := []conv.Entry{{Events: []transcript.Event{{User: &transcript.UserMsg{Text: text}}}}}
-		f.m.markAgents(viewKey{"b-newer", boss.Agent}, e, map[string]promptRecord{})
+		f.m.markAgents(viewKey{box: "b-newer", agent: boss.Agent}, e, map[string]promptRecord{})
 		if got, _ := mark(e[0]); got != want {
 			t.Errorf("with no record, %q: %q", text, got)
 		}
@@ -253,7 +253,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	cancel()
 	unread := []conv.Entry{{Events: transcript.Copy(entries[6].Events)}}
 	unread[0].Events[0].User.From = nil
-	(&Manager{ctx: ctx, store: f.db}).markAgents(viewKey{made.ID, boss.Agent}, unread, map[string]promptRecord{})
+	(&Manager{ctx: ctx, store: f.db}).markAgents(viewKey{box: made.ID, agent: boss.Agent}, unread, map[string]promptRecord{})
 	if got, _ := mark(unread[0]); got != mixed {
 		t.Error("with no records:", got)
 	}
@@ -314,7 +314,7 @@ func TestMarkAgentMessages(t *testing.T) {
 	})
 	check(t, err)
 	u, _ := view.Since(0)
-	f.m.markAgents(viewKey{made.ID, third.Agent}, u.Entries, map[string]promptRecord{})
+	f.m.markAgents(viewKey{box: made.ID, agent: third.Agent}, u.Entries, map[string]promptRecord{})
 	uids := func(entries []conv.Entry) (out []string) {
 		for _, e := range entries {
 			for _, event := range e.Events {

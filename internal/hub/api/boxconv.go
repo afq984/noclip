@@ -126,13 +126,20 @@ func (x *connection) openBox(id, m, key, watchKey string) {
 		i := slices.IndexFunc(agents, func(a hub.Agent) bool {
 			return a.M == m && a.Box != nil && a.Conv != nil && a.Conv.Key == key
 		})
-		if i < 0 {
+		if i >= 0 {
+			v.box = agents[i].Box.Box
+			agent := agents[i].Box.Agent
+			v.who, v.open = "box "+v.box+": agent "+agent, func() (Conversation, error) { return x.s.Boxes.Converse(v.box, agent) }
+		} else if box, ok := strings.CutPrefix(m, "box:"); ok && x.s.Boxes.ConversePast != nil && x.past(box, key) != nil {
+			p := x.past(box, key)
+			v.box = p.Box
+			v.who, v.open = "box "+p.Box+": before a /clear of agent "+p.Agent, func() (Conversation, error) {
+				return x.s.Boxes.ConversePast(p.Box, p.Agent, p.Session)
+			}
+		} else {
 			x.err(id, "not_found")
 			return
 		}
-		v.box = agents[i].Box.Box
-		agent := agents[i].Box.Agent
-		v.who, v.open = "box "+v.box+": agent "+agent, func() (Conversation, error) { return x.s.Boxes.Converse(v.box, agent) }
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
-import { beginsCleared, clears } from "./clear.ts";
+import { beginsCleared, clears, earlierPath } from "./clear.ts";
 
 test("a /clear by any of its names, with a name for the old conversation", () => {
   // As the hub has them (Clears in internal/hub/boxes).
@@ -23,4 +23,10 @@ test("only a conversation's first message is the /clear that emptied it", () => 
   assert.equal(begins(true, said("/clear")), false);
   assert.equal(begins(true), false);
   assert.equal(beginsCleared(undefined), false);
+});
+
+test("the conversation before is read where the files are", () => {
+  assert.equal(earlierPath("box:b-1", "claude/s"), "/c/box:b-1/claude/s");
+  assert.equal(earlierPath("box:host", "claude/s"), "/c/local/claude/s");
+  assert.equal(earlierPath("local", "claude/s"), "/c/local/claude/s");
 });

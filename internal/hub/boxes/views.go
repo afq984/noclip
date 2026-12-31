@@ -64,7 +64,8 @@ func (wallClock) After(d time.Duration) (<-chan time.Time, func()) {
 	return t.C, func() { t.Stop() }
 }
 
-type viewKey struct{ box, agent string }
+// past is "", or the session of a conversation that the agent left behind at a /clear.
+type viewKey struct{ box, agent, past string }
 
 // convs is a manager's open views.
 type convs struct {
@@ -179,10 +180,18 @@ type Reader struct {
 
 // Converse opens an agent's conversation. It doesn't wait for anything.
 func (m *Manager) Converse(box, agent string) (*Reader, error) {
-	c := m.convs
+	return m.converse(viewKey{box: box, agent: agent})
+}
+
+// ConversePast opens the conversation that an agent of the box had in session, before a /clear.
+func (m *Manager) ConversePast(box, agent, session string) (*Reader, error) {
+	return m.converse(viewKey{box: box, agent: agent, past: session})
+}
+
+func (m *Manager) converse(k viewKey) (*Reader, error) {
+	c, box := m.convs, k.box
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	k := viewKey{box, agent}
 	v := c.views[k]
 	if v == nil {
 		if len(c.views) == maxViews && !c.evict() {
@@ -445,7 +454,7 @@ func (c *convs) push(a AgentRun, e viewEvent) {
 		return
 	}
 	c.mu.Lock()
-	v := c.views[viewKey{a.Box, a.Agent}]
+	v := c.views[viewKey{box: a.Box, agent: a.Agent}]
 	c.mu.Unlock()
 	if v != nil {
 		e.run = a.Run
@@ -917,6 +926,10 @@ type viewRecord struct {
 }
 
 func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, err error) {
+	if k.past != "" { // nothing writes it any more; only Claude Code has a /clear
+		got = viewRecord{session: k.past, harness: "claude", exited: true, begun: true}
+		return got, m.store.DB.QueryRowContext(ctx, "SELECT home FROM boxes WHERE id=?", k.box).Scan(&got.user)
+	}
 	err = m.store.DB.QueryRowContext(ctx, `SELECT s.session,d.job,d.harness,(SELECT home FROM boxes WHERE id=d.box),
 		coalesce(p.bad_move OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' AND f.code IN ('reset','session_change')),0),

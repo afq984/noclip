@@ -162,7 +162,7 @@ func TestPresentInBox(t *testing.T) {
 	// What the command prints in the box, which the hub finds in the step's output.
 	out := "Presented change c1, revision 1 (1 file, +1 −1). The user can open it under Changes. For a new version, present again with --change c1.\n"
 	result := &transcript.ToolResult{Clip: transcript.Clip{Text: out}}
-	f.m.mark(viewKey{f.made, boxed.Agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
+	f.m.mark(viewKey{box: f.made, agent: boxed.Agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
 	if result.Presented == nil || result.Presented.Title != "mine" {
 		t.Fatal(result.Presented)
 	}
@@ -249,7 +249,7 @@ func TestPresentedCards(t *testing.T) {
 	second := line("--change", "c1", "--title", "Later")
 	card := func(agent, text string) *transcript.Presented {
 		result := &transcript.ToolResult{Clip: transcript.Clip{Text: text}}
-		f.m.mark(viewKey{"host", agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
+		f.m.mark(viewKey{box: "host", agent: agent}, []conv.Entry{{Events: []transcript.Event{{Result: result}}}}, nil)
 		return result.Presented
 	}
 	for _, bad := range []string{first + second, strings.Replace(first, "--change c1", "--change c2", 1), strings.Replace(first, "+1", "+2", 1), "", strings.Replace(first, "revision 1", "revision 3", 1)} {
