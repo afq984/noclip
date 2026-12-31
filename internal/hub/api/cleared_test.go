@@ -273,8 +273,8 @@ func TestClearedInBox(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%s %s term=%q open=%v at=%d", r.Label, r.Key, r.Term, r.Open, r.LastSeenAt))
 	}
-	want := []string{`Before /clear: Helper claude/` + sessionID(2) + ` term="" open=true at=2000`,
-		`Before /clear: Helper claude/` + sessionID(1) + ` term="" open=true at=1000`,
+	want := []string{`Earlier conversation of Helper claude/` + sessionID(2) + ` term="" open=true at=2000`,
+		`Earlier conversation of Helper claude/` + sessionID(1) + ` term="" open=true at=1000`,
 		`Helper claude/` + sessionID(4) + ` term="a-1" open=true at=0`}
 	if !slices.Equal(got, want) {
 		t.Errorf("History has %q, want %q", got, want)

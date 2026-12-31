@@ -251,7 +251,7 @@ func (x *connection) clearedRows(listed []historyRow) (out []historyRow, err err
 			continue
 		}
 		had[m+" "+key] = true
-		out = append(out, historyRow{M: m, Key: key, Kind: "claude", Label: "Before /clear: " + cmp.Or(agents[i].Name, agents[i].Term),
+		out = append(out, historyRow{M: m, Key: key, Kind: "claude", Label: "Earlier conversation of " + cmp.Or(agents[i].Name, agents[i].Term),
 			Cwd: agents[i].Cwd, FirstSeenAt: p.At, LastSeenAt: p.At, EndedAt: &p.At, Open: true})
 	}
 	return out, nil
