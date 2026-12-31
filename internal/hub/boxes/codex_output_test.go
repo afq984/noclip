@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -237,6 +239,9 @@ func TestCodexNotices(t *testing.T) {
 	heard("ended its turn: x, named \"helper\". Its last message, the first 16384 of its 40000 bytes," + last + strings.Repeat("é", 8192))
 	p.writes(t, p.k, codexTurn(thread1, "two", "inProgress")+codexSays(thread1, "two", "I'll look.")+codexTurn(thread1, "two", "interrupted"))
 	heard("was interrupted: x, named \"helper\".")
+	p.writes(t, p.k, codexTurn(thread1, "cut", "inProgress")+codexItem("started", "cut", `{"type":"commandExecution","id":"c"}`)+codexTurn(thread1, "cut", "interrupted"))
+	heard("was interrupted, with 1 command still running: x, named \"helper\".")
+	p.writes(t, p.k, codexItem("completed", "cut", `{"type":"commandExecution","id":"c"}`))
 	failed := strings.Replace(codexTurn(thread1, "three", "failed"), `"status"`, `"error":{"message":"no credit"},"status"`, 1)
 	p.writes(t, p.k, codexTurn(thread1, "three", "inProgress")+codexSays(thread1, "three", "I'll look.")+failed)
 	heard("ended its turn with an error: x, named \"helper\". The error" + last + "no credit")
@@ -339,6 +344,56 @@ func TestLiveCodex(t *testing.T) {
 	if f.opened(t, id) != r {
 		t.Error("the box was opened again")
 	}
+}
+
+// A command that outlasts its turn is in the agent's record until it ends, also under the next
+// hub and if it ends under none, or until the process does.
+func TestCodexBackground(t *testing.T) {
+	withCodex(t)
+	f := liveFleet(t, 1)
+	id := f.ids[0]
+	const command = `{"type":"commandExecution","id":"c","command":"/bin/bash -lc 'npm start'"}`
+	outlasts := codexTurn(thread1, "one", "inProgress") + codexItem("started", "one", command) + codexTurn(thread1, "one", "interrupted")
+	x := f.codexAgent(t, id, "x", map[string]string{"thread": thread1, "says-thread": outlasts, "until-thread": "", "ends-thread": codexItem("completed", "one", command)})
+	y := f.codexAgent(t, id, "y", map[string]string{"thread": thread2, "says-thread": strings.ReplaceAll(outlasts, thread1, thread2)})
+	runs := func(agent string, want *hub.BoxBackground) func() bool {
+		return func() bool {
+			a, err := readAgent(t.Context(), f.db, id, agent)
+			check(t, err)
+			return a.Status == "idle" && reflect.DeepEqual(a.Background, want)
+		}
+	}
+	server := &hub.BoxBackground{Commands: 1, Tasks: []hub.BoxTask{{ID: "c", Kind: "command", Description: "npm start"}}}
+	until(t, "the command of x", runs("x", server))
+	until(t, "the command of y", runs("y", server))
+	f.hub(t)
+	f.opened(t, id)
+	f.quiet(id, "x")
+	if !runs("x", server)() {
+		t.Error("a restart of the hub lost it")
+	}
+
+	if !f.m.Close() {
+		t.Fatal("the hub doesn't end")
+	}
+	f.m = nil
+	check(t, os.WriteFile(x+"/go-thread", nil, 0600))
+	f.hub(t)
+	r := f.opened(t, id)
+	until(t, "the end of the command", runs("x", nil))
+
+	first := f.childOf(t, id, "y").Job
+	f.stopAgent(t, id, "y")
+	f.ended(t, id, "y")
+	if a, err := readAgent(t.Context(), f.db, id, "y"); err != nil || a.Background != nil {
+		t.Errorf("a stopped agent has %+v (%v)", a.Background, err)
+	}
+	check(t, os.Remove(y+"/says-thread"))
+	_, err := r.startCodex(t.Context(), startIntent{Source: "device", Key: "again", Kind: "agent", Agent: "y", Harness: "codex", Operation: "resume",
+		RequestedSession: thread2, ExpectedJob: first, OriginJob: first}, messaging{}, startIn{})
+	check(t, err)
+	f.m.Wake(id)
+	until(t, "it to go on without", runs("y", nil))
 }
 
 // A box that stops ends its Codex agents too, and keeps the turn that was cut off.

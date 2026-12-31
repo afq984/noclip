@@ -70,7 +70,8 @@ let answers = 0;
 /** The answer to Codex: a message, or the calls first and "Done: the step ran" after them. */
 async function responses({ input, model, reasoning }, response, codex) {
   const said = (input.findLast((i) => i.type === "message" && i.role === "user")?.content ?? []).map((c) => c.text ?? "").join("\n").trim();
-  const result = input.at(-1).type.endsWith("_call_output"), { slow, wait, ...marked } = marks(said), calls = result ? [] : marked.calls;
+  // After a call's output Codex can say of its own which commands still run.
+  const result = input.findLast((i) => i.role !== "developer").type.endsWith("_call_output"), { slow, wait, ...marked } = marks(said), calls = result ? [] : marked.calls;
   const ask = { model, effort: reasoning?.effort, said }, id = ++answers;
   codex.push(ask);
   response.on("close", () => { if (!response.writableEnded) ask.cut = true; });

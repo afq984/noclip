@@ -118,6 +118,22 @@ closes the input. Codex then exits by itself before it says `turn/completed`, or
 12 times of 12, 0.177.3): its own record of the thread has the turn as interrupted, and noclip's has it without a result.
 The answer to an interrupt decides nothing: only `turn/completed` ends the turn.
 
+**A command can outlast its turn.** By default a turn waits about 10 s for one, and no end of a turn ends it, an Interrupt
+neither. Codex says when each begins and ends (`item/started`, `item/completed`), also when no turn is open. So the
+decoder's state keeps those that run (`background.go`), and from the end of its turn on a command is in the agent's
+`background` ([api.md](api.md) §2.9). **Measured** with 0.177.3 and 0.180.0, for models that call commands directly and
+for those that write scripts:
+
+- The end always came: of a command that couldn't start, of one that was stopped as it began, after a compaction and with
+  another model. Codex keeps 64 at most, and for one more it ends another and says so.
+- Except in a review: Codex ends its commands with it and doesn't say so. So the decoder drops them then.
+- What a command leaves in the background of its own shell (`&`) ends with it. What detaches itself (`setsid`) goes on,
+  and isn't counted.
+- No turn begins by itself when a command ends.
+
+They end as Codex stops, though not always if it's killed, and a new process starts with none. A subagent's commands
+aren't counted.
+
 Messages go out one at a time and in their order:
 
 - **With no turn open** as a `turn/start`, once Codex has answered the prompt before it, as that one may still begin a
@@ -276,6 +292,9 @@ hub also holds them until the Stop, but finds the first one in Codex's file. (**
 
 A hub that names the folder in `thread/start` has Codex trust it with each new agent. noclip leaves what is saved so in
 Codex's settings: it can't tell that from what the user trusted. The thread itself is the same for either hub.
+
+A hub that doesn't count the commands that outlast their turn drops them from the state as Codex next writes. The newer
+hub then counts only those that begin under it.
 
 A hub without `turn_models` names no model in a message, so a pick that waits isn't used until the newer hub is back. One
 that was used is Codex's own by then, and stays. (**Tried** with 0.180.0, with agents at work each way.)

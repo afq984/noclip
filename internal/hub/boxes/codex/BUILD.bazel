@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activity.go",
         "asked.go",
+        "background.go",
         "commands.go",
         "decode.go",
         "history.go",
@@ -33,6 +34,7 @@ go_test(
     srcs = [
         "activity_test.go",
         "asked_test.go",
+        "background_test.go",
         "codec_test.go",
         "commands_test.go",
         "history_test.go",
