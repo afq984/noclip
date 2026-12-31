@@ -636,7 +636,7 @@ The arrow means Send or Queue. A hint tells when a queued message will go.
 | Situation | Label | Effect |
 |---|---|---|
 | connected, agent idle, done or error | Send | delivered now |
-| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it) or "Taken by the agent". Where the harness takes messages only between turns (no `midTurn`), the hint says "Goes in after this turn", and the first message that waits "Waiting · goes in after this turn, or when you press Stop", the others "Waiting" |
+| connected, box agent busy or asking | Queue | goes in at the earliest point the harness allows without interrupting the turn, else noclip holds it (decisions, Messages). The hint says "Goes in at a safe point, without interrupting" (with a question open, see below), and the pending message shows which happened: "Waiting · goes in at a safe point" (noclip holds it), "Waiting" (the agent queued it) or "Taken by the agent" (the agent started on it). Where the harness takes messages only between turns (no `midTurn`), the hint says "Goes in after this turn", and the first message that waits "Waiting · goes in after this turn, or when you press Stop", the others "Waiting" |
 | offline | Hold | kept in this device's outbox (§5.4) |
 
 Open questions are answered on the card (§6.3), oldest first. A card whose question was

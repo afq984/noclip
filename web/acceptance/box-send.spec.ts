@@ -261,6 +261,59 @@ test("an agent noclip can't follow takes nothing", async ({ page }) => {
   );
 });
 
+for (const started of [false, true])
+  test(`Stop agent after Claude Code ${started ? "started on" : "only queued"} a message`, async ({
+    page,
+  }) => {
+    await open(page, "working");
+    await send(page, "After this, the index.");
+    await expect.poll(() => sends(page)).toBe(1);
+    // The receipts come before the transcript catches up.
+    const receipt = (last: "acknowledged" | "started" | "discarded") =>
+      page.evaluate((last) => {
+        const model = document.querySelector("hub-transcript")!.model;
+        const { rid, state } = model.boxSends.all[0]!;
+        model.boxSends.receive(model, {
+          t: "box.send.state",
+          rid,
+          version: (state?.version ?? 0) + 1,
+          at: Date.now(),
+          state: "done",
+          outcome: "delivered",
+          promptUid: "not-shown",
+          receipt: last === "acknowledged" ? [last] : ["acknowledged", last],
+        });
+      }, last);
+    await receipt("acknowledged");
+    await expect(pending(page).locator(".msg-meta")).toHaveText("Waiting");
+    if (started) {
+      await receipt("started");
+      await expect(pending(page)).toContainText("Taken by the agent");
+    } else await receipt("discarded");
+    await page.evaluate(() =>
+      window.__mockHub!.patchAgent("box:b-scenario", "a-scenario", {
+        status: "unknown",
+        driver: {
+          run: "j-scenario",
+          state: "stopped",
+          userStopped: true,
+          resume: true,
+        },
+      }),
+    );
+    await page.waitForFunction(
+      () =>
+        document.querySelector("hub-transcript")!.model.agent?.driver
+          ?.userStopped,
+    );
+    await expect(pending(page)).toContainText(
+      started ? "Taken by the agent" : "Not sent",
+    );
+    await expect(
+      pending(page).getByRole("button", { name: "Send again" }),
+    ).toHaveCount(started ? 0 : 1);
+  });
+
 test("a queued message the agent then refuses comes back with Send again", async ({
   page,
 }) => {

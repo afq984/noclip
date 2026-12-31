@@ -147,7 +147,10 @@ function progress(model: HubStore, m: BoxMessage) {
   }
   if (s.state !== "done")
     return model.boxSends.unconfirmed(m) ? "Not confirmed yet" : "Sending…";
-  return `✓ Taken by the agent ${time(s.at)}`;
+  // An acknowledged message can still be dropped on Stop.
+  return s.receipt?.includes("started")
+    ? `✓ Taken by the agent ${time(s.at)}`
+    : "◷ Waiting";
 }
 
 /** The user's messages to the box agent on screen that its conversation doesn't show yet, or
