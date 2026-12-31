@@ -229,6 +229,25 @@ func TestHookPromptClassification(tst *testing.T) {
 	}
 }
 
+// Codex 0.177.3 writes the first text for a command that ran at Stop; the next two are among its strings.
+func TestInterruptedCall(tst *testing.T) {
+	for text, want := range map[string]string{
+		`Wall time: 2.5 seconds\naborted by user`:               "interrupted",
+		`aborted by user after 2.4s`:                            "interrupted",
+		`command aborted by user`:                               "interrupted",
+		`exec command rejected by user`:                         "denied",
+		`Wall time: 2.5 seconds\nOutput:\nmake: aborted by user`: "ok",
+	} {
+		v, err := t.Decode([]byte(`{"type":"response_item","payload":{"type":"function_call_output","call_id":"a","output":"` + text + `"}}`))
+		if err != nil {
+			tst.Fatal(err)
+		}
+		if got := Parse(v, t.Context{}); len(got) != 1 || got[0].Result == nil || got[0].Result.Status != want {
+			tst.Errorf("%s is %+v, want %s", text, got, want)
+		}
+	}
+}
+
 func TestInterruptedTurn(tst *testing.T) {
 	for _, tc := range []struct{ row, want string }{
 		{`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`, "interrupted"},

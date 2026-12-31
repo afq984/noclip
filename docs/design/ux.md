@@ -919,7 +919,8 @@ mark, and the word shows for a dropped or blocked one, whose mark is a pending o
 that ended with nothing to show says "No output.", also under what it was asked.
 
 A failed step shows `✕ exit 1`, `failed` or `denied` in the error token and stays folded. One that the user's
-Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed.
+Interrupt ended shows `stopped` like any other outcome, and doesn't count as failed. So does `interrupted`, where the
+harness only says that it no longer waited for the call: a Codex command goes on running after Stop.
 Three or more consecutive steps fold into "5 steps 3 commands, 2 edits … 1 failed ›" *(collie)*. The
 count of failures is grey, since failed tries are normal in an agent's work, and is never cut.
 While the turn is live the group stays open showing the newest 6 under "N earlier steps", and it

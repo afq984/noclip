@@ -122,6 +122,9 @@ const planning = "EnterPlanMode";
 const asWritten = (text: string) => html`<p class="as-written">${text}</p>`;
 type Result = Extract<TranscriptEvent, { kind: "result" }>;
 const wentWrong = (r: Result) => r.status === "error" || r.status === "denied";
+/** The user cut the step short, which is no failure. */
+const cutShort = (r: Result) =>
+  r.status === "stopped" || r.status === "interrupted";
 /** How much a cut text holds, as the button that asks for it says. */
 const leftOut = (more: { lines: number; bytes: number }) =>
   `${lineCount(more.lines)} · ${Math.ceil(more.bytes / 1024)} KB`;
@@ -137,7 +140,7 @@ const size = (r: Result) =>
 const outcome = (r: Result) =>
   r.exit
     ? `✕ exit ${r.exit}`
-    : r.status === "denied" || r.status === "stopped"
+    : r.status === "denied" || cutShort(r)
       ? r.status
       : r.status === "error"
         ? "failed"
@@ -331,7 +334,7 @@ export class HubEvent extends SignalWatcher(LitElement) {
    * carry and never by the harness. */
   private rowEnd(e: Extract<TranscriptEvent, { kind: "call" }>) {
     const r = this.result;
-    if (r && (wentWrong(r) || r.exit || r.status === "stopped"))
+    if (r && (wentWrong(r) || r.exit || cutShort(r)))
       return html`<span class=${`chip ${wentWrong(r) ? "chip--danger" : ""}`}
         >${marked(outcome(r))}</span
       >`;
@@ -1061,7 +1064,7 @@ ${shownText(full?.text ?? clip.text)}${!full && more?.tail ? shownText(`\n⋯ ${
           class=${`tool-result ${e.status === "error" || e.status === "denied" ? "error-text" : "muted"}`}
         >
           <small
-            >${{ ok: "✓", running: "◐", stopped: "■" }[e.status as string] ?? "✕"}
+            >${{ ok: "✓", running: "◐", stopped: "■", interrupted: "■" }[e.status as string] ?? "✕"}
             ${e.status}${e.exit !== undefined ? ` · exit ${e.exit}` : ""} ·
             ${size(e)}</small
           >${!this.quiet && (e.text || e.more) ? this.clip(e) : nothing}${this.pictures(e)}${this.fullDiff(e.diff, this.row)}${e.answers?.map((a) => html`<p>${a.question ? `${a.question}: ` : ""}${a.answer}</p>`)}

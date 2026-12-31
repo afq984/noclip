@@ -37,7 +37,7 @@ const call = (
 const result = (
   s: number,
   callId: string,
-  status: "ok" | "error" | "stopped" | "running" = "ok",
+  status: "ok" | "error" | "stopped" | "interrupted" | "running" = "ok",
 ): TranscriptEvent => ({
   id: id(),
   kind: "result",
@@ -48,10 +48,11 @@ const result = (
   ts: ts(s),
 });
 /** A call and its result. */
-const ran = (s: number, c: string, status?: "error" | "stopped") => [
-  call(s, c),
-  result(s + 1, c, status),
-];
+const ran = (
+  s: number,
+  c: string,
+  status?: "error" | "stopped" | "interrupted",
+) => [call(s, c), result(s + 1, c, status)];
 
 const read = (
   events: TranscriptEvent[],
@@ -121,6 +122,7 @@ test("a turn that ended with an error, by Stop, cut off or without text stays wh
   assert.equal(lines(read(long())).length, 1);
   for (const events of [
     long(...ran(5, "a", "stopped")),
+    long(...ran(5, "a", "interrupted")),
     long({ id: id(), kind: "notice", code: "interrupted", text: "" }),
     long({ id: id(), kind: "notice", code: "failed", text: "" }),
     long(call(5, "unanswered")),
