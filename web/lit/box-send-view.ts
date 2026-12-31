@@ -92,7 +92,7 @@ export function trouble(
   }
   // Stop can reach us before the started receipt for a message already on screen.
   return runOver(model.agent, m) &&
-    !shows(events, m) &&
+    !shows(model, events, m) &&
     !clearedAway(model.page, m)
     ? {
         why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
@@ -172,7 +172,7 @@ export function boxPending(
     message = `send:${m.rid}`;
   if (echo) carryOpen(model, message, (e) => e.uid === echo);
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && (shows(events, m) || clearedAway(model.page, m)))
+  if (!wrong && (shows(model, events, m) || clearedAway(model.page, m)))
     return nothing;
   const sends = model.boxSends;
   const a = model.agent!;

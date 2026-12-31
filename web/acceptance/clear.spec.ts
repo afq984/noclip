@@ -182,6 +182,60 @@ test("a message answered before it doesn't come back below the new conversation"
   await expect(page.getByTestId("pending-message")).toHaveCount(0);
 });
 
+test("an answered message doesn't flash while the new conversation is on its way", async ({
+  page,
+}) => {
+  await page.goto(`/a/box:host/${idle}${scenario}`);
+  await expect(field(page)).toBeVisible();
+  const pending = page.getByTestId("pending-message");
+  const send = async (words: string) => {
+    await field(page).fill(words);
+    await page.getByTestId("composer-send").click();
+  };
+  // The conversation has it, and the harness hasn't said that it started on it.
+  await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
+  await send("Alpha two.");
+  await expect(transcript(page)).toContainText("Alpha two.");
+  await expect(pending).toHaveCount(0);
+  // This one waits for the turn to end.
+  await send("Gamma.");
+  await expect(pending).toContainText("Waiting");
+  // The agent is in its new conversation, and that one's page hasn't come.
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", true),
+  );
+  await clear(page);
+  await page.waitForFunction(() =>
+    document
+      .querySelector("hub-transcript")!
+      .model.agent?.conv?.key.endsWith("-2"),
+  );
+  await expect(transcript(page)).not.toContainText("Alpha two.");
+  await expect(pending).toHaveCount(1);
+  await expect(pending).toContainText("Gamma.");
+  // Neither when the harness says so only now.
+  await page.evaluate(() => {
+    // What the hub pushes, which the app's own code alone takes.
+    const model = document.querySelector("hub-transcript")!.model as any;
+    const sent = model.boxSends.all.find(
+      (m: { text: string }) => m.text === "Alpha two.",
+    )!;
+    model.receive({
+      ...sent.state!,
+      version: sent.state!.version + 100,
+      receipt: ["acknowledged", "started"],
+    });
+  });
+  await expect(transcript(page)).not.toContainText("Alpha two.");
+  await expect(pending).toHaveCount(1);
+  await page.evaluate(() =>
+    window.__mockHub!.holdPageReplies("conv.page", false),
+  );
+  await expect(cleared(page)).toBeVisible();
+  await expect(transcript(page)).not.toContainText("Alpha two.");
+  await expect(pending).toContainText("Gamma.");
+});
+
 test("a subagent's page goes on over it, with the way back to its part before", async ({
   page,
 }) => {

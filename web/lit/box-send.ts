@@ -7,6 +7,7 @@ import type {
   EventID,
   HubMessage,
   SentFile,
+  TranscriptEvent,
 } from "../shared/protocol.ts";
 import { resumeRefused } from "./box-resume.ts";
 import { commandOf } from "./commands.ts";
@@ -128,6 +129,9 @@ export class BoxSends {
   private overdue = new Set<string>();
   /** The messages the agent has started on, each with the wait until its copy goes anyway. */
   private leaving = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The `uid`s of the user's messages that a conversation has shown, also one that's been left
+   * since. */
+  private seen = new Set<string>();
   /** The messages the hub is asked to give back. */
   private taking = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -489,7 +493,9 @@ export class BoxSends {
         const uid = state.promptUid;
         const at = model.agent?.box;
         const here = at?.box === m.box && at.agent === m.agent;
-        const shown = here && model.page?.events.some((e) => e.uid === uid);
+        const shown =
+          (!!uid && this.seen.has(uid)) ||
+          (here && model.page?.events.some((e) => e.uid === uid));
         if (started(state) && (!uid || shown)) this.drop(m.rid);
         // Given back while the user is still there: else it keeps its line, with Edit.
         else if (here && this.taking.has(m.rid) && cancelled(state))
@@ -769,7 +775,18 @@ export class BoxSends {
     for (const timer of this.leaving.values()) clearTimeout(timer);
     this.leaving.clear();
   }
+  /** A conversation's events have come. */
+  showed(events: TranscriptEvent[]) {
+    for (const e of events)
+      if (e.kind === "user" && e.uid) this.seen.add(e.uid);
+  }
+  /** Whether a conversation has shown the message itself. The harness has it then, so the app's
+   * copy doesn't come back when another conversation is on screen. */
+  wasShown(m: BoxMessage) {
+    return !!m.state?.promptUid && this.seen.has(m.state.promptUid);
+  }
   reset() {
+    this.seen.clear();
     this.stop();
     this.posting.clear();
     this.taking.clear();
