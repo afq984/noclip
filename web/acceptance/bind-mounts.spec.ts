@@ -90,6 +90,12 @@ async function folders(page: Page, group: Locator) {
 const mounts = (sheet: Locator) => sheet.locator(".mount");
 const warning =
   "Agents in this box can read everything in these folders, keys and hidden files too, and talk to programs on Host through sockets and pipes in them.";
+/** What the picker says of the one folder, whatever's chosen. */
+const oneReads =
+  "Agents in this box can read everything in this folder, keys and hidden files too, and talk to programs on Host through sockets and pipes in it.";
+/** New box's short words for its list. */
+const brief =
+  "Agents in this box can read everything in these folders, keys too.";
 
 for (const size of sizes) {
   test.describe(size.name, () => {
@@ -254,12 +260,17 @@ for (const size of sizes) {
       const sheet = await newBox(page);
       await sheet.getByLabel("Name").fill("api");
       await expect(sheet).toContainText("Bind-mounted folders");
-      await expect(sheet).not.toContainText(warning);
+      await expect(sheet.locator(".mount-warning")).toHaveCount(0);
       const picking = await picker(page, sheet);
       await expect(picking.getByLabel("Read-only")).toBeChecked();
-      await expect(picking).not.toContainText("In read-write ones");
+      const full = picking.locator(".mount-warning");
+      await expect(full).toHaveText(
+        `${oneReads} They can't change files there.`,
+      );
       await picking.getByLabel("Read-write").check();
-      await expect(picking).toContainText("In read-write ones");
+      await expect(full).toHaveText(
+        `${oneReads} They can change and delete files, also programs, scripts and git hooks that you run on Host later.`,
+      );
       // Back with nothing picked: nothing is lost, and the next picker is read-only again.
       await page.keyboard.press("Escape");
       await expect(sheet.getByLabel("Name")).toHaveValue("api");
@@ -270,8 +281,15 @@ for (const size of sizes) {
       await apart(page);
       await add(page, sheet, "~/d/noclip");
       await expect(mounts(sheet)).toContainText(["~/d/noclip"]);
-      await expect(sheet).toContainText(
-        `${warning} They can't change files there.`,
+      // Short here, below the rows: the picker has said the whole of it.
+      const short = sheet.locator(".mount-warning");
+      await expect(short).toHaveText(brief);
+      const under = (await short.boundingBox())!.y;
+      expect(under).toBeGreaterThan((await mounts(sheet).boundingBox())!.y);
+      expect(under).toBeLessThan(
+        (await sheet
+          .getByRole("button", { name: "Add folder…" })
+          .boundingBox())!.y,
       );
       // It opens beside the last one added.
       const again = await picker(page, sheet);
@@ -283,11 +301,21 @@ for (const size of sizes) {
       await apart(page);
       await add(page, sheet, "~/.ssh", true);
       await expect(mounts(sheet).nth(1)).toContainText("Has login keys");
-      await expect(sheet).toContainText(
-        "In read-write ones they can change and delete files, also programs, scripts and git hooks that you run on Host later.",
+      await expect(short).toHaveText(
+        "Agents in this box can read everything in these folders, keys too, and change the read-write ones, also scripts that you run on Host later.",
       );
       await sheet.getByLabel("Access to ~/.ssh").selectOption("Read-only");
-      await expect(sheet).toContainText("They can't change files there.");
+      await expect(short).toHaveText(brief);
+      // However low the window, Create box is in sight, and the login's words stand above the
+      // folders.
+      const create = sheet.getByRole("button", { name: "Create box" });
+      await page.setViewportSize({ width: size.width, height: 480 });
+      await expect(create).toBeInViewport({ ratio: 1 });
+      const login = sheet.getByText("login is copied in");
+      expect((await login.boundingBox())!.y).toBeLessThan(
+        (await sheet.getByText("Bind-mounted folders").boundingBox())!.y,
+      );
+      await page.setViewportSize(size);
       await sheet.getByRole("button", { name: "Remove ~/.ssh" }).click();
       await expect(mounts(sheet)).toHaveCount(1);
       await apart(page);
@@ -899,7 +927,7 @@ for (const size of sizes) {
       const write = picking.getByLabel("Read-write");
       const before = (await write.boundingBox())!;
       await write.check();
-      await expect(picking).toContainText("In read-write ones they can");
+      await expect(picking).toContainText("They can change and delete files");
       expect((await write.boundingBox())!).toEqual(before);
     });
 

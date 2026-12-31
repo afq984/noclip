@@ -79,7 +79,11 @@ for (const [size, viewport] of [
           edge = parseFloat(paddingLeft) + parseFloat(borderLeftWidth),
           box = sheet.getBoundingClientRect(),
           own = el.getBoundingClientRect(),
-          before = el.previousElementSibling!.getBoundingClientRect();
+          // New box's stands in a foot of its own, which follows the words.
+          before = (
+            el.previousElementSibling ??
+            el.parentElement!.previousElementSibling!
+          ).getBoundingClientRect();
         return [
           own.left - box.left - edge,
           box.right - own.right - edge,

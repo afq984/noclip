@@ -298,27 +298,33 @@ or sent again. A closed box that was stopped reads "Its processes have stopped."
 until the app is opened again. A sheet takes a press at once, but not the further taps of the run that opened it: each within 500 ms and 32 px (with a mouse 8 px) of the tap before, its backdrop included, is refused, however long the run. After a short pause, or elsewhere, a press counts at once. It closes on Escape, and closes when the box's state
 changes. A Stop works while a Start waits.
 
-**Bind-mounted folders** (tasks/box-folders-app.md). Where the hub offers them
-(`boxes.bindMounts`), a box that lists its folders has in its sheet "Bind-mounted folders · 2" (or
-"· None"), so it has a ⋯. The row opens them in the same sheet: a warning in black, one row a
-folder with **Read-only** / **Read-write** and ×, **Add folder…**, "In the box they're under
-/host." Every change counts at once, with no Save and no question; a refused one goes back and its
-row says why, and after a lost answer the box's list says what came of it. A row says what waits
-for the next start, what's mounted until the box stops (with **Keep**), what couldn't be mounted
-and why (with "The next start tries again.", unless it has to be added again), and which folders
-hold login keys. While anything waits: "Restart required." and **Restart box…**, a step in the same
-sheet: "Restart box api?", what Stop says, "Agents stop too. A message resumes each one."
-where agents may be running, **Cancel** and **Restart box**. That sends the Stop, and one Start once
-the hub has confirmed it; after a refused or unanswered Stop, or another press on the box, no Start
-follows, and no agent is resumed by the app. Where the box says why it waits, a Start might not
-follow: "Restart required: stop the box and start it again." and **Stop box…**, which goes to the
-box's actions, where Stop has its warning. **Add folder…** opens the host's folder picker in the
-sheet, with Read-only ticked each time; × and Escape there go back with nothing lost. New box has
-the same list below the harnesses: a picked folder is only checked, and is mounted with Create box;
-a refusal makes no box and says why on that folder's row. Under a box's heading, grey and never in
-*Needs you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders") opens them. On New agent the
-box's line ends with what it has: "Bind-mounted folders: ~/d/noclip, read-only.", from two on
-"3 bind-mounted folders, 1 read-write."
+**Bind-mounted folders** (tasks/box-folders-app.md). Where the hub offers them (`boxes.bindMounts`),
+a box that lists its folders has in its sheet "Bind-mounted folders · 2" (or "· None"), so it has a
+⋯. The row opens them in the same sheet: a warning in black, one row a folder with **Read-only** /
+**Read-write** and ×, **Add folder…**, "In the box they're under /host." Every change counts at
+once, with no Save and no question; a refused one goes back and its row says why, and after a lost
+answer the box's list says what came of it. A row says what waits for the next start, what's mounted
+until the box stops (with **Keep**), what couldn't be mounted and why (with "The next start tries
+again.", unless it has to be added again), and which folders hold login keys. While anything waits:
+"Restart required." and **Restart box…**, a step in the same sheet: "Restart box api?", what Stop
+says, "Agents stop too. A message resumes each one." where agents may be running, **Cancel** and
+**Restart box**. That sends the Stop, and one Start once the hub has confirmed it; after a refused
+or unanswered Stop, or another press on the box, no Start follows, and no agent is resumed by the
+app. Where the box says why it waits, a Start might not follow: "Restart required: stop the box and
+start it again." and **Stop box…**, which goes to the box's actions, where Stop has its warning.
+**Add folder…** opens the host's folder picker in the sheet, with Read-only ticked each time; × and
+Escape there go back with nothing lost. Above the choice the picker always says the whole of it:
+"Agents in this box can read everything in this folder, keys and hidden files too, and talk to
+programs on Host through sockets and pipes in it.", then "They can't change files there." or "They
+can change and delete files, also programs, scripts and git hooks that you run on Host later." New
+box has the same list below the login's words, with a short warning under the rows: "Agents in this
+box can read everything in these folders, keys too.", or with a read-write one "Agents in this box
+can read everything in these folders, keys too, and change the read-write ones, also scripts that
+you run on Host later." A picked folder is only checked, and is mounted with Create box; a refusal
+makes no box and says why on that folder's row. Under a box's heading, grey and never in *Needs
+you*, "Can't mount ~/d/noclip" (or "Can't mount 2 folders") opens them. On New agent the box's line
+ends with what it has: "Bind-mounted folders: ~/d/noclip, read-only.", from two on "3 bind-mounted
+folders, 1 read-write."
 While any row waits for a restart, the running box may have other access than was chosen: the line
 says only "Bind-mounted folders: restart required.", and the warning doesn't say that files can't be
 changed.
@@ -367,15 +373,17 @@ nothing is said of it.
 **New box.** "+ New box" follows the last box, or ends the list where there are none; a hub without
 `welcome.boxes` has no row. Its sheet asks for a name and offers only harnesses the hub can start in
 a box. What the newest box has is ticked at first, or without any box only the first in the hub's
-list. With just one there is nothing to tick, and the login warning names it. Above **Create box**
-it says, for the first box, "A box is a separate place on the hub's computer where agents work." It
-names every login in the request, even on a retry of an older request. For Claude Code alone it says
-"Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged out." The
-app can't know that before the copy, so the words claim none. Where the hub can't delete boxes it
-adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason. The app
-saves the Create and its key before sending it. Until the hub answers, the sheet is locked, and the
-app asks again with that key after a reconnect, after a reload, or 2 s after a silence, so no second
-box is made. The sheet closes when the box shows up in the list. On `ok` the app sends one
+list. With just one there is nothing to tick, and the login warning names it. In order: for the
+first box "A box is a separate place on the hub's computer where agents work."; the name; the ticks;
+the login warning, directly below them; the bind-mounted folders. **Create box** stays in sight
+while the rest scrolls, with what went wrong and "Needs a live connection" above it. The login
+warning names every login in the request, even on a retry of an older request. For Claude Code alone
+it says "Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged
+out." The app can't know that before the copy, so the words claim none. Where the hub can't delete
+boxes it adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
+The app saves the Create and its key before sending it. Until the hub answers, the sheet is locked,
+and the app asks again with that key after a reconnect, after a reload, or 2 s after a silence, so
+no second box is made. The sheet closes when the box shows up in the list. On `ok` the app sends one
 `box.start`, unless the Create was saved by an earlier run. A `setup` failure keeps what was typed
 and reads as a Start's does, "Couldn't start: …"; `noLogin` adds "No Claude Code login to copy."
 under the box.

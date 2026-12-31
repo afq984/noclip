@@ -1219,6 +1219,26 @@ hub-new-agent {
   /* With the form's own gap, as far from the words as on other sheets. */
   margin-top: calc(var(--space-5) - var(--space-3));
 }
+/* New box's button, and what went wrong, stay in sight while the rest scrolls. With the form's gap,
+   the button is as far from the words as on other sheets. */
+.new-box-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: calc(var(--space-3) - 1px) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+.sheet .new-box-foot > p {
+  margin-block: 0 var(--space-3);
+}
+.new-box-foot > .box-sheet-act {
+  margin-top: 0;
+}
+/* What the keyboard goes to stops above the foot. */
+.sheet:has(.new-box-foot) {
+  scroll-padding-bottom: 6rem;
+}
 .new-box-form .box-sheet-act .spinner {
   margin-right: var(--space-2);
 }
@@ -7609,7 +7629,7 @@ hub-mount-picker {
   margin-block: var(--space-3);
 }
 .sheet .new-box-form hub-mount-list > .mount-warning {
-  margin-block: 0 var(--space-2);
+  margin-block: var(--space-2) 0;
 }
 .new-box-form > .folder-h {
   margin: var(--space-1) 0 calc(-1 * var(--space-1));
@@ -7617,10 +7637,6 @@ hub-mount-picker {
   color: inherit;
   font-size: inherit;
   font-weight: inherit;
-}
-/* What follows is said of the box, not of its folders. */
-.new-box-form > hub-mount-list {
-  margin-bottom: var(--space-2);
 }
 .mounts {
   margin: 0;

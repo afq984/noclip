@@ -129,6 +129,7 @@ export class HubNewBox extends SheetElement {
             if (!long) void create.press(m);
           }}
         >
+          ${m.boxes.some((b) => !b.kind) ? nothing : html`<p class="muted">A box is a separate place on the hub's computer where agents work.</p>`}
           <label class="label" for="box-name">Name</label>
           <input
             id="box-name"
@@ -156,10 +157,23 @@ export class HubNewBox extends SheetElement {
                   )}
                 </fieldset>`
           }
+          ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
+          ${
+            logins.length
+              ? html`<p>
+                  ${boxWarnings.create(
+                    logins,
+                    m.boxes.some((b) => !b.kind),
+                  )}
+                </p>`
+              : nothing
+          }
+          ${m.boxSupport?.delete ? nothing : html`<p>A box can't be deleted yet.</p>`}
           ${
             m.boxSupport?.bindMounts
               ? html`<h3 class="folder-h">Bind-mounted folders</h3>
                   <hub-mount-list
+                    brief
                     .mounts=${mounts}
                     .words=${new Map(why && onRow ? [[at!, why]] : [])}
                     .disabled=${fixed || !m.online}
@@ -177,30 +191,19 @@ export class HubNewBox extends SheetElement {
                   ></hub-mount-list>`
               : nothing
           }
-          ${m.boxes.some((b) => !b.kind) ? nothing : html`<p class="muted">A box is a separate place on the hub's computer where agents work.</p>`}
-          ${!listed.length ? html`<p>The hub can't start any agents in a box.</p>` : nothing}
-          ${
-            logins.length
-              ? html`<p>
-                  ${boxWarnings.create(
-                    logins,
-                    m.boxes.some((b) => !b.kind),
-                  )}
-                </p>`
-              : nothing
-          }
-          ${m.boxSupport?.delete ? nothing : html`<p>A box can't be deleted yet.</p>`}
-          ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
-          ${why && !onRow ? html`<p role="alert">${why}</p>` : nothing}
-          ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
-          <button
-            class="btn btn-primary box-sheet-act"
-            type="submit"
-            data-once
-            ?disabled=${!m.online || waiting || long || !label.trim() || !picked.length}
-          >
-            ${waiting && m.online ? html`<span class="spinner"></span>Creating…` : "Create box"}
-          </button>
+          <div class="new-box-foot">
+            ${create.failure ? html`<p role="alert">${create.failure}</p>` : nothing}
+            ${why && !onRow ? html`<p role="alert">${why}</p>` : nothing}
+            ${m.online ? nothing : html`<p class="muted">Needs a live connection</p>`}
+            <button
+              class="btn btn-primary box-sheet-act"
+              type="submit"
+              data-once
+              ?disabled=${!m.online || waiting || long || !label.trim() || !picked.length}
+            >
+              ${waiting && m.online ? html`<span class="spinner"></span>Creating…` : "Create box"}
+            </button>
+          </div>
         </form>`,
     );
   }

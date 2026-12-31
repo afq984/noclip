@@ -132,12 +132,25 @@ function stateWords(m: BindMount) {
   }
 }
 
+/** New box's short words for its list; the picker has said the whole of each folder. */
+const readsAll =
+  "Agents in this box can read everything in these folders, keys too";
+const briefly = (write: boolean) =>
+  write
+    ? `${readsAll}, and change the read-write ones, also scripts that you run on Host later.`
+    : `${readsAll}.`;
+/** What the picker says of the folder that's about to be added. */
+const oneReads =
+  "Agents in this box can read everything in this folder, keys and hidden files too, and talk to programs on Host through sockets and pipes in it.";
+const oneStays = "They can't change files there.";
+const oneWrites =
+  "They can change and delete files, also programs, scripts and git hooks that you run on Host later.";
 const onHost =
   "Agents in this box can read everything in these folders, keys and hidden files too, and talk to programs on Host through sockets and pipes in them.";
 const canWrite =
   "In read-write ones they can change and delete files, also programs, scripts and git hooks that you run on Host later.";
 
-/** The warning, the rows and "Add folder…". Says `mount-write` with a path and the choice,
+/** The warning, the rows and "Add folder…"; `brief`, a short warning below the rows. Says `mount-write` with a path and the choice,
  * `mount-remove` with a path, `mount-keep` with a row and `mount-add`. */
 @customElement("hub-mount-list")
 export class HubMountList extends LitElement {
@@ -149,6 +162,7 @@ export class HubMountList extends LitElement {
   /** A choice is being asked for: the box may have other access than the rows say. */
   @property({ type: Boolean }) accessor unsure = false;
   @property({ type: Boolean }) accessor disabled = false;
+  @property({ type: Boolean }) accessor brief = false;
   protected createRenderRoot() {
     return this;
   }
@@ -218,21 +232,32 @@ export class HubMountList extends LitElement {
   protected render() {
     const { mounts } = this;
     return html`${
-        mounts.length
+        mounts.length && !this.brief
           ? html`<p class="mount-warning">
-                ${onHost}
-                ${
-                  mounts.some((m) => m.write)
-                    ? canWrite
-                    : // A box that waits for a restart may still have a folder read-write.
-                      this.unsure || mounts.some(restarts)
-                      ? nothing
-                      : "They can't change files there."
-                }
-              </p>
-              <ul class="mounts">
-                ${mounts.map((m) => this.row(m))}
-              </ul>`
+              ${onHost}
+              ${
+                mounts.some((m) => m.write)
+                  ? canWrite
+                  : // A box that waits for a restart may still have a folder read-write.
+                    this.unsure || mounts.some(restarts)
+                    ? nothing
+                    : "They can't change files there."
+              }
+            </p>`
+          : nothing
+      }
+      ${
+        mounts.length
+          ? html`<ul class="mounts">
+              ${mounts.map((m) => this.row(m))}
+            </ul>`
+          : nothing
+      }
+      ${
+        mounts.length && this.brief
+          ? html`<p class="mount-warning">
+              ${briefly(mounts.some((m) => m.write))}
+            </p>`
           : nothing
       }
       <button
@@ -349,10 +374,10 @@ export class HubMountPicker extends SignalWatcher(LitElement) {
       </div>
       <div class="folder-foot">
         ${words ? html`<p class="folder-wrong" role="alert">${words}</p>` : nothing}
-        ${
-          // Above the choice, which rests on the button: it doesn't move from under the finger.
-          this.write ? html`<p class="mount-warning">${canWrite}</p>` : nothing
-        }
+        <!-- Above the choice, which rests on the button: it doesn't move from under the finger. -->
+        <p class="mount-warning">
+          ${oneReads} ${this.write ? oneWrites : oneStays}
+        </p>
         <fieldset class="mount-choice">
           <legend class="sr-only">Access</legend>
           ${[false, true].map(
