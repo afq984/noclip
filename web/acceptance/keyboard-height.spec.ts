@@ -252,6 +252,20 @@ test("a sheet with a field stays above the keyboard", async ({ page }) => {
   await inSight(dialog, 80, 80 + tall - 540);
 });
 
+test("with little room above the keyboard New box's title scrolls away, not its field", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page, "/?mock=1");
+  await page.getByRole("button", { name: "New box" }).tap();
+  const dialog = page.getByRole("dialog", { name: "New box" });
+  await page.waitForTimeout(650);
+  const name = dialog.getByRole("textbox").first();
+  await name.tap();
+  await keyboard(page, 160);
+  await inSight(name, 0, 160);
+});
+
 test("only a keyboard moves the app", async ({ page }) => {
   await open(page, conversation);
   const field = page.getByTestId("composer-input");

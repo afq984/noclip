@@ -146,6 +146,21 @@ for (const [screen, viewport] of [
         picking.getByRole("button", { name: "Add ~/blog", exact: true }),
       ).toBeEnabled();
     });
+
+    test(`on ${screen}, New box keeps its × as it scrolls`, async ({
+      page,
+    }) => {
+      await open(page);
+      const sheet = await newBox(page);
+      await sheet.evaluate((e) => (e.scrollTop = e.scrollHeight));
+      expect(await sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(40);
+      await expect(
+        sheet.getByRole("heading", { name: "New box" }),
+      ).toBeInViewport({ ratio: 1 });
+      // A press at its middle reaches it: nothing lies over it.
+      await sheet.getByRole("button", { name: "Close dialog" }).click();
+      await expect(sheet).toHaveCount(0);
+    });
   });
 
 for (const size of sizes) {

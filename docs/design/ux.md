@@ -379,17 +379,18 @@ a box. What the newest box has is ticked at first, or without any box only the f
 list. With just one there is nothing to tick, and the login warning names it. In order: for the
 first box "A box is a separate place on the hub's computer where agents work."; the name; the ticks;
 the login warning, directly below them; the bind-mounted folders. **Create box** stays in sight
-while the rest scrolls, with what went wrong and "Needs a live connection" above it. The login
-warning names every login in the request, even on a retry of an older request. For Claude Code alone
-it says "Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged
+while the rest scrolls, with what went wrong and "Needs a live connection" above it, and so do the
+title and ×, except where they and the button would leave no room between them. The login warning
+names every login in the request, even on a retry of an older request. For Claude Code alone it
+says "Your Claude Code login is copied in, if Host has one. Your agents on Host may get logged
 out." The app can't know that before the copy, so the words claim none. Where the hub can't delete
-boxes it adds "A box can't be deleted yet." With boxes off it says only that, with the hub's reason.
-The app saves the Create and its key before sending it. Until the hub answers, the sheet is locked,
-and the app asks again with that key after a reconnect, after a reload, or 2 s after a silence, so
-no second box is made. The sheet closes when the box shows up in the list. On `ok` the app sends one
-`box.start`, unless the Create was saved by an earlier run. A `setup` failure keeps what was typed
-and reads as a Start's does, "Couldn't start: …"; `noLogin` adds "No Claude Code login to copy."
-under the box.
+boxes it adds "A box can't be deleted yet." With boxes off it says only that, with the hub's
+reason. The app saves the Create and its key before sending it. Until the hub answers, the sheet is
+locked, and the app asks again with that key after a reconnect, after a reload, or 2 s after a
+silence, so no second box is made. The sheet closes when the box shows up in the list. On `ok` the
+app sends one `box.start`, unless the Create was saved by an earlier run. A `setup` failure keeps
+what was typed and reads as a Start's does, "Couldn't start: …"; `noLogin` adds "No Claude Code
+login to copy." under the box.
 
 **Adding a harness.** Where the hub can (`boxes.addHarness`), a box's sheet has a row for each
 harness that boxes can have and this one hasn't, between "Copy login again…" and "Restart box…":
