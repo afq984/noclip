@@ -92,7 +92,7 @@ export function trouble(
   }
   // Stop can reach us before the started receipt for a message already on screen.
   return runOver(model.agent, m) &&
-    !shows(events, m) &&
+    !shows(model, events, m) &&
     !clearedAway(model.page, m)
     ? {
         why: `The agent's run ended before it started on this, so it may not have worked on it. ${twice}`,
@@ -155,9 +155,21 @@ function progress(model: HubStore, m: BoxMessage) {
   if (s.state !== "done")
     return model.boxSends.unconfirmed(m) ? "Not confirmed yet" : "Sending…";
   // An acknowledged message can still be dropped on Stop.
-  return s.receipt?.includes("started")
-    ? `✓ Taken by the agent ${time(s.at)}`
-    : "◷ Waiting";
+  if (s.receipt?.includes("started"))
+    return `✓ Taken by the agent ${time(s.at)}`;
+  // The harness holds it. Only a turn that was open at the tap, and still is, is known not to be
+  // the message's own: then it goes in where one that the hub holds would. A command that gets a
+  // turn of its own is sent only when none is open, so of one this never holds.
+  const a = model.agent;
+  // Of a harness that takes none during a turn nothing is claimed.
+  if (!(
+    m.turn &&
+    a?.turn === m.turn &&
+    a.driver?.state === "live" &&
+    reportOf(model, a.kind)?.midTurn
+  ))
+    return "◷ Waiting";
+  return `◷ ${waiting(model, a, m.rid)}`;
 }
 
 /** The user's messages to the box agent on screen that its conversation doesn't show yet, or
@@ -172,7 +184,7 @@ export function boxPending(
     message = `send:${m.rid}`;
   if (echo) carryOpen(model, message, (e) => e.uid === echo);
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && (shows(events, m) || clearedAway(model.page, m)))
+  if (!wrong && (shows(model, events, m) || clearedAway(model.page, m)))
     return nothing;
   const sends = model.boxSends;
   const a = model.agent!;

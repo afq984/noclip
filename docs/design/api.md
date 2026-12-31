@@ -683,7 +683,8 @@ next version, and can be cancelled ([adapter-codex.md](adapter-codex.md)).
 device and `rid`. A message's state is
 `box.send.state{rid,kind,version,at,state,…}`: `queued` (`queuePos`), `sending`, `done` (`outcome`,
 `reason`) or `none`, with `receipt` and `promptUid`: the `uid` of the conversation's event for the message, from its
-first state on. The app hides its own copy once the conversation shows an event with that `uid`.
+first state on. The app hides its own copy once the conversation shows an event with that `uid`, and keeps it
+hidden while another conversation is on screen: the harness has the message.
 
 - **`promptUid`** is the `uid` of the event that shows a text message in the conversation, for the app to hide its own
   copy by. Every state of a message that was saved to be sent has it, `queued` included; one refused at once, `none`,

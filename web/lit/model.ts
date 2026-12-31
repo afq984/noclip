@@ -1063,6 +1063,7 @@ export class HubStore extends HubState {
               : m.events,
         };
         this.pages = new Map(this.pages).set(id, page);
+        this.boxSends.showed(page.events);
         this.storePage(id, page);
         if (earlier) {
           // A page of nothing but steps brings no message: the one before it is asked for.
@@ -1098,6 +1099,7 @@ export class HubStore extends HubState {
             liveness: m.liveness ?? page.liveness,
           };
           this.pages = new Map(this.pages).set(id, next);
+          this.boxSends.showed(m.events);
           this.storeGrowingPage(id, next);
         }
         break;
@@ -1324,6 +1326,7 @@ export class HubStore extends HubState {
     if (signedIn !== this.signedIn || this.pages.has(id)) return;
     if (!page || this.deleted.has(m) || legacyPage(page)) return;
     this.pages = new Map(this.pages).set(id, page);
+    this.boxSends.showed(page.events);
     if (id !== this.draftKey) return;
   }
   /** The waits for an agent's next record, its background work held meanwhile. */

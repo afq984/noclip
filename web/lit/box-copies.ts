@@ -2,9 +2,15 @@ import type { EventID, Page, TranscriptEvent } from "../shared/protocol.ts";
 import type { BoxMessage } from "./box-send.ts";
 import { compareEventIDs, type HubStore } from "./model.ts";
 
-/** Whether the conversation shows the user's message itself, so that the app's copy goes. */
-export const shows = (events: TranscriptEvent[], m: BoxMessage) =>
-  !!m.state?.promptUid && events.some((e) => e.uid === m.state!.promptUid);
+/** Whether the conversation shows the user's message itself, or one has, so that the app's copy
+ * goes. */
+export const shows = (
+  model: HubStore,
+  events: TranscriptEvent[],
+  m: BoxMessage,
+) =>
+  model.boxSends.wasShown(m) ||
+  (!!m.state?.promptUid && events.some((e) => e.uid === m.state!.promptUid));
 
 /** Whether it was answered in a conversation that a /clear has ended since: the new one doesn't
  * have it, and it isn't to come back below that. One still waiting is not answered. */
@@ -27,7 +33,12 @@ export function copied(model: HubStore): Set<EventID> {
   const events = model.page?.events ?? [];
   for (const m of model.boxSends.of(model.agent)) {
     const { after } = m;
-    if (!after || !maybeIn(m) || shows(events, m) || clearedAway(model.page, m))
+    if (
+      !after ||
+      !maybeIn(m) ||
+      shows(model, events, m) ||
+      clearedAway(model.page, m)
+    )
       continue;
     const row = events.find(
       (e) =>

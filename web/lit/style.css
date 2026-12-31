@@ -1235,9 +1235,40 @@ hub-new-agent {
 .new-box-foot > .box-sheet-act {
   margin-top: 0;
 }
-/* What the keyboard goes to stops above the foot. */
+/* Its title and × stay above, as the model picker's do. */
+.sheet:has(.new-box-foot) > h2 {
+  position: sticky;
+  /* Counted from within the sheet's padding, which it covers too. */
+  top: calc(-1 * var(--space-5));
+  z-index: 1;
+  margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) 0;
+  padding: var(--space-5) var(--space-5) var(--space-2);
+  background: var(--bg-card);
+}
+.sheet:has(.new-box-foot) > .sheet-close {
+  position: sticky;
+  top: calc((var(--leading-lg) - var(--target)) / 2);
+  z-index: 2;
+}
+.sheet:has(.new-box-foot) > .new-box-form {
+  margin-top: var(--space-1);
+}
+/* What the keyboard goes to stops below the title and above the foot. */
 .sheet:has(.new-box-foot) {
-  scroll-padding-bottom: 6rem;
+  scroll-padding-block: 3.5rem 6rem;
+}
+/* Where the title and the button would leave no room between them, as with the keyboard up on a
+   phone on its side, the title scrolls away. */
+.sheet-backdrop:has(.new-box-foot) {
+  container: new-box / size;
+}
+@container new-box (max-height: 279px) {
+  .sheet:has(.new-box-foot) > :is(h2, .sheet-close) {
+    position: static;
+  }
+  .sheet:has(.new-box-foot) {
+    scroll-padding-top: 0;
+  }
 }
 .new-box-form .box-sheet-act .spinner {
   margin-right: var(--space-2);

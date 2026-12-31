@@ -315,7 +315,13 @@ for (const started of [false, true])
     await send(page, "After this, the index.");
     await expect.poll(() => sends(page)).toBe(1);
     await receipt(page, "acknowledged");
-    await expect(pending(page).locator(".msg-meta")).toHaveText("Waiting");
+    // The harness holds it: it says when it goes in, and there's nothing to take back.
+    await expect(pending(page).locator(".msg-meta")).toHaveText(
+      "Waiting · goes in at a safe point",
+    );
+    await expect(
+      pending(page).getByRole("button", { name: "Cancel" }),
+    ).toHaveCount(0);
     if (started) {
       await receipt(page, "started");
       await expect(pending(page)).toContainText("Taken by the agent");
@@ -327,6 +333,34 @@ for (const started of [false, true])
     await expect(
       pending(page).getByRole("button", { name: "Send again" }),
     ).toHaveCount(started ? 0 : 1);
+  });
+
+// Claude Code gets /clear only between turns, and says it has started on a message a little after
+// the turn that the message itself opens.
+for (const [what, scenario, text] of [
+  ["a /clear sent with no turn open", "background", "/clear"],
+  ["a message sent with no turn open", "background", "Check the links too."],
+  [
+    "a message sent during the turn before",
+    "working",
+    "After this, the index.",
+  ],
+] as const)
+  test(`of ${what} no place is claimed in the turn that opens`, async ({
+    page,
+  }) => {
+    await open(page, scenario);
+    await page.evaluate(() => window.__mockHub!.failNextBox("unacknowledged"));
+    await send(page, text);
+    await expect.poll(() => sends(page)).toBe(1);
+    await page.evaluate(() =>
+      window.__mockHub!.boxScene("a-scenario", {
+        status: "working",
+        turn: "t-next",
+      }),
+    );
+    await receipt(page, "acknowledged");
+    await expect(pending(page).locator(".msg-meta")).toHaveText("Waiting");
   });
 
 test("a queued message the agent then refuses comes back with Send again", async ({
