@@ -8,7 +8,7 @@ import { html, nothing } from "lit";
 import { boxDropped, boxRecoveryText } from "../shared/recovery.ts";
 import type { Agent, TranscriptEvent } from "../shared/protocol.ts";
 import { runOver, type BoxMessage } from "./box-send.ts";
-import { shows } from "./box-copies.ts";
+import { clearedAway, shows } from "./box-copies.ts";
 import { boxHold, talksTo } from "./boxes.ts";
 import { heldFor } from "./catch-up.ts";
 import { clears } from "./clear.ts";
@@ -162,7 +162,8 @@ export function boxPending(
     message = `send:${m.rid}`;
   if (echo) carryOpen(model, message, (e) => e.uid === echo);
   // The conversation can show it before the agent says it has started on it.
-  if (!wrong && shows(events, m)) return nothing;
+  if (!wrong && (shows(events, m) || clearedAway(model.page, m)))
+    return nothing;
   const sends = model.boxSends;
   const a = model.agent!;
   // As it will look once it's in, so that nothing jumps.

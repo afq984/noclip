@@ -150,6 +150,23 @@ test("one that waits for the turn's end says so", async ({ page }) => {
   );
 });
 
+test("a message answered before it doesn't come back below the new conversation", async ({
+  page,
+}) => {
+  await page.goto(`/a/box:host/${idle}${scenario}`);
+  await expect(field(page)).toBeVisible();
+  // Delivered, and the harness never said that it started on it.
+  await page.evaluate(() => window.__mockHub!.failNextBox("waiting"));
+  await field(page).fill("Alpha two.");
+  await page.getByTestId("composer-send").click();
+  await expect(transcript(page)).toContainText("Alpha two.");
+  await expect(page.getByTestId("pending-message")).toHaveCount(0);
+  await clear(page);
+  await expect(cleared(page)).toBeVisible();
+  await expect(transcript(page)).not.toContainText("Alpha two.");
+  await expect(page.getByTestId("pending-message")).toHaveCount(0);
+});
+
 test("a subagent's page goes on over it, with the way back to its part before", async ({
   page,
 }) => {

@@ -690,6 +690,8 @@ first state on. The app hides its own copy once the conversation shows an event 
   can't always tell joined messages apart, and then only the last one's `uid` is there ("Conversations" below). So the
   app also drops its copy once `receipt` has `started`. The hub tells that at least 300 ms after it learned it, behind
   the conversation's own updates, which usually show the message by then.
+- **Over a `/clear`** the new conversation has no event for what was said before, so the app also hides a copy whose
+  state is `done`, delivered, and older than the page's `cleared.at`. One that still waits stays.
 - **`rid`** is `b` and 64 random lowercase hex digits, made at the tap and saved, with the whole message, before it is
   posted. `send.query` and `send.cancel` take these IDs and answer with `box.send.state`.
 - **While Antigravity's question waits** for the next message, only one that the user or the agent's starter wrote since

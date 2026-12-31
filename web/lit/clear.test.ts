@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page, TranscriptEvent } from "../shared/protocol.ts";
+import { clearedAway } from "./box-copies.ts";
+import type { BoxMessage } from "./box-send.ts";
 import { beginsCleared, clears, earlierPath } from "./clear.ts";
 
 test("a /clear by any of its names, with a name for the old conversation", () => {
@@ -29,4 +31,19 @@ test("the conversation before is read where the files are", () => {
   assert.equal(earlierPath("box:b-1", "claude/s"), "/c/box:b-1/claude/s");
   assert.equal(earlierPath("box:host", "claude/s"), "/c/local/claude/s");
   assert.equal(earlierPath("local", "claude/s"), "/c/local/claude/s");
+});
+
+test("only what was answered before a /clear is gone with it", () => {
+  const sent = (state: object) => ({ state }) as BoxMessage;
+  const page = { cleared: { at: 10 } } as Page;
+  const answered = { state: "done", outcome: "delivered", at: 9 };
+  assert.equal(clearedAway(page, sent(answered)), true);
+  assert.equal(clearedAway(page, sent({ ...answered, at: 11 })), false);
+  assert.equal(clearedAway({} as Page, sent(answered)), false);
+  for (const state of [
+    { state: "queued", at: 9 },
+    { state: "sending", at: 9 },
+    { state: "done", outcome: "unconfirmed", at: 9 },
+  ])
+    assert.equal(clearedAway(page, sent(state)), false, state.state);
 });

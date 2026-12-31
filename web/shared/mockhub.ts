@@ -291,7 +291,7 @@ export class MockHub {
     a.conv = { ...a.conv!, key: `${before}-2` };
     const page = this.emptyPage(a);
     page.events = [{ id: "1:0", kind: "user", source: "command", text: "/clear" }];
-    page.cleared = { at: this.clock, before };
+    page.cleared = { at: ++this.clock, before }; // after whatever it took before
     this.delta(a);
   }
   /** What noclip holds for a run that can't take it was never sent. */
