@@ -612,3 +612,78 @@ func TestElsewhereAfterClear(t *testing.T) {
 	term = f.holds(t, next, "cli")
 	f.elsewhere(t, agent, term.open())
 }
+
+// written is what Cleared would list of the host's agent, each with whether it was written to.
+func (f *players) written(t *testing.T, agent string) (out []string) {
+	t.Helper()
+	past, err := clearedBut(t.Context(), f.db, "no box")
+	check(t, err)
+	for _, p := range past {
+		if p.Agent == agent {
+			out = append(out, fmt.Sprint(p.Session, " ", p.Said))
+		}
+	}
+	return out
+}
+
+// A command of the user's own with a /clear's name moves nothing, and what it wrote can be
+// read after the /clear that does.
+func TestLeftAfterOwnCommand(t *testing.T) {
+	f := newPlayers(t)
+	who := f.boss
+	path := filepath.Join(f.said, "clear")
+	usual, err := os.ReadFile(path)
+	check(t, err)
+	f.play(t, "clear", opens, says("skill"))
+	first := f.session(t, who.Agent)
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "/new page")
+	f.turns(t, who, 1)
+	check(t, os.WriteFile(path, usual, 0600))
+	f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
+	until(t, "another session", func() bool { return f.session(t, who.Agent) != first })
+	if got, want := f.written(t, who.Agent), []string{first + " true"}; !slices.Equal(got, want) {
+		t.Errorf("left %q, want %q", got, want)
+	}
+}
+
+// A /clear that a Stop cut off moved nothing: no later conversation with words is left out
+// for it.
+func TestLeftAfterClearCutOff(t *testing.T) {
+	f := newPlayers(t)
+	who := f.boss
+	say := func(text string) {
+		t.Helper()
+		f.message(t, "dev_phone", launch.HostID, who.Agent, text)
+		f.heard(t, who, text)
+	}
+	clear := func() {
+		t.Helper()
+		from := f.session(t, who.Agent)
+		f.message(t, "dev_phone", launch.HostID, who.Agent, "/clear")
+		until(t, "another session", func() bool { return f.session(t, who.Agent) != from })
+	}
+	path := filepath.Join(f.said, "clear")
+	usual, err := os.ReadFile(path)
+	check(t, err)
+	f.play(t, "clear", "wait never")
+	say("/clear")
+	f.stop(t, who)
+	check(t, os.WriteFile(path, usual, 0600))
+	who = f.resume(t, who)
+	var want []string
+	left := func(said bool) { want = append(want, fmt.Sprint(f.session(t, who.Agent), " ", said)) }
+	say("one")
+	left(true)
+	clear()
+	say("two")
+	left(true)
+	clear()
+	left(true) // empty, and listed: one too many, as the pairs aren't known
+	clear()
+	say("three")
+	left(true)
+	clear()
+	if got := f.written(t, who.Agent); !slices.Equal(got, want) {
+		t.Errorf("left %q, want %q", got, want)
+	}
+}

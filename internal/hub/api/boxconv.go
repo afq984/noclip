@@ -130,15 +130,19 @@ func (x *connection) openBox(id, m, key, watchKey string) {
 			v.box = agents[i].Box.Box
 			agent := agents[i].Box.Agent
 			v.who, v.open = "box "+v.box+": agent "+agent, func() (Conversation, error) { return x.s.Boxes.Converse(v.box, agent) }
-		} else if box, ok := strings.CutPrefix(m, "box:"); ok && x.s.Boxes.ConversePast != nil && x.past(box, key) != nil {
-			p := x.past(box, key)
+		} else {
+			var p *boxes.Past
+			if box, ok := strings.CutPrefix(m, "box:"); ok && x.s.Boxes.ConversePast != nil {
+				p = x.past(box, key)
+			}
+			if p == nil {
+				x.err(id, "not_found")
+				return
+			}
 			v.box = p.Box
 			v.who, v.open = "box "+p.Box+": before a /clear of agent "+p.Agent, func() (Conversation, error) {
 				return x.s.Boxes.ConversePast(p.Box, p.Agent, p.Session)
 			}
-		} else {
-			x.err(id, "not_found")
-			return
 		}
 	}
 	x.mu.Lock()
