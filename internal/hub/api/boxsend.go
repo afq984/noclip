@@ -38,7 +38,10 @@ func (x *connection) refuseSend(id, code string, again bool) {
 }
 
 func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
-	aim := get[struct{ Run, Turn, Question string }](req, "aim")
+	aim := get[struct {
+		Run, Turn, Question string
+		Seen                *int64
+	}](req, "aim")
 	payload := get[struct {
 		Text, Key string
 		Blocks    json.RawMessage
@@ -47,7 +50,7 @@ func (x *connection) boxSend(id string, req map[string]json.RawMessage) {
 		Approve   bool
 	}](req, "payload")
 	q := boxes.Send{Device: x.device, RID: get[string](req, "rid"), Box: get[string](req, "box"), Agent: get[string](req, "agent"),
-		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Question: aim.Question,
+		Kind: get[string](req, "kind"), Run: aim.Run, Turn: aim.Turn, Question: aim.Question, Seen: aim.Seen,
 		Text: payload.Text, Answers: payload.Answers, Approve: payload.Approve, Blocks: payload.Blocks,
 		Comments: payload.Comments}
 	_, m := req["m"]

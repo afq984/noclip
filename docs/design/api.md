@@ -693,6 +693,9 @@ first state on. The app hides its own copy once the conversation shows an event 
 - **While Antigravity's question waits** for the next message, only one that the user or the agent's starter wrote since
   it was asked goes. All else waits, in its order, until a turn ends without a question. For that one there is room
   behind a full queue. A Resume leaves no question open.
+- **`seen`**, in the `aim` of a prompt, is the agent's `completionSeq` as the app saw it at the tap. If the question came
+  with another, as for a message that was held offline, the user hadn't seen it: the message waits as those before the
+  question do. Without `seen`, from an app that doesn't know it, a message that comes after the question answers it.
 - **`run`** is `driver.run` as the app saw it at the tap: `aim: {run}` on a prompt, `aim: {run, turn}` on an Interrupt,
   `aim: {run, question}` on an answer. `agent.stop` and `agent.resume` carry it too. Nothing is ever moved to a later
   run, but by a prompt that asks for a resume.

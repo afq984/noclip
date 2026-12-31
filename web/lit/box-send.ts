@@ -33,6 +33,8 @@ export type BoxMessage = {
   agent: string;
   /** The agent's run at the tap. A message never moves to a later one. */
   run: string;
+  /** The agent's completionSeq at the tap, which tells the hub what question it can answer. */
+  seen?: number;
   text: string;
   /** The pictures and files the hub keeps for this message. */
   files?: SentFile[];
@@ -415,6 +417,7 @@ export class BoxSends {
         box: a.box!.box,
         agent: a.box!.agent,
         run: a.driver?.run ?? "",
+        seen: a.completionSeq,
         ...(a.driver?.resume
           ? { resumes: anyway ? { anyway: true } : {} }
           : {}),
@@ -620,7 +623,7 @@ export class BoxSends {
       box: m.box,
       agent: m.agent,
       kind: "text",
-      aim: { run: m.run },
+      aim: { run: m.run, ...(m.seen === undefined ? {} : { seen: m.seen }) },
       ...(m.resumes && model.boxSupport?.sendResumes
         ? {
             resume: true,

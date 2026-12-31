@@ -108,15 +108,19 @@ test("a message is saved before it's posted, and a later run posts it again unde
   );
   assert.equal(asked!.box, "b-scenario");
   assert.equal(asked!.agent, "a-scenario");
-  assert.deepEqual(asked!.aim, { run: "j-scenario" });
+  const seen = first.model.agent!.completionSeq;
+  assert.deepEqual(asked!.aim, { run: "j-scenario", seen });
   assert.match(asked!.rid, /^b[0-9a-f]{64}$/);
   assert.equal(first.saved().messages[0]!.posted, true);
   first.model.dispose();
 
+  // A turn that ended since may have asked something, which the user hadn't seen.
+  hub.boxes.scene("a-scenario", { completionSeq: seen + 1 });
   const second = await run(t, hub, first.storage);
+  assert.equal(second.model.agent!.completionSeq, seen + 1);
   assert.deepEqual(
-    second.posted().map((m) => [m.rid, m.payload]),
-    [[asked!.rid, { text: "Check the links." }]],
+    second.posted().map((m) => [m.rid, m.payload, m.aim]),
+    [[asked!.rid, { text: "Check the links." }, { run: "j-scenario", seen }]],
   );
   hub.holdSendRequests(false);
   await settle();

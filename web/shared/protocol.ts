@@ -1153,7 +1153,9 @@ export type BoxSend = {
   /** `run` is the agent's driver.run as the app saw it at the tap. */
   | {
       kind: "text";
-      aim: { run: string };
+      /** `seen` is the agent's completionSeq at the tap: the message doesn't answer a question that
+       * the app didn't have yet. */
+      aim: { run: string; seen?: number };
       payload: { text: string; blocks?: PromptBlock[]; comments?: LineComment[] };
       /** `run` is an ended one the user saw: resume the agent from it and hold this for the new run.
        * Only where the welcome says `sendResumes`. */

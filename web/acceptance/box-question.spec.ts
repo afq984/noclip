@@ -100,7 +100,7 @@ for (const [several, parts] of [
     true,
     [
       { question: "Which color?", options: ["Blue", "Green"] },
-      { question: "Which sizes?", options: ["S", "L"] },
+      { question: "Which sizes?\nTell me why.", options: ["S", "L"] },
     ],
   ],
 ] as const)
@@ -151,6 +151,7 @@ for (const [several, parts] of [
       }
       for (const q of parts) {
         await expect(row).toContainText(q.question);
+        expect(await row.innerText()).toContain(q.question); // with its line ends
         await expect(row.getByRole("listitem")).toContainText(
           parts.flatMap((q) => q.options),
         );
