@@ -279,9 +279,25 @@ test.describe("a box conversation in History on a phone", () => {
           stopped ? "Box work (Stopped) · ~/shop" : "Box work · ~/shop",
         );
         if (stopped) {
-          const folder = past.locator(".history-where");
+          const folder = past.locator(".history-folder");
           expect(
             await folder.evaluate((el) => el.scrollWidth > el.clientWidth),
+          ).toBe(true);
+          // The start is what's cut: the folder's own name, at the path's end, stays in sight.
+          expect(
+            await folder.evaluate((el) => {
+              const text = el.querySelector("bdi")!;
+              const node = [...text.childNodes].find(
+                (n) => n.nodeType === Node.TEXT_NODE && n.textContent,
+              )!;
+              const range = document.createRange();
+              const length = node.textContent!.length;
+              range.setStart(node, length - 4);
+              range.setEnd(node, length);
+              const end = range.getBoundingClientRect();
+              const seen = el.getBoundingClientRect();
+              return end.left >= seen.left && end.right <= seen.right + 1;
+            }),
           ).toBe(true);
           const state = past.getByText("(Stopped)", { exact: true });
           await expect(state).toBeInViewport({ ratio: 1 });

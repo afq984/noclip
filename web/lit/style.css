@@ -3880,14 +3880,21 @@ p {
 }
 /* Cut the folder before the box name. Its state and the age keep their width. */
 .history-machine,
-.history-where {
+.history-folder {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .history-where {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
   flex-shrink: 1000000;
   white-space: pre;
+}
+/* A long path loses its start, not the folder's own name. */
+.history-folder {
+  direction: rtl;
 }
 /* A list with no agents. */
 .list-none,

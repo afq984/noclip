@@ -1861,7 +1861,16 @@ export class HubApp extends SignalWatcher(LitElement) {
         ><bdi>${row.label || row.title || row.term}</bdi></span
       >
       <span class="row-line2 history-line"
-        >${machine ? html`<span class="history-machine">${machine}</span>` : nothing}${note ? html`<span>&nbsp;(${note})</span>` : nothing}${folder ? html`<span class="history-where">${machine ? " · " : ""}${folder}</span>` : nothing}${where ? html`<span>&nbsp;·&nbsp;</span>` : nothing}<span
+        >${machine ? html`<span class="history-machine">${machine}</span>` : nothing}${note ? html`<span>&nbsp;(${note})</span>` : nothing}${
+          folder
+            ? html`<span class="history-where"
+                >${machine ? html`<span>${" · "}</span>` : nothing}<span
+                  class="history-folder"
+                  ><bdi dir="ltr">${folder}</bdi></span
+                ></span
+              >`
+            : nothing
+        }${where ? html`<span>&nbsp;·&nbsp;</span>` : nothing}<span
           >${days > 0 ? `${days}d` : html`<hub-age .since=${row.lastSeenAt} .now=${m.now}></hub-age>`}${word && word !== note ? ` · ${word}` : ""}</span
         ></span
       >
