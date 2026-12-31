@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import type { HubFileView } from "../lit/file-view.ts";
 import { expect, test } from "../shared/browser-test.ts";
@@ -804,4 +805,41 @@ for (const [when, session, words] of [
     const dialog = page.getByRole("dialog", { name: "Stop agent" });
     await expect(dialog).toContainText(words);
     if (!session) await expect(dialog).not.toContainText("resume");
+  });
+
+for (const [place, term, scenario] of [
+  ["host", "a-2-idle", "box-host-mixed"],
+  ["b-scenario", "a-scenario", "box-agent-working"],
+] as const)
+  test(`Antigravity on ${place} keeps /clear in the field`, async ({
+    page,
+  }) => {
+    const { harnesses } = JSON.parse(
+      readFileSync(
+        new URL("../shared/testdata/box-examples.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    await page.goto(`/a/box:${place}/${term}?mock=1&scenario=${scenario}`);
+    const input = page.getByTestId("composer-input");
+    await expect(input).toBeVisible();
+    await offer(page, harnesses);
+    await page.evaluate((id) => {
+      window.__mockHub!.boxScene(id, {
+        kind: "agy",
+        harnessName: "Antigravity",
+      });
+    }, term);
+    for (const text of ["/clear", "/new", "/reset"]) {
+      await input.fill(text);
+      await expect(page.locator("#composer-hint")).toHaveText(
+        `Antigravity's ${text} doesn't work in noclip yet. Start a new agent instead.`,
+      );
+      await expect(page.getByTestId("composer-send")).toBeDisabled();
+      await input.press("Control+Enter");
+      await expect(input).toHaveValue(text);
+    }
+    expect(
+      await page.evaluate(() => window.__mockHub!.inspect().sends),
+    ).toEqual([]);
   });

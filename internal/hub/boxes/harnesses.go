@@ -58,7 +58,7 @@ var harnesses = []Harness{
 		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
 	{Kind: "codex", Name: "Codex", Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true), ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
 		Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact}, Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
-	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true, FolderPrograms: true, Files: true},
+	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true, TerminalOnly: []string{"clear", "new", "reset"}, FolderPrograms: true, Files: true},
 }
 
 // Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says
