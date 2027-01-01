@@ -94,7 +94,7 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				}
 				with := s.codex()
 				if with.Model != "" && with.Effort == "" {
-					if with.Effort, err = db.usualEffort(ctx, k.Box, s.Harness, with.Model); err != nil {
+					if with.Effort, err = db.usualEffort(ctx, s.Harness, with.Model); err != nil {
 						return inputLine{}, err
 					}
 				}

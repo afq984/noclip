@@ -65,13 +65,13 @@ func TestCodexModels(t *testing.T) {
 		t.Error("has a list already:", got)
 	}
 	check(t, os.WriteFile(filepath.Join(folder, "go-models"), nil, 0600))
-	select {
-	case b := <-told:
-		if b.Box != launch.HostID {
-			t.Error("told of", b.Box)
+	for places := map[string]bool{}; len(places) < len(f.ids); {
+		select {
+		case b := <-told:
+			places[b.Box] = true
+		case <-time.After(20 * time.Second):
+			t.Fatal("the app wasn't told of the models")
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the app wasn't told of the models")
 	}
 	if got, want := lists("codex"), "[{vast-3 Vast 3.0 For hard work [low high] low} {swift-3 swift-3  [] }]"; got != want {
 		t.Errorf("offers %s, want %s", got, want)
@@ -107,6 +107,35 @@ func TestCodexModels(t *testing.T) {
 	}
 	if a, err := readAgent(t.Context(), f.db, launch.HostID, y); err != nil || a.Model != "" || a.Effort != "" {
 		t.Errorf("Codex hasn't said what it uses, and the app is told of %+v (%v)", a, err)
+	}
+}
+
+// A harness has one list. So the first Codex agent of a box is offered the models that one on the
+// host told, and one that starts without network, with the few built into its program, takes none out.
+func TestCodexModelsEverywhere(t *testing.T) {
+	withCodex(t)
+	f := hostFleet(t)
+	f.paired(t, "dev_phone")
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, f.ids[0])
+	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
+	few := `{"data":[{"id":"swift-3","model":"swift-3","displayName":"Swift","hidden":false,"supportedReasoningEfforts":[]},` +
+		`{"id":"old-2","model":"old-2","displayName":"Old 2","hidden":false,"supportedReasoningEfforts":[]}],"nextCursor":null}`
+	offered := func(id string) (all []string) {
+		v, err := records{f.db}.view(t.Context(), id, nil)
+		check(t, err)
+		for _, m := range v.ModelsOf["codex"] {
+			all = append(all, m.Value)
+		}
+		return all
+	}
+	for i, x := range []struct{ models, want string }{{codexModels, "[vast-3 swift-3]"}, {few, "[vast-3 swift-3 old-2]"}} {
+		dir := codexIntent(t, fmt.Sprint(i), map[string]string{"thread": []string{thread1, thread2}[i], "models": x.models}).Requested.Folder
+		_, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: fmt.Sprint(i), Box: launch.HostID, Harness: "codex", Folder: dir})
+		check(t, err)
+		until(t, x.want+" on the host", func() bool { return fmt.Sprint(offered(launch.HostID)) == x.want })
+		if got := offered(f.ids[0]); fmt.Sprint(got) != x.want {
+			t.Errorf("the box offers %s, want %s", got, x.want)
+		}
 	}
 }
 
@@ -152,7 +181,7 @@ func TestCodexModelPicked(t *testing.T) {
 		return strings.Join(all, ",")
 	}
 	turns(1)
-	until(t, "its models", func() bool { return count(t, f.db, "harness_models") == 1 })
+	until(t, "its models", func() bool { return count(t, f.db, "harness_lists") == 1 })
 	if got, err := f.m.AgentModels(t.Context(), id, made.Agent); err != nil || got.Value != "swift-3" || got.Effort != "" || len(got.Models) != 2 || got.Next != nil {
 		t.Errorf("offers %+v (%v)", got, err)
 	}

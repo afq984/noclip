@@ -78,32 +78,32 @@ func (m *Manager) changed(id string, now *found) {
 	m.tell(b)
 }
 
-// modelsChanged tells the hub what box id offers, once its agents may have listed
-// other models. A box without a list of its own offers the latest of all, so if that
-// is another one than when this last looked, those boxes are told of too.
-func (m *Manager) modelsChanged(id string) {
-	m.changed(id, nil)
-	latest, err := records{m.store}.latestModels(m.ctx, "")
-	if err == nil && m.newest(latest) {
-		var others string
-		err = m.store.DB.QueryRowContext(m.ctx, `SELECT coalesce(group_concat(id,' '),'') FROM boxes
-			WHERE id<>? AND id NOT IN (SELECT box FROM agent_models WHERE list<>'[]')`, id).Scan(&others)
-		for _, other := range strings.Fields(others) {
-			m.changed(other, nil)
+// modelsChanged tells the hub of every box, if a harness offers other models than when this last
+// looked. Call it once a list may have been saved.
+func (m *Manager) modelsChanged() {
+	var lists, all string
+	err := m.store.DB.QueryRowContext(m.ctx, `SELECT coalesce((SELECT json_group_array(harness||list) FROM harness_lists),''),
+		coalesce((SELECT group_concat(id,' ') FROM boxes),'')`).Scan(&lists, &all)
+	if err != nil {
+		if m.ctx.Err() == nil {
+			log.Printf("the boxes may not be told of the models that harnesses list: %v", err)
 		}
+		return
 	}
-	if err != nil && m.ctx.Err() == nil {
-		log.Printf("other boxes may not be told of the models that box %s lists: %v", id, err)
+	if m.newest(lists) {
+		for id := range strings.FieldsSeq(all) {
+			m.changed(id, nil)
+		}
 	}
 }
 
-// newest keeps the latest list of models, and says whether it's another one.
-func (m *Manager) newest(list string) bool {
+// newest keeps the lists of models, and says whether they're others.
+func (m *Manager) newest(lists string) bool {
 	m.telling.Lock()
 	defer m.telling.Unlock()
 	was := m.latest
-	m.latest = list
-	return was != list
+	m.latest = lists
+	return was != lists
 }
 
 // last reports whether the last attempt on box id gave one of these reasons.

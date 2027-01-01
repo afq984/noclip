@@ -265,6 +265,31 @@ func TestAgyMarkerRollback(t *testing.T) {
 	execSQL(t, s.DB, "SELECT 1 FROM agy_prompts")
 }
 
+// An update starts with the models that agents told before: of Claude Code the latest, and of
+// another harness the fullest.
+func TestHarnessListsFromBefore(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, s.DB, `DROP TABLE harness_lists; DELETE FROM meta WHERE k='harness_lists';
+		INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES
+			('one','a','old','["old"]','','',0,0,0),('two','a','new','["new"]','','',0,0,0),('two','b','none','[]','','',0,0,0),('two','c','undated','["undated"]','','',0,0,0);
+		INSERT INTO run_starts(box,job,at) VALUES('one','old',1),('two','new',2),('two','none',3);
+		INSERT INTO harness_models(box,harness,list) VALUES('one','codex','["a","b"]'),('two','codex','["a"]'),('two','antigravity','["c"]')`)
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got string
+	if err := s.DB.QueryRow("SELECT group_concat(harness||list||asked,' ') FROM harness_lists").Scan(&got); err != nil ||
+		got != `antigravity["c"]0 claude["new"]0 codex["a","b"]0` {
+		t.Error(got, err)
+	}
+}
+
 func TestRetainNotificationsAndPairing(t *testing.T) {
 	s := baseWithBoxes(t, filepath.Join(t.TempDir(), "state"))
 	now := time.Now()

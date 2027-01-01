@@ -84,7 +84,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 		if !h.Models || !slices.Contains(v.Harnesses, h.Kind) {
 			continue
 		}
-		offers, err := r.offered(ctx, id, h.Kind)
+		offers, err := r.offered(ctx, h.Kind)
 		if err != nil {
 			return v, err
 		}

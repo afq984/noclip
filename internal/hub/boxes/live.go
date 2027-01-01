@@ -268,7 +268,7 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		ended(k, math.MaxInt64)
 	}
 	if models {
-		x.beside.Go(func() { x.m.modelsChanged(x.local.id) }) // the loop mustn't wait for who is told
+		x.beside.Go(x.m.modelsChanged) // the loop mustn't wait for who is told
 	}
 	if pass.blocked {
 		err = refuse(pass.Stalled[0], "its unread output blocks the box", errReleaseWaiting)

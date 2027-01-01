@@ -191,7 +191,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
 	if passed := q.asked != nil && q.asked.Model == ""; !passed && (q.Model != "" || q.Effort != "") {
-		list, err := r.offered(ctx, b.ID, q.Harness)
+		list, err := r.offered(ctx, q.Harness)
 		if err != nil {
 			return none, err
 		}

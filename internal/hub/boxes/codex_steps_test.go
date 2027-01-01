@@ -451,8 +451,7 @@ func codexRefused(t *testing.T, has []string, starts map[string]func(*AgentStart
 	check(t, f.m.SetRunning(t.Context(), f.ids[0], f.s, true))
 	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
 	// What Claude Code offers is nothing to Codex.
-	f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message)
-		VALUES(?,'a','a','[{"value":"default","name":"Default","efforts":["low"]}]','','',0,0,0)`, f.ids[0])
+	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"default","name":"Default","efforts":["low"]}]',0)`)
 	v, err := (records{f.db}).view(t.Context(), launch.HostID, nil)
 	if err != nil || !slices.Equal(v.Harnesses, has) {
 		t.Errorf("the host has %q (%v), want %q", v.Harnesses, err, has)

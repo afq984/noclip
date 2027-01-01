@@ -226,7 +226,7 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 	if err != nil || p.state != "tell" {
 		return p.state == "", err
 	}
-	list, err := records{r.local.db}.offered(ctx, w.Box, p.harness)
+	list, err := records{r.local.db}.offered(ctx, p.harness)
 	if err != nil {
 		return false, err
 	}
@@ -307,7 +307,7 @@ func listedModel(list []claude.Model, value string) (claude.Model, bool) {
 // pickForTurn has the next turn of an agent begin with what the user picks. Picking what is in use
 // takes back a pick that waits.
 func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string) error {
-	list, err := records{m.store}.offered(ctx, q.Box, harness)
+	list, err := records{m.store}.offered(ctx, harness)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotOpen, err)
 	}
@@ -365,7 +365,7 @@ func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string
 
 // turnModels is what such an agent uses and what waits, in the words of its harness's list.
 func (r records) turnModels(ctx context.Context, box, agent, harness string) (AgentModels, error) {
-	list, err := r.offered(ctx, box, harness)
+	list, err := r.offered(ctx, harness)
 	if err != nil {
 		return AgentModels{}, err
 	}

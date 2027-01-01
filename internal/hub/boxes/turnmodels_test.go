@@ -33,7 +33,7 @@ func newTurnPeer(t *testing.T, effort string) *turnPeer {
 	t.Helper()
 	p := &turnPeer{codexPeer: newCodexPeer(t, "create", "")}
 	p.paired(t, "device")
-	p.exec(t, "INSERT INTO harness_models(box,harness,list) VALUES(?,'codex',?)", p.b.ID, turnList)
+	p.exec(t, "INSERT INTO harness_lists VALUES('codex',?,0)", turnList)
 	if effort != "" {
 		p.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value) VALUES(?,'x','effort',0,?)", p.b.ID, effort)
 	}

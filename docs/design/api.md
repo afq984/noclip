@@ -515,10 +515,11 @@ resolver, so private names may be visible.
   first. Only modes that don't ask are listed, as the app can't answer approvals yet: for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
 - **The model and effort of a new agent** come from `Box.modelsOf`, which has a list for each harness, by its `kind`.
-  That of Claude Code is the same as `agent.models` gives: what it told last, to the box's agent that started latest, or
-  if none was told, to the latest of all. That of another harness is what it told last in this box. A list that names
-  none doesn't count. Without a list there is nothing to choose, and the harness isn't in the field. It is told with the
-  box, so the page has it at once, and the box targets below leave it out. `Box.models` is Claude Code's list again, for
+  Each harness has one list, saved in `harness_lists`, and it's the same in every box that has the harness: their programs
+  and logins are the host's. An agent's harness tells its models as the agent starts. That can be the list built into an
+  older program, or into one without network, so it only adds what the saved list lacks. Without a list there is nothing to
+  choose, and the harness isn't in the field. It is told with the box, so the page has it at once, and the box targets
+  below leave it out. `Box.models` is Claude Code's list again, for
   a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each list at its
   32 KiB a box with both harnesses would tell 96 KiB of them, more than the 65,536 B below and less than the 128 KiB
   that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
@@ -911,7 +912,7 @@ stay shown, since one that ends can start the agent again. When a task ends, Cla
 `working`, a new `turn` and `since`, and one more `completionSeq` at its result. Codex starts none.
 
 **Models of a harness with `modelNextTurn`,** which are Codex and Antigravity. The two requests are the same, and the hub answers both
-from its records. `agent.models` gives the list that the harness told last in this box, and in `value` and `effort`
+from its records. `agent.models` gives the harness's list, as `Box.modelsOf` has it, and in `value` and `effort`
 the pick that waits, or else what is in use. `agent.configure` saves a pick for the next turn, and `ok` says what that
 turn will have. To pick what is in use takes back one that waits, also with a model that the list doesn't have: its
 `value` is then the record's `model`. A model picked without an effort gets one that goes with it, and is

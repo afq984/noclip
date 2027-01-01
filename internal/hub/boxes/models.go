@@ -63,6 +63,9 @@ func saveModels(ctx context.Context, c *sql.Conn, k child, kind string, id int64
 		if err != nil {
 			return err
 		}
+		if err := addOffered(ctx, c, k, payload); err != nil {
+			return err
+		}
 		result, err := c.ExecContext(ctx, "UPDATE agent_models SET list=?3"+ofRun, k.Box, k.Job, string(list))
 		if err != nil {
 			return err
@@ -167,57 +170,6 @@ func readModels(ctx context.Context, db *store.Store, box, job string) (AgentMod
 	}
 	a.Name = cmp.Or(a.Name, model)
 	return a, err
-}
-
-// offered is what a harness listed last, for a new agent in a box. Of Claude Code that is
-// to the box's agent that started latest, or if none was told, to the latest of all. A damaged
-// list offers nothing, and the log says so: the box works without one.
-func (r records) offered(ctx context.Context, box, harness string) (list []claude.Model, err error) {
-	var said string
-	if harness == "claude" {
-		said, err = r.latestModels(ctx, box)
-	} else {
-		err = r.db.DB.QueryRowContext(ctx, "SELECT coalesce(max(list),'') FROM harness_models WHERE box=? AND harness=?", box, harness).Scan(&said)
-	}
-	if err != nil || said == "" {
-		return nil, err
-	}
-	if err := json.Unmarshal([]byte(said), &list); err != nil {
-		log.Printf("box %s offers no models of %s, the list saved last can't be read: %v", box, harness, err)
-		return nil, nil
-	}
-	return list, nil
-}
-
-// usualEffort is the effort that goes with a model where none is picked, or "" if the harness
-// lists none for it. Codex would take the one in config.toml, which is for the model there: with
-// another it can turn that model's reasoning off (measured with 0.177.3).
-func (r records) usualEffort(ctx context.Context, box, harness, model string) (string, error) {
-	list, err := r.offered(ctx, box, harness)
-	m, _ := listedModel(list, model)
-	return m.Usual, err
-}
-
-// saveOffered saves the models that an agent's harness offers, for the next agent.
-func saveOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
-	var said struct{ Models json.RawMessage }
-	json.Unmarshal(payload, &said) // what is damaged is as if it weren't said
-	if len(said.Models) == 0 {
-		return nil
-	}
-	return changeOne(ctx, c, `INSERT INTO harness_models(box,harness,list) SELECT box,harness,?3 FROM box_starts WHERE box=?1 AND job=?2
-		ON CONFLICT DO UPDATE SET list=excluded.list`, k.Box, k.Job, string(said.Models))
-}
-
-// latestModels is that list as saved, or "", and for the box "" the latest of all.
-// One that names no model is passed over.
-func (r records) latestModels(ctx context.Context, box string) (list string, err error) {
-	err = r.db.DB.QueryRowContext(ctx, `SELECT m.list FROM agent_models m LEFT JOIN run_starts s USING(box,job)
-		WHERE m.list<>'[]' ORDER BY m.box=? DESC, s.at DESC LIMIT 1`, box).Scan(&list)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	}
-	return list, err
 }
 
 // AgentModels asks the harness of an agent that runs, and returns what it says.

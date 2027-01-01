@@ -83,7 +83,7 @@ func TestCodexBetweenAgents(t *testing.T) {
 	if p := codexAsked(t, early, 2); p.Model != "vast-9" || p.Config.Effort != "" {
 		t.Errorf("the one named before any was told was asked for %q %v", p.Model, p.Config)
 	}
-	f.exec(t, `INSERT INTO harness_models(box,harness,list) VALUES(?,'codex','[{"value":"vast-3"}]')`, launch.HostID)
+	f.exec(t, `INSERT INTO harness_lists VALUES('codex','[{"value":"vast-3"}]',0)`)
 	if a := name("vast-9", early); a.Error != "bad_request" || !strings.Contains(a.Message, "model") {
 		t.Errorf("one that Codex doesn't list: %+v", a)
 	}

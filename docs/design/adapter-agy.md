@@ -35,7 +35,7 @@ logins against a stand-in for the provider, 1.6.4 and 1.6.6 alike, and to be che
 
 **Model and effort.** The list is in the answer that opens a session. It has a model once for each effort
 ("big-1-low"), and the session's options have the names without one, so the hub shows each model once, with its
-efforts. It's saved in `harness_models` for the next agent, as Codex's is. An agent that runs since before the hub read
+efforts. It's saved in `harness_lists` for the next agent, as Codex's is. An agent that runs since before the hub read
 it can pick once another one was started or resumed. Where nothing is picked, the user's own default holds.
 `turn_models` and `turnmodels.go` do the rest, with what is Antigravity's own (all **measured**):
 

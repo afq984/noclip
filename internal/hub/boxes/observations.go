@@ -339,7 +339,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && e.Kind == "models" {
-			if err := saveOffered(ctx, c, k, e.Payload); err != nil {
+			if err := addOffered(ctx, c, k, e.Payload); err != nil {
 				return err
 			}
 		}

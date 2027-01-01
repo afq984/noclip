@@ -45,7 +45,7 @@ func (m *Manager) Delete(id string, s Setup, leave bool) error {
 		if failure := m.clean(r, b, s, leave); failure != nil {
 			m.changed(id, failure)
 		} else {
-			m.modelsChanged(id)
+			m.changed(id, nil)
 		}
 	}()
 	return nil

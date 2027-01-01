@@ -34,9 +34,10 @@ an update):
 An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
 start-up text names that only where both can be started.
 
-**Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer is saved in
-`harness_models` for the next agent: a start waits for nothing more. It names what the user picked, or nothing, and
-then `config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too,
+**Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer goes into
+`harness_lists` for the next agent ([api.md](api.md), `Box.modelsOf`): a start waits for nothing more. Without network
+Codex answers with the list built into it, and doesn't say so. A start names what the user picked, or nothing, and then
+`config.toml` holds. A model picked without an effort goes with the default that the list has for it, named too,
 since Codex would take the effort in `config.toml`, which was set for another model and can turn this one's reasoning
 off (measured with 0.177.3). That can still happen to a model that another agent names before any list is saved. An
 agent that starts another of its harness passes on the model and the effort that were picked for it. A Resume names

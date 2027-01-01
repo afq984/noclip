@@ -267,8 +267,7 @@ func TestChangedWhileConfigured(t *testing.T) {
 	}
 }
 
-// A box without a list of models offers the latest of all, so it's told of when that
-// is another one, and only then. One with its own list isn't.
+// Every box offers the same list, so all are told when it's another one, and only then.
 func TestModelsChanged(t *testing.T) {
 	m, f := manager(t)
 	var told []string
@@ -279,33 +278,25 @@ func TestModelsChanged(t *testing.T) {
 			t.Error("one app has", b.Models, "and another", b.ModelsOf["claude"])
 		}
 	})
-	id := map[string]string{}
-	for _, name := range []string{"a", "b", "c", "d"} {
+	for _, name := range []string{"a", "b"} {
 		b, _, err := f.create(t.Context(), CreateRequest{"device", name, name, []string{"claude"}, nil, nil}, paths)
 		check(t, err)
-		id[name], names[b.ID] = b.ID, name
+		names[b.ID] = name
 	}
-	list := func(name, model string, at int) {
-		f.exec(t, "INSERT OR REPLACE INTO run_starts(box,job,at) VALUES(?,'j',?)", id[name], at)
-		f.exec(t, `INSERT OR REPLACE INTO agent_models(box,agent,job,list,model,effort,since,due,message)
-			VALUES(?1,'a','j',CASE ?2 WHEN '' THEN '[]' ELSE json_array(json_object('value',?2,'name',?2)) END,'','',0,0,0)`, id[name], model)
-	}
-	is := func(name string, want ...string) {
-		t.Helper()
+	for _, x := range []struct {
+		list string
+		want []string
+	}{
+		{`[{"value":"big","name":"Big"}]`, []string{"a[{big Big  [] }]", "b[{big Big  [] }]"}},
+		{`[{"value":"big","name":"Big"}]`, nil},
+		{`[{"value":"new","name":"New"}]`, []string{"a[{new New  [] }]", "b[{new New  [] }]"}},
+	} {
+		f.exec(t, "INSERT OR REPLACE INTO harness_lists VALUES('claude',?,0)", x.list)
 		told = nil
-		m.modelsChanged(id[name])
+		m.modelsChanged()
 		slices.Sort(told)
-		if !slices.Equal(told, want) {
-			t.Errorf("told %q, want %q", told, want)
+		if !slices.Equal(told, x.want) {
+			t.Errorf("told %q, want %q", told, x.want)
 		}
 	}
-	is("a", "a[]")
-	list("d", "", 9)
-	list("a", "big", 1)
-	is("a", "a[{big big  [] }]", "b[{big big  [] }]", "c[{big big  [] }]", "d[{big big  [] }]")
-	is("a", "a[{big big  [] }]")
-	list("b", "small", 2)
-	is("b", "b[{small small  [] }]", "c[{small small  [] }]", "d[{small small  [] }]")
-	list("a", "older", 1)
-	is("a", "a[{older older  [] }]")
 }

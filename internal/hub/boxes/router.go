@@ -63,7 +63,7 @@ type Manager struct {
 	transfers   fileSlots
 	probes      fileSlots
 	looks       looks  // for the files that agents' texts name
-	latest      string // under telling, the latest list of models when modelsChanged last looked
+	latest      string // under telling, the lists of models when modelsChanged last looked
 }
 
 // Open the trusted root itself, then stay on its mount. Never open a

@@ -211,40 +211,10 @@ func TestStartChoices(t *testing.T) {
 			t.Error(x, err)
 		}
 	}
-	c.exec(t, "DELETE FROM agent_models")
+	c.exec(t, "DELETE FROM harness_lists")
 	if err := start("no list", "big", ""); err != ErrNotOffered {
 		t.Error("without a list:", err)
 	}
-}
-
-// A box offers what its own latest agent was told, or else the latest of all.
-func TestOffered(t *testing.T) {
-	f := newFixture(t)
-	is := func(box, want string) {
-		t.Helper()
-		list, err := records{f.db}.offered(t.Context(), box, "claude")
-		check(t, err)
-		if got := fmt.Sprint(Choices(list)); got != want {
-			t.Errorf("%s offers %s, want %s", box, got, want)
-		}
-	}
-	is("one", "[]")
-	for i, x := range [][2]string{{"one", "new"}, {"one", "old"}, {"two", "newest"}, {"two", "undated"}} {
-		f.exec(t, `INSERT INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES(?1,?2,?2,json_array(json_object('value',?2,'name',?2)),'','',0,0,0)`, x[0], x[1])
-		if x[1] != "undated" {
-			f.exec(t, "INSERT INTO run_starts(box,job,at) VALUES(?,?,?)", x[0], x[1], []int{2, 1, 3}[i])
-		}
-	}
-	is("one", "[{new new  [] }]")
-	is("two", "[{newest newest  [] }]")
-	is("three", "[{newest newest  [] }]")
-	f.exec(t, "UPDATE agent_models SET list='[]' WHERE job IN ('new','newest')") // which offers nothing
-	is("one", "[{old old  [] }]")
-	is("two", "[{undated undated  [] }]")
-	is("three", "[{old old  [] }]")
-	f.exec(t, "UPDATE agent_models SET list='[{' WHERE job='old'")
-	is("one", "[]")
-	is("two", "[{undated undated  [] }]")
 }
 
 // What a command that the user sends changes is a choice like the app's, in the
