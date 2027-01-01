@@ -21,7 +21,12 @@ import { pressLimit } from "./storage.ts";
 /** Where an agent starts: a box, or the host, and a folder as that box takes it ("" is home). */
 export type Place = { box: string; folder: string };
 /** A model and effort that a start names; without, as the user's own settings have it. */
-export type Uses = { model?: string; effort?: string };
+export type Uses = {
+  model?: string;
+  effort?: string;
+  /** What the model was called when it was picked: a list met later may lack it. */
+  modelName?: string;
+};
 /** New agent's draft: the words and files, and what they'd start. It's saved as one record, so
  * that words never come back under another harness; of two tabs, the last to write it wins. With
  * it go the last choices made and the last place typed, which stays listed. */
@@ -52,6 +57,7 @@ export type Starting = {
   folder?: string;
   model?: string;
   effort?: string;
+  modelName?: string;
   name?: string;
   /** `files` goes on the wire as `blocks`. */
   message: { rid: string; text: string; files?: SentFile[] };
@@ -364,9 +370,10 @@ export function notThere(
 const sameUses = (a: Uses | undefined, b: Uses) =>
   a?.model === b.model && a?.effort === b.effort;
 /** What a start names, and nothing else of it. */
-const named = ({ model, effort }: Uses): Uses => ({
+const named = ({ model, effort, modelName }: Uses): Uses => ({
   ...(model ? { model } : {}),
   ...(effort ? { effort } : {}),
+  ...(modelName ? { modelName } : {}),
 });
 /** Two copies of the same words as one that keeps all there is in either. */
 const both = (a = "", b = "") =>
@@ -376,20 +383,18 @@ const both = (a = "", b = "") =>
 const itsOwn = (draft: Choice, start: Starting) =>
   draft.from === start.key && !draft.edited;
 
-/** What of `uses` a list has: a model that isn't listed is the usual one, and the usual one's
- * levels aren't known. */
-function listed(list: ModelChoice[] | undefined, uses: Uses = {}): Uses {
-  // "default" is the harness's own choice, which isn't offered beside the usual one.
-  const found = list?.find(
-    (m) => m.value === uses.model && m.value !== "default",
-  );
-  if (!found) return {};
-  return {
-    model: found.value,
-    ...(uses.effort && found.efforts?.includes(uses.effort)
-      ? { effort: uses.effort }
-      : {}),
-  };
+/** A pick, with what the list says of its model. One that isn't in the list stays as it was
+ * picked: the harness may take it all the same, and no other model ever takes its place unasked. */
+function asListed(list: ModelChoice[] | undefined, uses: Uses = {}): Uses {
+  // "default" is the harness's own choice, which isn't offered beside the usual one. The usual
+  // one's levels aren't known.
+  if (!uses.model || uses.model === "default") return {};
+  const found = list?.find((m) => m.value === uses.model);
+  if (!found) return named(uses);
+  const { value: model, name: modelName, efforts } = found;
+  return efforts?.includes(uses.effort!)
+    ? { model, modelName, effort: uses.effort! }
+    : { model, modelName };
 }
 
 /** The boxes a start can go to now, given a connection. */
@@ -678,7 +683,8 @@ export class AgentStart {
       this.wanted ?? picks(model, this.offering(model))[0]?.harness;
     return all.find((p) => p.harness === wanted) ?? all[0];
   }
-  /** Whether a start of the picked harness can name a model and effort. */
+  /** Whether a start of the picked harness can name a model and effort: there's a button for it,
+   * and a picker, also while no list is known. */
   takesModels(model: HubStore) {
     return !!reportOf(model, this.pick(model)?.harness)?.models;
   }
@@ -690,15 +696,6 @@ export class AgentStart {
     if (!box || !this.takesModels(model)) return undefined;
     return box.modelsOf ? box.modelsOf[this.pick(model)!.harness] : box.models;
   }
-  /** Whether there's a model to pick: a button and its picker. A harness that's said to be as
-   * set in its own settings has none until the hub lists a model for it. */
-  hasModelPicker(model: HubStore) {
-    if (!this.takesModels(model)) return false;
-    return (
-      !reportOf(model, this.pick(model)!.harness)?.asSet ||
-      !!this.offered(model)?.some((m) => m.value !== "default")
-    );
-  }
   /** What's picked for the next start of this harness. */
   picked(harness: string) {
     return this.chosen.get().picks?.[harness];
@@ -707,11 +704,11 @@ export class AgentStart {
   uses(model: HubStore): Uses {
     const starting = this.asking;
     if (starting) return named(starting);
-    const harness = this.pick(model)?.harness;
-    return (
-      this.made.get()?.uses ??
-      listed(this.offered(model), harness ? this.picked(harness) : undefined)
-    );
+    const made = this.made.get();
+    if (made) return made.uses;
+    if (!this.takesModels(model)) return {};
+    const { harness } = this.pick(model)!;
+    return asListed(this.offered(model), this.picked(harness));
   }
   /** Keeps a pick for the next start. Nothing is asked of anyone. Where the picked harness takes
    * no model, what was picked for one that does stays. */
@@ -719,7 +716,7 @@ export class AgentStart {
     if (!this.takesModels(model)) return;
     const { harness } = this.pick(model)!;
     this.choose(model, {
-      picks: { [harness]: listed(this.offered(model), uses) },
+      picks: { [harness]: asListed(this.offered(model), uses) },
     });
   }
   /** What the start that made an agent named, if this device still knows: empty for none. */
@@ -760,12 +757,6 @@ export class AgentStart {
     const name =
       reportOf(model, harness)?.name ??
       (before.harness === harness ? before.harnessName : undefined);
-    // Each harness's pick is its own: a change to one leaves the others.
-    const merged = (into: Choice, { picks, ...rest }: Choice): Choice => ({
-      ...into,
-      ...rest,
-      ...(picks ? { picks: { ...into.picks, ...picks } } : {}),
-    });
     // Nor is a folder the hub refused, once another place is ticked.
     const forget =
       refused?.detail?.reason === "folder" &&
@@ -774,17 +765,13 @@ export class AgentStart {
       before.typed &&
       samePlace(before.typed, refused.asked);
     this.chosen.set({
-      ...merged(forget ? { ...before, typed: undefined } : before, choice),
+      ...before,
+      ...(forget ? { typed: undefined } : {}),
+      ...choice,
+      // Each harness's pick is its own: a change to one leaves the others.
+      ...(choice.picks ? { picks: { ...before.picks, ...choice.picks } } : {}),
       ...(harness && name ? { harnessName: name } : {}),
     });
-    // A place whose list hasn't the picked model has the usual one.
-    if (choice.place && this.takesModels(model)) {
-      const { harness } = this.pick(model)!;
-      const uses = listed(this.offered(model), this.picked(harness));
-      this.chosen.set(
-        merged(this.chosen.get(), { picks: { [harness]: uses } }),
-      );
-    }
   }
   /** What's wrong with a first message that names a command. `off`: it can't be one. */
   commandTrouble(model: HubStore, text: string) {
@@ -1002,8 +989,16 @@ export class AgentStart {
     // With boxes off the hub looks no key up, so it's kept for later (api.md §2.9).
     if (!model.online || !model.boxSupport || model.boxSupport.off) return;
     const mine = ++this.sent;
-    const { pressed, over, unsure, refused, early, message, ...request } =
-      record;
+    const {
+      pressed,
+      over,
+      unsure,
+      refused,
+      early,
+      message,
+      modelName,
+      ...request
+    } = record;
     const { files, ...words } = message;
     const reply = await model.askRequest({
       t: "agent.start",

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -229,7 +230,8 @@ func TestAskModelsBuiltIn(t *testing.T) {
 	}
 }
 
-// A harness that doesn't answer is ended with all in its process group, and its home goes. The same when the
+// A harness that doesn't answer is ended with all in its process group, and its home goes. Whoever wanted
+// its models meanwhile has that answer too, and the next one has it asked again. The same when the
 // hub stops. What one that was killed left is gone once the next one has the folder.
 func TestAskModelsEnds(t *testing.T) {
 	was := askLimit
@@ -250,8 +252,17 @@ func TestAskModelsEnds(t *testing.T) {
 	}))
 	askLimit = time.Second
 	began := time.Now()
-	if err := a.m.AskModels(a.home, "claude"); err != ErrNotTold {
-		t.Error("asked:", err)
+	var all sync.WaitGroup
+	for range 3 {
+		all.Go(func() {
+			if err := a.m.AskModels(a.home, "claude"); err != ErrNotTold {
+				t.Error("asked:", err)
+			}
+		})
+	}
+	all.Wait()
+	if runs := a.file("runs"); runs != "run" {
+		t.Error("three that wanted it at once had it run:", runs)
 	}
 	if took := time.Since(began); took > 4*time.Second { // one that left its group has the output open
 		t.Error("it waited", took)

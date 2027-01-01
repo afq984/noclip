@@ -48,14 +48,14 @@ func TestCodexModels(t *testing.T) {
 	check(t, f.m.SetRunning(t.Context(), launch.HostID, f.s, true))
 	start := func(key, model, effort string) (agent, folder string, err error) {
 		files := map[string]string{"thread": thread1, "models": codexModels, "later-models": ""}
-		if own := map[string]string{"y": thread2, "z": thread1[:len(thread1)-1] + "3"}[key]; own != "" {
+		if own := map[string]string{"y": thread2, "z": thread1[:len(thread1)-1] + "3", "old": thread1[:len(thread1)-1] + "4"}[key]; own != "" {
 			files["thread"] = own
 		}
 		folder = codexIntent(t, key, files).Requested.Folder
 		made, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: key, Box: launch.HostID, Harness: "codex", Folder: folder, Model: model, Effort: effort})
 		return made.Agent, folder, err
 	}
-	if _, _, err := start("early", "vast-3", ""); !errors.Is(err, ErrNotOffered) || lists("codex") != "[]" {
+	if _, _, err := start("early", "", "low"); !errors.Is(err, ErrNotOffered) || lists("codex") != "[]" {
 		t.Error("before Codex told any:", err, lists("codex"))
 	}
 	x, folder, err := start("x", "", "")
@@ -82,11 +82,17 @@ func TestCodexModels(t *testing.T) {
 	f.stopAgent(t, launch.HostID, x)
 	f.ended(t, launch.HostID, x)
 
-	for what, pick := range map[string][2]string{"hidden": {"old", ""}, "not listed": {"default", ""}, "an effort alone": {"", "low"},
-		"another's effort": {"swift-3", "low"}} {
+	for what, pick := range map[string][2]string{"an effort alone": {"", "low"}, "another's effort": {"swift-3", "low"}} {
 		if _, _, err := start(what, pick[0], pick[1]); !errors.Is(err, ErrNotOffered) {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	// Codex has the last word on one that isn't listed, and is told of it as it was picked.
+	old, folder, err := start("old", "old", "high")
+	check(t, err)
+	f.ready(t, launch.HostID, old)
+	if p := codexAsked(t, folder, 2); p.Model != "old" || p.Config.Effort != "high" {
+		t.Errorf("for one that isn't listed it was asked for %q %v", p.Model, p.Config)
 	}
 	y, folder, err := start("y", "vast-3", "high")
 	check(t, err)

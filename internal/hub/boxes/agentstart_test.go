@@ -49,7 +49,7 @@ func TestStartAgent(t *testing.T) {
 
 	refuses(ErrNotOffered, func(q *AgentStart) { q.Harness = "codex" })
 	refuses(ErrNotOffered, func(q *AgentStart) { q.Mode = "default" }) // Claude Code's own, which asks
-	refuses(ErrNotOffered, func(q *AgentStart) { q.Model, q.Folder = "another", "work" })
+	refuses(ErrNotOffered, func(q *AgentStart) { q.Effort, q.Folder = "another", "work" })
 	for _, outside := range []string{"/srv", "/home", "/run/x"} {
 		refuses(ErrFolder, func(q *AgentStart) { q.Folder = outside })
 	}

@@ -470,6 +470,7 @@ export class MockHub {
       remove: [],
       ...changes,
     });
+    for (const b of changes.boxUpsert ?? []) this.boxes.told.set(b.box, b);
     this.journal.push(d);
     if (this.journal.length > 1024) this.journal.shift();
     for (const c of this.clients) if (c.resumed) this.emit(c, d);
@@ -692,6 +693,7 @@ export class MockHub {
           // As uploads, which the Go examples leave out.
           ...(this.boxes.removes && this.attach.limits && !this.boxes.off ? { remove: true as const } : {}),
           ...(this.boxes.sendResumes ? { sendResumes: true as const } : {}),
+          ...(this.boxes.asksModels && this.attach.limits && !this.boxes.off ? { askModels: true as const } : {}),
           ...(this.folders.offered && this.boxes.boxes.some((b) => b.kind === "host")
             ? { folders: true, ...(this.folders.browses ? { browse: true } : {}) } : {}),
           ...(this.offersBoxFolders ? { boxFolders: true } : {}) } } : {}),
@@ -739,7 +741,7 @@ export class MockHub {
       this.emit(c, { ...this.boxes.elsewhere(q), re } as HubMessage);
       return;
     }
-    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename" || q.t === "agent.remove")) {
+    if (this.heldBoxes && (q.t.startsWith("box.") || q.t === "agent.stop" || q.t === "agent.configure" || q.t === "agent.rename" || q.t === "agent.remove" || q.t === "models.ask")) {
       this.heldBoxes.push(() => this.request(c, q));
       return;
     }

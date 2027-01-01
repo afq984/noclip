@@ -83,7 +83,17 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
       block: "nearest",
     });
   }
+  /** Whose models were asked for. */
+  private asked: string | undefined;
   protected willUpdate() {
+    // A new list comes with opening this, with another harness, and after a lost connection.
+    // Nothing here waits for it.
+    const harness = this.model.online
+      ? this.model.agentStart.pick(this.model)?.harness
+      : undefined;
+    if (harness && harness !== this.asked)
+      void this.model.modelLists.ask(this.model, harness);
+    this.asked = harness;
     if (!this.looked && this.model.ready && !this.model.agentStart.held) {
       this.looked = true;
       this.model.agentStart.forgetDead(this.model);
@@ -181,7 +191,7 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     return (
       !!start.pick(m) &&
       (!box || picks(m, box).length > 0) &&
-      start.hasModelPicker(m)
+      start.takesModels(m)
     );
   }
   private placeNote(box: Box) {
@@ -307,7 +317,8 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
     const uses = start.uses(m);
     const unnamed = unnamedModel(reportOf(m, pick?.harness), pick?.label ?? "");
     const chosen = start.offered(m)?.find((c) => c.value === uses.model);
-    const named = chosen?.name;
+    // One that isn't in the list keeps the name it was picked by.
+    const named = chosen?.name ?? uses.modelName ?? uses.model;
     const effort = uses.effort ?? chosen?.defaultEffort;
     const text = start.text ?? m.draft;
     const stalled = start.stalled(m);
@@ -552,18 +563,18 @@ export class HubNewAgent extends SignalWatcher(LitElement) {
                 : nothing
             }
             ${
-              pick && startable && !start.hasModelPicker(m)
+              pick && startable && !start.takesModels(m)
                 ? html`<span class="model-set"
                     >Model as set in ${pick.label}</span
                   >`
                 : pick && startable
                   ? modelButton(
                       {
-                        model: named ?? uses.model ?? unnamed,
+                        model: named ?? unnamed,
                         ...(effort ? { effort } : {}),
                       },
                       () => (this.choosing = true),
-                      named || uses.model ? undefined : unnamed,
+                      named ? undefined : unnamed,
                       held,
                     )
                   : nothing

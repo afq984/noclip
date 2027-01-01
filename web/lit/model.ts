@@ -80,6 +80,7 @@ import { LocalData, notSent } from "./storage.ts";
 import { Continues } from "./box-continue.ts";
 import { CatchUps } from "./catch-up.ts";
 import { sessionOf } from "./harness.ts";
+import { ModelLists } from "./model-lists.ts";
 import { TerminalWords } from "./terminal-words.ts";
 
 export const identity = (a: { m: string; term: string }) => `${a.m}/${a.term}`;
@@ -725,6 +726,7 @@ export class HubStore extends HubState {
   readonly boxCreate = new BoxCreate();
   readonly boxLogins = new BoxLogins();
   readonly agentStart = new AgentStart();
+  readonly modelLists = new ModelLists();
   readonly boxResumes = new BoxResumes();
   readonly continues = new Continues();
   readonly catchUps = new CatchUps();
@@ -829,14 +831,16 @@ export class HubStore extends HubState {
         resolve(undefined);
         return;
       }
-      // The hub answers a box request within 30 s, a start in a silent box after 10 s.
+      // The hub answers a box request within 30 s, a start in a silent box after 10 s, and a harness
+      // tells its models within 20 s.
       const wait =
         message.t.startsWith("box.") ||
         message.t.startsWith("folder.") ||
         message.t === "agent.start" ||
         message.t === "agent.resume" ||
         message.t === "agent.stop" ||
-        message.t === "agent.endLeft"
+        message.t === "agent.endLeft" ||
+        message.t === "models.ask"
           ? 35_000
           : 10_000;
       // Large files and diffs can take as long as the connection lasts.
@@ -851,7 +855,8 @@ export class HubStore extends HubState {
         connectionBound:
           message.t.startsWith("file.") ||
           message.t.startsWith("change.") ||
-          message.t.startsWith("elsewhere."),
+          message.t.startsWith("elsewhere.") ||
+          message.t === "models.ask",
         finish: (response) => {
           clearTimeout(timeout);
           resolve(response);

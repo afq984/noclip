@@ -1046,6 +1046,12 @@ export type ClientMessage =
   /** What a live agent's harness offers and uses, asked of it now: `ok` with `models`. */
   | { t: "agent.models"; id: string; box: BoxRef }
   /**
+   * Asks a harness for its models, for when somebody is about to pick one: `ok` once they're in
+   * `Box.modelsOf`, in up to 20 s. Only with `askModels` in the welcome. A harness whose server
+   * has just told them isn't asked again, and the `ok` comes at once.
+   */
+  | { t: "models.ask"; id: string; harness: string }
+  /**
    * What an agent's harness said last that it takes as commands: `ok` with `commands`, empty until
    * it has said any. The hub answers from its records, so ask each time the list is to be shown.
    */
@@ -1239,6 +1245,8 @@ export type HubMessage =
         remove?: true;
         /** A box.send may ask for its agent to be resumed. */
         sendResumes?: true;
+        /** The hub takes `models.ask`. */
+        askModels?: true;
         /** The hub lists and creates the host's folders: `folder.list`, `folder.create`. */
         folders?: boolean;
         /** The hub lists the files in them too, to browse: `folder.list` with `files`. */

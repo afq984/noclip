@@ -483,7 +483,7 @@ resolver, so private names may be visible.
 | `agent.endLeft{box,commands}`, `box` as `{box,agent}`; `commands` as in the agent's `left`, at most 64 | `ok` once signalled, or gone already | `not_found`, `bad_request`, `box_unavailable`, `outcome_unknown` | Ends nothing else: a command is named by run, PID and start. | the record's `left` |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `mode_unknown`, `rid_conflict`; `bad_request` for its folder, as for `agent.start` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
-| `models.ask{harness}` | `ok` once the harness's list is in the boxes' records | `not_supported` (also an older hub), `not_found` (it told none), `internal` | Asks nothing for 5 minutes after the harness's server told its models. | `Box.modelsOf` |
+| `models.ask{harness}` | `ok` once the harness's list is in the boxes' records | `not_supported` (also an older hub), `not_found` (it told none), `internal` | Asks nothing for 5 minutes after the harness's server told its models. Has the result of an asking that is under way. | `Box.modelsOf` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. With `modelNextTurn` the key isn't remembered: it picks the same again, also over a later pick. | the record's `model` and `effort` |
 | `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
@@ -523,8 +523,11 @@ resolver, so private names may be visible.
   is told with the box, so the page has it at once, and the box targets below leave it out. `Box.models` is Claude Code's
   list again, for a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each
   list at its 24 KiB a box with all three harnesses would tell 96 KiB of them, more than the 65,536 B below and less than
-  the 128 KiB that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
-  model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the user's own
+  the 128 KiB that close the socket. Real lists have a few KiB. The list can lack a model that works, as one from a
+  provider of the user's own, so a start with a model that isn't in it goes to the harness, which takes it or says why
+  not: Claude Code and Codex as the first turn fails, Antigravity by refusing the message (`model_gone`).
+  `agent.configure` takes only what is listed. An effort that its listed model lacks is `not_supported`, and one without
+  a model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the user's own
   settings say. `default` is said: it's the harness's choice, and may be another model than the settings have (tried
   with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
   harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
@@ -574,8 +577,8 @@ resolver, so private names may be visible.
     invisible, direction or line-breaking character, else `bad_request`. Zero-width joiners and variation selectors may
     follow something visible, as emoji and some scripts need them. The app cleans the words it takes from a message.
     Leave it out for none. It is part of the request: the same key with another name is `rid_conflict`.
-  - `mode`, `model` or `effort`: one that isn't listed is `not_supported`. That includes the mode `default`, which Claude
-    Code uses for one that asks.
+  - `mode`: one that isn't listed is `not_supported`. That includes `default`, which Claude Code uses for one that asks.
+    `model` and `effort` are as above.
 - **A first message:** `message: {rid, text}`, with `rid` as for `box.send`. The hub saves it in the step that saves
   the start, as a held message of the new run, so it waits, goes in and has its states as a `box.send` of that `rid`,
   and a repeat posted as one is the same message. A bad `rid`, or a `text` that is empty, over

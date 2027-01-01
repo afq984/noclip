@@ -451,7 +451,7 @@ test("start choices the hub would refuse are refused", async () => {
   // Only a listed mode, the first being what omitting it means.
   const { modes } = hub.boxes.harnesses!.find((h) => h.kind === "claude")!;
   assert.deepEqual(modes, ["bypassPermissions"]);
-  for (const [i, choice] of [{ mode: "plan" }, { mode: "default" }, { model: "unlisted" }].entries())
+  for (const [i, choice] of [{ mode: "plan" }, { mode: "default" }, { effort: "unlisted" }].entries())
     assert.equal(await result({ ...start, key: `p${i}`, ...choice }), "not_supported");
   hub.boxes.failNext("folder");
   const outside = await request({ ...start, key: "f-out", folder: "/root" });
@@ -466,11 +466,10 @@ test("a start names a model and an effort that the box lists", async () => {
   const start = { t: "agent.start", box: "b-scenario", harness: "claude" } as const;
   // Nothing is listed until an agent has run.
   assert.equal(box("b-scenario").modelsOf, undefined);
-  for (const [i, choice] of [{ model: "default" }, { effort: "low" }].entries())
-    assert.equal(await result({ ...start, key: `n${i}`, ...choice }), "not_supported");
+  assert.equal(await result({ ...start, key: "n", effort: "low" }), "not_supported");
   assert.equal(await result({ ...start, key: "s1" }), "ok");
   assert.deepEqual(box("b-scenario").modelsOf!.claude!.map((m) => m.value), ["default", "large", "medium", "small"]);
-  for (const [i, choice] of [{ model: "huge" }, { effort: "max" }, { model: "small", effort: "low" }].entries())
+  for (const [i, choice] of [{ effort: "max" }, { model: "small", effort: "low" }].entries())
     assert.equal(await result({ ...start, key: `o${i}`, ...choice }), "not_supported");
   const made = async (key: string, choice: { model?: string; effort?: string }) => {
     assert.equal(await result({ ...start, key, ...choice }), "ok");
@@ -478,9 +477,25 @@ test("a start names a model and an effort that the box lists", async () => {
     return [model, effort].join(" ");
   };
   assert.equal(await made("s2", { model: "large", effort: "max" }), "Large 2.0 max");
+  // The harness judges one that isn't listed.
+  assert.equal(await made("huge", { model: "huge", effort: "max" }), "huge ");
   assert.equal(await made("s3", { effort: "low" }), "Large 2.0 low");
   assert.equal(await made("s4", { model: "small" }), "Small 1.5 ");
   assert.equal(await result({ ...start, key: "s3", effort: "high" }), "rid_conflict");
+});
+
+test("a harness that's asked for its models has them in each box without a list", async () => {
+  const { hub, result, box } = await setup("running");
+  const listed = () => box("b-scenario").modelsOf?.claude?.length;
+  assert.equal(await result({ t: "models.ask", harness: "other" }), "not_supported");
+  hub.boxes.failNext("no_models");
+  assert.equal(await result({ t: "models.ask", harness: "claude" }), "not_found");
+  assert.equal(listed(), undefined);
+  assert.equal(await result({ t: "models.ask", harness: "claude" }), "ok");
+  assert.equal(listed(), 4);
+  box("b-scenario").modelsOf = { claude: [{ value: "own", name: "Own" }] };
+  assert.equal(await result({ t: "models.ask", harness: "claude" }), "ok");
+  assert.equal(listed(), 1);
 });
 
 test("a start after an unconfirmed stop ends the old runs first", async () => {

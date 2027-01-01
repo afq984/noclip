@@ -1,15 +1,11 @@
 // The model and effort picker of "New agent", through the page only, with a real hub and Claude Code:
-// before any agent has run there's no list and the usual model starts; afterwards a picked model and
-// level stay over a reload, reach Claude Code, and the next New agent has the usual one again.
-//
-// The first part needs a hub where no agent has run: that is what `fresh` asks of the runner. A runner
-// that has seen to it says `freshHub`, and the part has to happen. Elsewhere, where an agent has run, it
-// is left out, and it says so.
+// its models are there before any agent has run. A picked model and level stay over a reload, reach
+// Claude Code, and the next New agent has the usual one again.
 import path from "node:path";
 
-export const fresh = true;
+export const fresh = true; // a hub where no agent has run
 
-export default async ({ page, url, out, until, asked, freshHub }) => {
+export default async ({ page, url, out, until, asked }) => {
   const screen = page.getByTestId("new-agent");
   const button = screen.getByTestId("model-button");
   const picker = page.getByRole("dialog", { name: "Model" });
@@ -42,23 +38,18 @@ export default async ({ page, url, out, until, asked, freshHub }) => {
   await says("Usual model");
   await button.click();
   await rows.first().waitFor();
-  // Looked at once: a list can arrive at any moment.
-  const offered = await rows.count();
-  if (freshHub && offered !== 1) throw Error("a list is known before any agent ran");
-  if (offered === 1) {
-    await picker.getByText("Other models show here once an agent has run in this place.").waitFor();
+  // Looked at once: the list can arrive at any moment.
+  if ((await rows.count()) === 1) {
+    await picker.getByRole("status", { name: "Loading models" }).waitFor();
     if (await levels.count()) throw Error("effort levels without a list");
     await shot("new-agent-no-list");
-    await close();
-    const usual = await start("lynx");
-    console.log(`      without a list, the usual model started: Claude Code asked for ${JSON.stringify(usual)}`);
-    await newAgent();
-    await button.click();
-  } else {
-    console.log("      a list is known already: the start without one is left out");
-  }
-
-  // The page that's open has the list without a reload.
+  } else console.log("      the list was there already");
+  await until("no list before any agent ran", async () => (await rows.count()) > 1);
+  await close();
+  const usual = await start("lynx");
+  console.log(`      the usual model started: Claude Code asked for ${JSON.stringify(usual)}`);
+  await newAgent();
+  await button.click();
   await until("no list after an agent ran", async () => (await rows.count()) > 1);
   console.log(`      offered: ${(await rows.allInnerTexts()).map((t) => t.split("\n")[0].trim()).join(", ")}`);
   const row = rows.filter({ hasText: /Sonnet/ }).first();

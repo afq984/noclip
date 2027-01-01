@@ -486,6 +486,70 @@ test("where a change waits for the next turn, the button says so", async ({
   );
 });
 
+test("opening the picker asks the harness where the hub has its list", async ({
+  page,
+}) => {
+  await open(page, "a-2-idle", false);
+  await scene(page, "a-2-idle", later);
+  // The hub has none, until the harness has told it some.
+  await page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    let none = true;
+    const told = new Promise<void>((done) =>
+      Object.assign(window, {
+        tell: () => {
+          none = false;
+          done();
+        },
+      }),
+    );
+    store.askRequest = async (message) => {
+      if (message.t === "models.ask") await told;
+      return none && message.t === "agent.models"
+        ? { t: "err", re: message.id, code: "not_supported", msg: "" }
+        : ask(message);
+    };
+  });
+  await button(page).click();
+  const loading = picker(page).getByRole("status", { name: "Loading models" });
+  await expect(loading).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(picker(page)).not.toContainText("Couldn't load");
+  // Where nothing was before, a press counts at once.
+  const pressed = page.evaluate(async () => {
+    const rows = () => [
+      ...document.querySelectorAll<HTMLElement>("hub-model-picker .model-row"),
+    ];
+    while (!rows().length) await new Promise(requestAnimationFrame);
+    rows()
+      .find((row) => row.textContent.includes("Swift 2.0"))!
+      .click();
+  });
+  await page.evaluate(() => (window as unknown as { tell(): void }).tell());
+  await pressed;
+  await expect(button(page)).toHaveText("Swift 2.0 · medium");
+  await expect(models(page)).toHaveCount(3);
+  await expect(loading).toHaveCount(0);
+  // Nothing comes, and Retry asks again.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    const store = document.querySelector<HubFileView>("hub-file-view")!.model;
+    const ask = store.askRequest.bind(store);
+    let fails = 2;
+    store.askRequest = async (message) =>
+      /models/.test(message.t) && fails-- > 0
+        ? { t: "err", re: message.id, code: "not_supported", msg: "" }
+        : ask(message);
+  });
+  await button(page).click();
+  await expect(picker(page).getByRole("alert")).toHaveText(
+    "Couldn't load the models.",
+  );
+  await picker(page).getByRole("button", { name: "Retry" }).click();
+  await expect(models(page)).toHaveCount(3);
+});
+
 test("a pick made elsewhere for the next turn moves the mark", async ({
   page,
 }) => {

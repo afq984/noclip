@@ -177,6 +177,8 @@ func TestStartChoices(t *testing.T) {
 		{"small", "", "run --model small"},
 		{"", "high", "run --effort high"},
 		{"default", "", "run --model default"}, // which the user's settings may not have
+		{"huge", "", "run --model huge"},       // it isn't listed, and Claude Code may take it all the same
+		{"huge", "highest", "run --model huge --effort highest"},
 		{"big", "high", "run --model big --effort high"},
 	} {
 		if err := start(x.run, x.model, x.effort); err != nil {
@@ -206,13 +208,13 @@ func TestStartChoices(t *testing.T) {
 	if got := c.resumed(t); got != "run --model small --effort high" {
 		t.Errorf("after another choice: %q", got)
 	}
-	for _, x := range [][2]string{{"huge", ""}, {"", "highest"}, {"small", "low"}} {
+	for _, x := range [][2]string{{"", "highest"}, {"small", "low"}} {
 		if err := start("not listed", x[0], x[1]); err != ErrNotOffered {
 			t.Error(x, err)
 		}
 	}
 	c.exec(t, "DELETE FROM harness_lists")
-	if err := start("no list", "big", ""); err != ErrNotOffered {
+	if err := start("no list", "", "high"); err != ErrNotOffered {
 		t.Error("without a list:", err)
 	}
 }

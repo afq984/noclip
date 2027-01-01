@@ -3493,6 +3493,10 @@ hub-ask > .ask[data-collapsed="false"] {
   position: relative;
   padding-right: calc(var(--space-3) + 18px + var(--space-2));
 }
+/* Where the next row's words will be. */
+.model-picker > .spinner {
+  margin: var(--space-2) var(--space-3);
+}
 .model-row > :is(.chosen, .spinner) {
   position: absolute;
   right: var(--space-3);
@@ -3588,7 +3592,7 @@ hub-ask > .ask[data-collapsed="false"] {
     & > .model-picker {
       margin-top: 0;
     }
-    & > .model-picker > :not(.model-list) {
+    & > .model-picker > p {
       margin: 0;
       padding: 0 var(--space-2) var(--space-2);
     }

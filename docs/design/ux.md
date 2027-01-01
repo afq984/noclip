@@ -519,9 +519,16 @@ an unused `~/work` or after places already used in that box. Only for the first 
 only box, when it takes agents, is a place ticked in advance. It's the sole mounted folder, or
 `~/work` if there are none. With several mounted folders the user chooses. Beside **Start** are the choice of harness, once there are two, the
 last picked first, and the model button. A harness whose report has no `models` has no button there but
-"Model as set in" and its name. One whose report has `asSet` shows the same until the place has its list;
-then there is the button, which says those words until another model is picked, and they are the list's
-first row, naming nothing. Each harness keeps its own pick. What's picked stays picked: where the place can't start it, Start is
+"Model as set in" and its name. Where the report has `asSet`, the button says those words until a model is
+picked, and else "Usual model". They are the picker's first row too, which names nothing. Opening New agent,
+and picking another harness, has the hub ask the harness for its models, and so does opening the picker of a
+conversation whose agent takes another model with its next turn. Nothing waits for that, and no words speak of
+it. Below the first row the picker shows a spinner while there's no list yet, and "Couldn't load the models." with
+**Retry** if none came. Rows that change under an open picker look as before and take no press for 600 ms, and so do
+a model's levels of effort. The first rows of a conversation's picker take one at once, as none was there before.
+What's picked stays on the button, also once the list lacks it, and goes with the start: it may work all the
+same, and if not the harness says so. In the picker it then has a row after the first, "Picked, not in Codex's
+list", until that closes. Each harness keeps its own pick. What's picked stays picked: where the place can't start it, Start is
 off and the line above the message says why and what would work instead, so that no other harness
 starts in its place. **Another folder…** opens a sheet (below).
 Picking a listed place moves no row. A refusal of the picked harness goes before any other note.

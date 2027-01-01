@@ -2,10 +2,12 @@
  * levels, and their words, are the harness's. */
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { repeat } from "lit/directives/repeat.js";
 import type { Agent, BoxHarness, ModelChoice } from "../shared/protocol.ts";
 import { uuid4 } from "../shared/uuid.ts";
 import { atDesk } from "./enter.ts";
 import { icon } from "./icons.ts";
+import type { Uses } from "./agent-start.ts";
 import { changesNextTurn, reportOf } from "./harness.ts";
 import type { HubStore } from "./model.ts";
 import { SheetElement } from "./sheet.ts";
@@ -84,17 +86,24 @@ function row(kind: string, at: Press, content: unknown) {
     ${content}${at.waiting ? html`<span class="spinner" aria-hidden="true"></span>` : at.pressed ? html`<span class="chosen">${icon("check")}</span>` : nothing}
   </button>`;
 }
-function rows(models: { name: string; description?: string; at: Press }[]) {
+/** The one that has the focus keeps it as others come and go. `value` is "" for a row that isn't
+ * of the list. */
+function rows(
+  models: { value: string; name: string; description?: string; at: Press }[],
+) {
   return html`<div class="model-list" role="group" aria-label="Model">
-    ${models.map(({ name, description, at }) =>
-      row(
-        "model-row",
-        at,
-        html`<span class="model-words"
-          ><b>${name}</b
-          >${description ? html`<small>${description}</small>` : nothing}</span
-        >`,
-      ),
+    ${repeat(
+      models,
+      ({ value }) => value,
+      ({ name, description, at }) =>
+        row(
+          "model-row",
+          at,
+          html`<span class="model-words"
+            ><b>${name}</b
+            >${description ? html`<small>${description}</small>` : nothing}</span
+          >`,
+        ),
     )}
   </div>`;
 }
@@ -122,8 +131,24 @@ function end(
   </div>`;
 }
 
-/** At a desk it stands above the button that opens it (style.css). It keeps the height it had with
- * the first list, so no model moves under a finger as the levels go and come.
+/** Instead of a list that can't be shown yet, or that couldn't be had. */
+const loading = html`<span
+  class="spinner"
+  role="status"
+  aria-label="Loading models"
+></span>`;
+const couldntLoad = (online: boolean, again: () => void) =>
+  html`<p role="alert">Couldn't load the models.</p>
+    <button type="button" class="btn" ?disabled=${!online} @click=${again}>
+      Retry
+    </button>`;
+
+/** How long no press counts after the models, or a model's levels, changed places: it was on its
+ * way to another. */
+const settling = 600;
+
+/** At a desk it stands above the button that opens it (style.css). It keeps the height that its
+ * list needs, so no model moves under a finger as the levels go and come.
  *
  * It keeps the marked model in view: when the picker opens, amid its neighbours; when the mark
  * moves; and when the end of the sheet grows over it. The title and × stay above the models. */
@@ -144,6 +169,7 @@ class PickerSheet extends SheetElement {
       ?.querySelector<HTMLElement>("[data-testid=model-button]");
     this.kind = this.button?.offsetWidth ? "sheet-backdrop--above" : "";
     this.button?.setAttribute("aria-expanded", "true");
+    this.addEventListener("click", this.early, true);
     window.addEventListener("resize", this.place);
   }
   disconnectedCallback() {
@@ -170,10 +196,30 @@ class PickerSheet extends SheetElement {
     // Only another width takes another height; a keyboard that goes gives more room.
     if (this.wide !== innerWidth) this.kept = 0;
     this.wide = innerWidth;
-    if (this.settled) this.keepHeight();
+    if (this.shown) this.keepHeight();
   };
-  /** The first list is there. */
-  private settled = false;
+  /** The models as they were last shown, in order; the marked one; and its levels. */
+  private models = "";
+  private markedName = "";
+  private levels = "";
+  /** What stands in the place of more models, with them. */
+  private shown = "";
+  private hold(list: Element) {
+    clearTimeout(this.holding.get(list));
+    list.ariaDisabled = "true";
+    this.holding.set(
+      list,
+      setTimeout(() => (list.ariaDisabled = null), settling),
+    );
+  }
+  private holding = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+  /** Also Enter on a model or level. */
+  private early = (event: Event) => {
+    if (!(event.target as Element).closest("[role=group][aria-disabled]"))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   private wide = 0;
   private kept = 0;
   private keepHeight() {
@@ -202,10 +248,29 @@ class PickerSheet extends SheetElement {
     all.at(next % all.length)?.focus();
   }
   protected updated() {
-    if (!this.settled && this.querySelector(".model-row")) {
-      this.settled = true;
-      this.keepHeight();
-    }
+    const words = (of: string) =>
+      [...this.querySelectorAll(of)].map((e) => e.textContent).join("\n");
+    const models = words(".model-row"),
+      markedName = words(".model-row[aria-pressed=true] b"),
+      levels = words(".effort-choice");
+    const trouble = this.querySelector(".model-picker > [role=alert]");
+    const shown = models && `${models}\n${trouble?.textContent}`;
+    if (shown && shown !== this.shown) this.keepHeight();
+    // Where there was nothing, no press was meant for another. And another model's levels are
+    // there because it was picked.
+    if (models && this.models && models !== this.models)
+      this.hold(this.querySelector(".model-list")!);
+    if (
+      markedName === this.markedName &&
+      levels &&
+      this.levels &&
+      levels !== this.levels
+    )
+      this.hold(this.querySelector(".effort-list")!);
+    this.models = models;
+    this.markedName = markedName;
+    this.levels = levels;
+    this.shown = shown;
     const sheet = this.querySelector<HTMLElement>(".sheet")!,
       end = this.querySelector<HTMLElement>(".model-end")?.offsetHeight ?? 0,
       head = this.querySelector<HTMLElement>(".model-title")!.offsetHeight,
@@ -277,12 +342,21 @@ export class HubModelPicker extends PickerSheet {
     const says = JSON.stringify([a?.model, a?.effort, a?.nextModel]);
     // Changed from elsewhere, or found out after no answer: ask what holds.
     const changed = this.seen !== undefined && this.seen !== says;
-    if (this.away || this.seen === undefined || (changed && !this.pending)) {
+    const opened = this.away || this.seen === undefined;
+    if (opened || (changed && !this.pending)) {
       this.away = false;
       this.seen = says;
       if (changed) this.trouble = undefined;
-      void this.load();
+      void (opened ? this.refresh() : this.load());
     }
+  }
+  /** An agent that takes a pick for its next turn is answered for by the hub, from the list that
+   * the harness told last: so the harness is asked for a new one. */
+  private async refresh() {
+    void this.load();
+    const a = this.agent;
+    if (!a?.kind || !changesNextTurn(this.model, a)) return;
+    if (await this.model.modelLists.ask(this.model, a.kind)) void this.load();
   }
   private async load() {
     const box = this.agent?.box;
@@ -373,7 +447,8 @@ export class HubModelPicker extends PickerSheet {
   }
   render() {
     const a = this.agent,
-      online = this.model.online;
+      online = this.model.online,
+      asking = this.model.modelLists.state(a?.kind) === "asking";
     const again = this.trouble?.again;
     const needs = this.choices?.find((choice) => choice.value === this.needs);
     const marked =
@@ -385,6 +460,7 @@ export class HubModelPicker extends PickerSheet {
       !this.choices?.some((choice) => choice.name === a.model)
         ? [
             {
+              value: "",
               name: a.model,
               description: `In use, not in ${a.harnessName ?? "the agent"}'s list`,
               at: this.at(!marked, this.pending?.model === a.model, {
@@ -413,22 +489,10 @@ export class HubModelPicker extends PickerSheet {
                     at: this.atModel(choice, choice === marked),
                   })),
                 ])
-              : this.failed
-                ? html`<p role="alert">Couldn't load the models.</p>
-                    <button
-                      type="button"
-                      class="btn"
-                      ?disabled=${!online}
-                      @click=${() => void this.load()}
-                    >
-                      Retry
-                    </button>`
+              : this.failed && !asking
+                ? couldntLoad(online, () => void this.refresh())
                 : online
-                  ? html`<span
-                      class="spinner"
-                      role="status"
-                      aria-label="Loading models"
-                    ></span>`
+                  ? loading
                   : nothing
           }
         </div>
@@ -483,25 +547,43 @@ export class HubStartPicker extends PickerSheet {
   @property({ attribute: false }) accessor model!: HubStore;
   protected field = ".new-composer textarea";
 
-  render() {
-    const start = this.model.agentStart;
+  /** A pick that the list lacks. Its row stays as long as this is open, also once another model is
+   * picked: the way back to it. */
+  private own: Uses | undefined;
+
+  protected willUpdate() {
+    const uses = this.model.agentStart.uses(this.model);
+    if (uses.model && !this.choices.some((c) => c.value === uses.model))
+      this.own = uses;
+  }
+  private get choices() {
     // The harness's own "default" isn't offered beside the usual one.
-    const choices = (start.offered(this.model) ?? []).filter(
+    return (this.model.agentStart.offered(this.model) ?? []).filter(
       (choice) => choice.value !== "default",
     );
-    const uses = start.uses(this.model);
+  }
+  render() {
+    const { choices, model } = this;
+    const start = model.agentStart;
+    const uses = start.uses(model);
     const marked = choices.find((choice) => choice.value === uses.model);
     const effort = uses.effort ?? marked?.defaultEffort;
-    const use = (next: { model?: string; effort?: string }) =>
-      start.use(this.model, next);
-    const pick = start.pick(this.model);
-    const report = reportOf(this.model, pick?.harness);
+    const use = (next: Uses) => start.use(model, next);
+    const pick = start.pick(model);
+    const report = reportOf(model, pick?.harness);
+    const own = choices.some((c) => c.value === this.own?.model)
+      ? undefined
+      : this.own;
+    const state = choices.length
+      ? undefined
+      : model.modelLists.state(pick?.harness);
     return this.sheet(
       "Model",
       html`<h2 class="model-title">Model</h2>
         <div class="model-picker">
           ${rows([
             {
+              value: "",
               name: unnamedModel(report, pick?.label ?? ""),
               // Words that say where it's set need no more said under them.
               ...(report?.asSet
@@ -509,8 +591,24 @@ export class HubStartPicker extends PickerSheet {
                 : {
                     description: `As set in ${pick?.label}, or its own default`,
                   }),
-              at: { pressed: !marked, press: () => use({}) },
+              at: { pressed: !uses.model, press: () => use({}) },
             },
+            ...(own
+              ? [
+                  {
+                    value: own.model!,
+                    name: own.modelName ?? own.model!,
+                    // Without a list there's nothing it isn't in.
+                    ...(choices.length
+                      ? { description: `Picked, not in ${pick?.label}'s list` }
+                      : {}),
+                    at: {
+                      pressed: own.model === uses.model,
+                      press: () => use(own),
+                    },
+                  },
+                ]
+              : []),
             ...choices.map((choice) => ({
               ...choice,
               at: {
@@ -521,12 +619,14 @@ export class HubStartPicker extends PickerSheet {
             })),
           ])}
           ${
-            choices.length
-              ? nothing
-              : html`<p class="model-note">
-                  Other models show here once an agent has run in this place.
-                  You can also change the model while the agent runs.
-                </p>`
+            state === "asking"
+              ? loading
+              : state === "failed"
+                ? couldntLoad(
+                    model.online,
+                    () => void model.modelLists.ask(model, pick!.harness),
+                  )
+                : nothing
           }
         </div>
         ${end(

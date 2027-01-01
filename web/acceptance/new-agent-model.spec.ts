@@ -82,28 +82,30 @@ const boxes = (page: Page, list: Box[]) =>
   page.evaluate((list) => window.__mockHub!.upsert([], list), list);
 
 async function open(page: Page, list: Box[] = [host(models)], held = false) {
+  await ready(page, list);
+  await record(page, held);
+  await show(page);
+}
+async function ready(page: Page, list: Box[]) {
   await page.goto("/?mock=1&scenario=box-host");
   await expect(page.getByTestId("app-ready")).toBeVisible();
   await boxes(page, list);
-  await record(page, held);
+}
+async function show(page: Page) {
   await page.getByRole("button", { name: "New agent", exact: true }).click();
   await expect(screen(page)).toBeVisible();
 }
+/** Answers what was asked of the harness meanwhile. */
+const answer = (page: Page) =>
+  page.evaluate(() => window.__mockHub!.holdBoxRequests(false));
+const hold = (page: Page) =>
+  page.evaluate(() => window.__mockHub!.holdBoxRequests(true));
 /** To New agent from an agent's conversation, with the hub as it is. */
 const another = (page: Page) =>
   page.evaluate(() => {
     history.pushState({}, "", "/new?mock=1&scenario=box-host");
     dispatchEvent(new PopStateEvent("popstate"));
   });
-/** The mock lists what it offers once an agent has run, and takes no model before. So one does,
- * with the usual model, and New agent is opened again. */
-async function run(page: Page, held = false) {
-  await open(page, [host()]);
-  await started(page);
-  await another(page);
-  await expect(screen(page)).toBeVisible();
-  await record(page, held);
-}
 /** Picks in the picker, and closes it. */
 async function pick(page: Page, model: string, effort?: string) {
   await button(page).click();
@@ -125,33 +127,181 @@ test("an older hub's one list is the model button's", async ({ page }) => {
   await expect(row(page, "Large 2.0")).toBeVisible();
 });
 
-test("with no list yet there's the usual model, and a start names nothing", async ({
+test("the first agent in a place has the models, and nothing waits for them", async ({
   page,
 }) => {
-  await open(page, [host()]);
+  await ready(page, [host()]);
+  await hold(page);
+  await record(page);
+  await show(page);
   await expect(button(page)).toHaveText("Usual model");
   await expect(button(page)).toHaveAccessibleName("Usual model. Change");
+  await field(page).fill("go");
+  await place(page, "Home").click();
+  await expect(start(page)).toBeEnabled();
   await button(page).click();
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toHaveAttribute("aria-pressed", "true");
   await expect(rows(page)).toContainText(
     "As set in Claude Code, or its own default",
   );
-  await expect(picker(page)).toContainText(
-    "Other models show here once an agent has run in this place. You can also change the model while the agent runs.",
+  const loading = picker(page).getByRole("status", { name: "Loading models" });
+  await expect(loading).toBeVisible();
+  const below = (await rows(page).boundingBox())!;
+  expect((await loading.boundingBox())!.y).toBeGreaterThanOrEqual(
+    below.y + below.height,
   );
   await expect(picker(page).getByRole("group", { name: "Effort" })).toHaveCount(
     0,
   );
+  await answer(page);
+  await expect(rows(page)).toHaveCount(4);
+  await expect(loading).toHaveCount(0);
+  await row(page, "Large 2.0").click();
   await close(page);
+  await expect(button(page)).toHaveText("Large 2.0");
+});
+
+test("without a list a start names nothing, and the picker says so", async ({
+  page,
+}) => {
+  await ready(page, [host()]);
+  await page.evaluate(() => window.__mockHub!.failNextBox("no_models"));
+  await record(page);
+  await show(page);
+  await button(page).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(picker(page).getByRole("alert")).toHaveText(
+    "Couldn't load the models.",
+  );
+  await close(page);
+  await expect(screen(page)).not.toContainText("Couldn't load");
   await started(page);
   expect(await starts(page)).toEqual([{}]);
+});
+
+test("Retry asks again", async ({ page }) => {
+  await ready(page, [host()]);
+  await page.evaluate(() => window.__mockHub!.failNextBox("no_models"));
+  await show(page);
+  await button(page).click();
+  await hold(page);
+  await picker(page).getByRole("button", { name: "Retry" }).click();
+  await expect(picker(page).getByRole("alert")).toHaveCount(0);
+  await expect(
+    picker(page).getByRole("status", { name: "Loading models" }),
+  ).toBeVisible();
+  await answer(page);
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test("after a lost connection the models are asked for again", async ({
+  page,
+}) => {
+  await ready(page, [host()]);
+  await page.evaluate(() => window.__mockHub!.failNextBox("no_models"));
+  await show(page);
+  await button(page).click();
+  await expect(picker(page).getByRole("alert")).toBeVisible();
+  await page.evaluate(() => window.__mockHub!.online(false));
+  await expect(
+    picker(page).getByRole("button", { name: "Retry" }),
+  ).toBeDisabled();
+  await page.evaluate(() => window.__mockHub!.online(true));
+  await expect(rows(page)).toHaveCount(4);
+});
+
+test("a saved list shows at once, and a new one takes its place", async ({
+  page,
+}) => {
+  await ready(page, [host(models.filter((m) => m.value !== "large"))]);
+  await hold(page);
+  await show(page);
+  await button(page).click();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(picker(page).getByRole("status")).toHaveCount(0);
+  // What the harness tells changes the rows under the finger: no press counts for a moment, and
+  // no row looks any different. The levels of effort aren't moved by it.
+  await row(page, "Medium 2.0").click();
+  await row(page, "Medium 2.0").focus();
+  const settled = await page.evaluate(
+    async (list) => {
+      const sheet = document.querySelector("hub-start-picker")!;
+      const all = () => [...sheet.querySelectorAll<HTMLElement>(".model-row")];
+      const until = async (done: () => boolean) => {
+        while (!done()) await new Promise(requestAnimationFrame);
+      };
+      window.__mockHub!.upsert([], list);
+      await until(() => all().length === 4);
+      const since = performance.now();
+      const large = all().find((e) => e.textContent.includes("Large 2.0"))!;
+      const looks = () =>
+        [getComputedStyle(large).color, getComputedStyle(large).opacity].join();
+      const before = looks();
+      large.click();
+      sheet.querySelector<HTMLElement>(".effort-choice")!.click();
+      await until(() => !sheet.querySelector("[aria-disabled]"));
+      return { took: performance.now() - since, same: looks() === before };
+    },
+    [host(models)],
+  );
+  expect(settled.same).toBe(true);
+  expect(settled.took).toBeGreaterThan(400);
+  await expect(row(page, "Medium 2.0")).toBeFocused();
+  await expect(button(page)).toHaveText("Medium 2.0 · low");
+  await row(page, "Large 2.0").click();
+  await expect(button(page)).toHaveText("Large 2.0 · low");
+  // The same list again moves nothing.
+  await boxes(page, [host(models)]);
+  await expect(picker(page).locator("[aria-disabled]")).toHaveCount(0);
+});
+
+test("levels that change under the finger take no press for a moment", async ({
+  page,
+}) => {
+  await open(page);
+  await button(page).click();
+  await row(page, "Medium 2.0").click();
+  /** Changes the levels and presses one as soon as they're there. */
+  const press = (level: string, by: { row?: string; list?: Box[] }) =>
+    page.evaluate(
+      async ({ level, row, list }) => {
+        const sheet = document.querySelector("hub-start-picker")!;
+        const all = (of: string) => [
+          ...sheet.querySelectorAll<HTMLElement>(of),
+        ];
+        const levels = all(".effort-choice").length;
+        if (list) window.__mockHub!.upsert([], list);
+        else
+          all(".model-row")
+            .find((e) => e.textContent.includes(row!))!
+            .click();
+        while (all(".effort-choice").length === levels)
+          await new Promise(requestAnimationFrame);
+        all(".effort-choice")
+          .find((e) => e.textContent.trim() === level)!
+          .click();
+      },
+      { level, ...by },
+    );
+  // Those of a model that was just picked take one at once.
+  await press("max", { row: "Large 2.0" });
+  await expect(button(page)).toHaveText("Large 2.0 · max");
+  const more = models.map((m) =>
+    m.value === "large" ? { ...m, efforts: ["least", ...m.efforts!] } : m,
+  );
+  await press("high", { list: [host(more)] });
+  await page.waitForTimeout(100);
+  await expect(button(page)).toHaveText("Large 2.0 · max");
+  await level(page, "high").click();
+  await expect(button(page)).toHaveText("Large 2.0 · high");
+  expect(await picker(page).locator("[aria-disabled]").count()).toBe(0);
 });
 
 test("a picked model and level go with the start, and the next has the usual one", async ({
   page,
 }) => {
-  await run(page);
+  await open(page, [host()]);
   await expect(button(page)).toHaveText("Usual model");
   await button(page).click();
   // Claude Code's own "default" isn't offered beside the usual one.
@@ -164,7 +314,6 @@ test("a picked model and level go with the start, and the next has the usual one
   await expect(picker(page).getByRole("group", { name: "Effort" })).toHaveCount(
     0,
   );
-  await expect(picker(page)).not.toContainText("Other models show here");
 
   await row(page, "Large 2.0").click();
   await expect(button(page)).toHaveText("Large 2.0");
@@ -210,34 +359,69 @@ test("another model keeps the level if it has it", async ({ page }) => {
   await expect(button(page)).toHaveText("Usual model");
 });
 
-test("a place whose list hasn't the model has the usual one", async ({
-  page,
-}) => {
+test("a pick stays in a place whose list lacks the model", async ({ page }) => {
   const small = models.filter((m) => m.value === "small");
   await open(page, [host(models), web(small)]);
   await place(page, "Home").click();
-  await pick(page, "Small 1.5");
-  await place(page, "web").first().click();
-  await expect(button(page)).toHaveText("Small 1.5");
-  await place(page, "Home").click();
   await pick(page, "Large 2.0", "high");
   await place(page, "web").first().click();
-  await expect(button(page)).toHaveText("Usual model");
-  // It stays so, back where the model is listed.
+  await expect(button(page)).toHaveText("Large 2.0 · high");
   await place(page, "Home").click();
-  await expect(button(page)).toHaveText("Usual model");
+  await expect(button(page)).toHaveText("Large 2.0 · high");
 });
 
-test("a model that's no longer listed isn't named", async ({ page }) => {
+test("a model that's no longer listed stays picked", async ({ page }) => {
   await open(page);
   await place(page, "Home").click();
   await pick(page, "Large 2.0", "high");
   await boxes(page, [host(models.filter((m) => m.value !== "large"))]);
-  await expect(button(page)).toHaveText("Usual model");
   await field(page).fill("go");
+  await expect(button(page)).toHaveText("Large 2.0 · high");
   await start(page).click();
   await page.waitForURL(/\/a\//);
-  expect(await starts(page)).toEqual([{}]);
+  expect(await starts(page)).toEqual([{ model: "large", effort: "high" }]);
+});
+
+test("the picker has a row for a pick that isn't listed", async ({ page }) => {
+  const less = models.filter((m) => m.value !== "large");
+  await open(page);
+  await pick(page, "Large 2.0", "high");
+  await boxes(page, [host(less)]);
+  await button(page).click();
+  await expect(rows(page)).toHaveCount(4);
+  const own = rows(page).nth(1);
+  await expect(own).toHaveText(
+    /^\s*Large 2.0\s*Picked, not in Claude Code's list\s*$/,
+  );
+  await expect(own).toHaveAttribute("aria-pressed", "true");
+  await expect(row(page, "Usual model")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(picker(page).getByRole("group", { name: "Effort" })).toHaveCount(
+    0,
+  );
+  // The way back to it stays until the picker closes.
+  await row(page, "Medium 2.0").click();
+  await expect(button(page)).toHaveText("Medium 2.0 · high");
+  await expect(own).toContainText("Large 2.0");
+  await own.click();
+  await expect(button(page)).toHaveText("Large 2.0 · high");
+  await row(page, "Small 1.5").click();
+  await close(page);
+  await button(page).click();
+  await expect(rows(page)).toHaveCount(3);
+});
+
+test("a pick without any list has its row by its name alone", async ({
+  page,
+}) => {
+  await open(page);
+  await pick(page, "Large 2.0");
+  await boxes(page, [host([])]);
+  await button(page).click();
+  await expect(rows(page)).toHaveText([/Usual model/, /^\s*Large 2.0\s*$/]);
+  await expect(rows(page).nth(1)).toHaveAttribute("aria-pressed", "true");
 });
 
 test("a pick stays with what's typed, over a reload and a refused start", async ({
@@ -270,7 +454,7 @@ test("a pick stays with what's typed, over a reload and a refused start", async 
 });
 
 test("a start under way shows what it names", async ({ page }) => {
-  await run(page, true);
+  await open(page, [host()], true);
   await place(page, "Home").click();
   await pick(page, "Large 2.0", "max");
   await field(page).fill("go");
@@ -311,7 +495,7 @@ for (const command of ["/model", "/effort "])
   });
 
 test('"Start again…" brings the pick back with the words', async ({ page }) => {
-  await run(page);
+  await open(page, [host()]);
   await pick(page, "Large 2.0", "high");
   await started(page);
   const term = page.url().split("?")[0]!.split("/").at(-1)!;

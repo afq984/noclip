@@ -19,7 +19,7 @@ export type BoxFailure =
   | "busy" | "unacknowledged" | "write_unknown" | "not_written" | "harness_refused" | "waiting" | "turn_ending"
   // An answer's refusals: `answered_elsewhere` names the device that was first.
   | "question_gone" | "question_answered" | "answered_elsewhere" | "agent_gone" | "run_changed"
-  // Of agent.models: none told, or no answer. Of agent.configure: refused, or done and not answered.
+  // Of agent.models: none told, or no answer, the first also of models.ask. Of agent.configure: refused, or done and not answered.
   | "no_models" | "models_unanswered" | "change_refused" | "change_unanswered";
 export interface BoxHost {
   agents(): Agent[];
@@ -31,7 +31,7 @@ export interface BoxHost {
   resumed(agent: Agent): void;
 }
 type Request = Extract<ClientMessage,
-  { t: "box.create" | "box.start" | "box.stop" | "box.bindMounts.add" | "box.bindMounts.remove" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" | "agent.remove" }>;
+  { t: "box.create" | "box.start" | "box.stop" | "box.bindMounts.add" | "box.bindMounts.remove" | "agent.start" | "agent.stop" | "agent.resume" | "agent.models" | "agent.commands" | "agent.configure" | "agent.rename" | "agent.remove" | "models.ask" }>;
 /** `undated`: the agent carries no times. */
 type Scene = { box: Pick<Box, "phase" | "router" | "reason" | "agent">; agent?: Partial<Agent>; undated?: boolean };
 
@@ -292,6 +292,10 @@ export class MockBoxes {
   sendResumes = true;
   /** Whether the next welcome says that the hub takes `agent.remove`. */
   removes = true;
+  /** Whether the next welcome says that the hub takes `models.ask`. */
+  asksModels = true;
+  /** Each box as the app was told of it last, also by a test. */
+  readonly told = new Map<string, Box>();
   /** Makes the next box request that can end this way do so. */
   failNext(failure: BoxFailure) {
     this.failure = failure;
@@ -622,7 +626,7 @@ export class MockBoxes {
     return this.take("unacknowledged", "write_unknown", "not_written", "harness_refused", "waiting", "turn_ending");
   }
   handle(device: string, q: ClientMessage): BoxReply | undefined {
-    if (!/^(box\.(create|start|stop|delete|bindMounts\.add|bindMounts\.remove)|agent\.(start|stop|resume|discard|models|commands|configure|rename|remove))$/.test(q.t)) return;
+    if (!/^(box\.(create|start|stop|delete|bindMounts\.add|bindMounts\.remove)|agent\.(start|stop|resume|discard|models|commands|configure|rename|remove)|models\.ask)$/.test(q.t)) return;
     // An older hub doesn't know the message.
     if (!this.harnesses) return fail("bad_request");
     // After the first trial.
@@ -645,6 +649,7 @@ export class MockBoxes {
         const takes = (!report || report.commands) && (this.ready.has(a.term) || a.driver?.state === "live");
         return ok({ commands: !takes ? [] : a.kind === "codex" ? codexCommands : this.commands });
       }
+      case "models.ask": return this.askModels(r.harness);
       case "agent.models":
       case "agent.configure": return this.models(device, r);
       case "agent.rename": return this.rename(r);
@@ -807,8 +812,10 @@ export class MockBoxes {
     if (refused) return fail(refused);
     const h = this.harnesses!.find((h) => h.kind === q.harness && startsIn(h, box.kind === "host" ? "host" : "box"));
     const model = box.modelsOf?.[q.harness]?.find((m) => m.value === (q.model ?? "default"));
+    // The harness judges a model that isn't in the list, and its effort.
+    const judges = h?.models && q.model !== undefined && !model;
     if (!h || !box.harnesses.includes(q.harness) || q.mode !== undefined && !h.modes!.includes(q.mode)
-      || q.model !== undefined && !model || q.effort !== undefined && !model?.efforts?.includes(q.effort)) return fail("not_supported");
+      || q.model !== undefined && !h.models || q.effort !== undefined && !judges && !model?.efforts?.includes(q.effort)) return fail("not_supported");
     if (q.session) {
       if (q.harness !== "claude" || box.kind !== "host") return fail("not_supported");
       const failure = this.take("session_held", "scan_failed")
@@ -861,9 +868,9 @@ export class MockBoxes {
       delete a.outcome;
       if (this.harnesses?.find((h) => h.kind === a.kind)?.models) {
         if (this.nextTurn(a)) {
-          const m = listed[a.kind]!.find((m) => m.value === this.chosen.get(a.term)?.value) ?? listed[a.kind]![1]!;
-          a.model = m.name;
-          a.effort = this.chosen.get(a.term)?.effort ?? m.defaultEffort!;
+          const chosen = this.chosen.get(a.term) ?? { value: listed[a.kind]![1]!.value, effort: "medium" };
+          a.model = listed[a.kind]!.find((m) => m.value === chosen.value)?.name ?? chosen.value;
+          a.effort = chosen.effort;
         } else this.uses(a);
         const box = this.boxes.find((b) => b.box === a.box!.box)!;
         this.host.boxChanged(Object.assign(box, { modelsOf: { ...box.modelsOf, [a.kind]: listed[a.kind]! } }));
@@ -874,7 +881,7 @@ export class MockBoxes {
   /** Puts what a live agent uses in its record, and tells it as an answer does. */
   private uses(a: Agent) {
     const { value, effort } = this.chosen.get(a.term) ?? { value: "default", effort: "medium" };
-    const m = models.find((m) => m.value === (value === "default" ? "large" : value))!;
+    const m: ModelChoice = models.find((m) => m.value === (value === "default" ? "large" : value)) ?? { value, name: value };
     a.model = m.name;
     if (m.efforts) a.effort = effort;
     else delete a.effort;
@@ -904,6 +911,20 @@ export class MockBoxes {
     else a.nextModel = next;
     this.host.changed(a);
     return ok(this.nextUses(a));
+  }
+  /** Places without the harness's list get what it always offers here. The others keep theirs, as
+   * from a harness that offers nothing new. */
+  private askModels(harness: string): BoxReply {
+    if (!this.harnesses?.some((h) => h.kind === harness && h.models)) return fail("not_supported");
+    if (this.take("no_models")) return fail("not_found");
+    for (const box of new Map([...this.boxes.map((b) => [b.box, b] as const), ...this.told]).values()) {
+      if (!box.harnesses.includes(harness) || box.modelsOf?.[harness] || !listed[harness]) continue;
+      const modelsOf = { ...box.modelsOf, [harness]: listed[harness] };
+      const own = this.boxes.find((b) => b.box === box.box);
+      if (own) own.modelsOf = modelsOf;
+      this.host.boxChanged({ ...box, modelsOf });
+    }
+    return ok();
   }
   private models(device: string, q: Extract<Request, { t: "agent.models" | "agent.configure" }>): BoxReply {
     const a = this.host.agents().find((a) => a.box?.box === q.box.box && a.box.agent === q.box.agent);

@@ -90,7 +90,7 @@ func TestAgyModelPicked(t *testing.T) {
 	}
 	f.stopAgent(t, id, a.Agent)
 	f.ended(t, id, a.Agent)
-	for what, pick := range map[string][2]string{"with its effort": {"vast-3-low", ""}, "another's effort": {"swift-3", "low"}, "an effort alone": {"", "low"}} {
+	for what, pick := range map[string][2]string{"another's effort": {"swift-3", "low"}, "an effort alone": {"", "low"}} {
 		if _, err := start(what, pick[0], pick[1]); !errors.Is(err, ErrNotOffered) {
 			t.Errorf("%s: %v", what, err)
 		}

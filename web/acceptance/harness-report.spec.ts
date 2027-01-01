@@ -629,19 +629,24 @@ for (const size of [
       expect(right).toBeLessThanOrEqual((await start(page).boundingBox())!.x);
     });
 
-    test("without a list of its own there's nothing to pick", async ({
+    test("without a list of its own the button is there, and its first row", async ({
       page,
     }) => {
       await newAgent(page);
       await offer(page, [claude, namesModels]);
       await boxes(page, [listed({ claude: models })]);
+      await page.evaluate(() => window.__mockHub!.failNextBox("no_models"));
       await harness(page).selectOption("Codex");
-      await expect(asSet(page)).toHaveText("Model as set in Codex");
-      await expect(model(page)).toHaveCount(0);
-      // Claude Code's button stays where its list is yet to come.
-      await boxes(page, [listed({})]);
-      await harness(page).selectOption("Claude Code");
-      await expect(model(page)).toHaveText("Usual model");
+      await expect(asSet(page)).toHaveCount(0);
+      await expect(model(page)).toHaveText("Model as set in Codex");
+      await model(page).click();
+      await expect(picker(page).locator(".model-list button")).toHaveText(
+        "Model as set in Codex",
+      );
+      await close(page);
+      await field(page).fill("Fix the login bug");
+      await start(page).click();
+      await expect.poll(() => starts(page)).toEqual([{ harness: "codex" }]);
     });
   });
 

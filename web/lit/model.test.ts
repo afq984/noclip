@@ -1999,7 +1999,10 @@ test("a late reply takes back only its own harness's pick", async (t) => {
   await pressed;
   await settle();
   const { picks } = a.storage.get("newForm") as { picks?: object };
-  assert.deepEqual(picks, { claude: {}, codex: { model: "vast" } });
+  assert.deepEqual(picks, {
+    claude: {},
+    codex: { model: "vast", modelName: "vast" },
+  });
 });
 
 test("nothing changes what a start is asked with while it's saved or waits", async (t) => {

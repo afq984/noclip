@@ -1,5 +1,5 @@
-// The model and the effort of a new agent: the box says what can be picked, once an agent has told
-// it, the start names one, and Stop and Resume keep it. An agent that this one starts gets its model.
+// The model and the effort of a new agent: the box says what can be picked, the start names one, and
+// Stop and Resume keep it. One that isn't listed goes to the harness as it was picked. An agent that this one starts gets its model.
 // It sends the starts itself (docs/design/api.md, "The model and effort of a new agent").
 import { isDeepStrictEqual } from "node:util";
 
@@ -48,7 +48,6 @@ export default async ({ page, url, until, asked }) => {
   is("the start", made.t, "ok");
   const record = () => agents.get(made.agent), chosen = (q) => q.model.includes(model.value) && q.effort === effort;
   await until("the record doesn't say it", () => record()?.model === model.name && record()?.effort === effort, 30_000);
-  is("an unlisted model", (await start("m2", { model: "no-such-model" })).code, "not_supported");
   is("an unlisted effort", (await start("m3", { effort: "no-such" })).code, "not_supported");
   // Its own answer: the record is idle before its turn begins, too, and the stand-in notes a request
   // before it answers it.
@@ -73,4 +72,7 @@ export default async ({ page, url, until, asked }) => {
   await until("it doesn't say its model", () => helper().model && helper().effort, 30_000);
   is("the started agent's model", helper().model, model.name);
   if (helper().effort === effort) throw Error("it got the effort, too");
+
+  is("an unlisted model", (await start("m2", { model: "no-such-model", message: { rid: rid(), text: "Say stoat." } })).t, "ok");
+  await until("it isn't asked for as it was picked", () => asked.some((q) => q.model === "no-such-model"), 30_000);
 };

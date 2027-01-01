@@ -92,15 +92,17 @@ var questions = map[string]question{
 	},
 }
 
-// lastList is when a harness's server last told its models. The lock is held while the harness is asked.
+// lastList is when a harness's server last told its models, and the asking that is under way.
 type lastList struct {
 	sync.Mutex
-	at time.Time
+	at  time.Time
+	ask func() error
 }
 
 // AskModels asks a harness for its models, and returns once its list is saved. home is the user's.
 // Nothing is asked if its server told them within listHolds. An asking goes on without whoever
-// wanted it, and the next one waits for it.
+// wanted it, and whoever wants one meanwhile has its result: on a network that never answers they
+// don't queue up.
 func (m *Manager) AskModels(home, harness string) error {
 	q, ok := questions[harness]
 	if !ok || !report(harness).Models {
@@ -117,31 +119,47 @@ func (m *Manager) AskModels(home, harness string) error {
 	v, _ := m.lists.LoadOrStore(harness, new(lastList))
 	last := v.(*lastList)
 	last.Lock()
-	defer last.Unlock()
 	if since := time.Since(last.at); since >= 0 && since < listHolds {
+		last.Unlock()
 		return nil
 	}
+	if last.ask == nil {
+		last.ask = sync.OnceValue(func() error {
+			server, err := m.askNow(q, home, harness)
+			last.Lock()
+			defer last.Unlock()
+			last.ask = nil
+			if server {
+				last.at = time.Now().Round(0) // the clock on the wall goes on while the computer sleeps
+			}
+			return err
+		})
+	}
+	ask := last.ask
+	last.Unlock()
+	return ask()
+}
+
+// askNow saves what the harness tells, and says whether its server told it.
+func (m *Manager) askNow(q question, home, harness string) (server bool, err error) {
 	ctx, cancel := context.WithTimeout(m.ctx, askLimit)
 	defer cancel()
 	list, server, err := m.ask(ctx, q, home, harness)
 	if err != nil {
 		if m.ctx.Err() != nil {
-			return ErrNotTold
+			return false, ErrNotTold
 		}
 		log.Printf("%s was asked for its models: %v", harness, err) // with nothing that it printed
-		return cmp.Or(m.store.Tx(m.ctx, func(c *sql.Conn) error {
+		return false, cmp.Or(m.store.Tx(m.ctx, func(c *sql.Conn) error {
 			_, err := c.ExecContext(m.ctx, "UPDATE harness_lists SET asked=0 WHERE harness=?", harness)
 			return err
 		}), ErrNotTold)
 	}
 	if err := m.store.Tx(m.ctx, func(c *sql.Conn) error { return saveOffered(m.ctx, c, harness, list, server) }); err != nil {
-		return err
-	}
-	if server {
-		last.at = time.Now().Round(0) // the clock on the wall goes on while the computer sleeps
+		return false, err
 	}
 	m.modelsChanged()
-	return nil
+	return server, nil
 }
 
 // askHomes is where the homes are made: in memory, for the user alone.
