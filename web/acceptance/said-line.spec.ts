@@ -62,6 +62,8 @@ const clipboard = (page: Page) =>
 test("each finished turn's answer has Copy and its time, and nothing on the way has", async ({
   page,
 }) => {
+  // Later in the same year: the line has the day, without the year.
+  await page.clock.setFixedTime(new Date(2026, 11, 25, 12));
   await opened(page);
   const lines = page.locator(".said-line");
   // The words a button may come to say aren't in the conversation before it says them.

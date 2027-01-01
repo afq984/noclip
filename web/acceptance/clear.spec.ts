@@ -241,6 +241,7 @@ test("a subagent's page goes on over it, with the way back to its part before", 
 }) => {
   const old = `claude/${idle}/a1`,
     now = `claude/${idle}-2/a1`;
+  await page.clock.setFixedTime(new Date(2026, 5, 3, 12, 34));
   await page.goto(`/a/box:host/${idle}${scenario}`);
   await expect(field(page)).toBeVisible();
   await page.evaluate(
@@ -264,7 +265,7 @@ test("a subagent's page goes on over it, with the way back to its part before", 
   );
   await expect(transcript(page)).toContainText("Two are broken.");
   // Another day is said.
-  await expect(cleared(page)).toHaveText(/^\s*Cleared \d+ \w+, \d\d:\d\d ·/);
+  await expect(cleared(page)).toHaveText(/^\s*Cleared 1 Jun, 12:34 ·/);
   const top = (await cleared(page).boundingBox())!;
   const said = (await transcript(page)
     .getByText("Two are broken.")
