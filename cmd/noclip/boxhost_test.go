@@ -132,7 +132,7 @@ func TestHostRecordLeavesTheHomeAlone(t *testing.T) {
 	if after := hostFiles(t, e.root, "/home"); !slices.Equal(before, after) {
 		t.Fatalf("the home changed: %q", after)
 	}
-	for name, want := range map[string][]byte{"noclip-msg": embeddedMsg, "noclip-ops": embeddedOps} {
+	for name, want := range map[string][]byte{"noclip-api": embeddedMsg, "noclip-msg": embeddedMsg, "noclip-ops": embeddedOps} {
 		if got, err := os.ReadFile(e.root + "/data/noclip/box-programs/" + name); err != nil || !bytes.Equal(got, want) {
 			t.Fatal(name, err)
 		}

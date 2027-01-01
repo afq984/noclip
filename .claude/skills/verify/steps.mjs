@@ -204,7 +204,7 @@ export const steps = [
   ...(codexHere ? [["a Codex agent and a Claude Code agent start each other, and hear the last message", async ({ page, url, codex }) => {
     const words = () => transcript(page).innerText();
     const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
-    const start = (name, harness) => `echo 'Say ${name}.' | noclip-msg start --name ${name} --harness ${harness}`;
+    const start = (name, harness) => `echo 'Say ${name}.' | noclip-api start --name ${name} --harness ${harness}`;
     await startAgent(page, url, `Ask it @do ${JSON.stringify([["exec_command", { cmd: start("mole", "claude"), yield_time_ms: 20_000 }]])}`, "Codex");
     await until("the Codex agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "Command", "Done: the step ran", "mole\nfinished", "Say mole."), 60_000);
     await page.reload();
@@ -238,7 +238,7 @@ export const steps = [
     const inOrder = (...parts) => async () => { const all = await words(); let at = 0; return parts.every((part) => (at = all.indexOf(part, at) + 1)); };
     const say = async (text) => { await composer(page).fill(text); await page.getByTestId("composer-send").last().click(); };
     const call = (name, input) => `@do ${JSON.stringify([[name, input]])}`;
-    const start = "echo 'Say fox.' | noclip-msg start --name fox --harness claude";
+    const start = "echo 'Say fox.' | noclip-api start --name fox --harness claude";
     await startAgent(page, url, `Ask it ${call("run_command", { CommandLine: start, WaitMsBeforeAsync: 20_000, toolSummary: "Ask it" })}`, "Antigravity");
     await until("the Antigravity agent doesn't hear its Claude Code agent's last message", inOrder("Ask it", "Command", "Done: ", "fox\nfinished", "Say fox."), 60_000);
     await say(`Ask me ${call("ask_question", { questions: [{ question: "Which color?", options: ["Blue", "Green"] }] })}`);

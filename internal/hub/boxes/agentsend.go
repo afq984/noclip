@@ -1,6 +1,6 @@
 package boxes
 
-// What an agent asks for with noclip-msg: a message to another agent, or a new
+// What an agent asks for with noclip-api: a message to another agent, or a new
 // one with its first message (docs/design/agent-messages.md). Both are saved as
 // held messages, under the asking agent's own keys.
 

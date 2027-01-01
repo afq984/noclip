@@ -53,7 +53,7 @@ func TestMessagingByBox(t *testing.T) {
 		if !slices.Contains(cmd.Env, token) {
 			t.Errorf("%s: env %q", box, cmd.Env)
 		}
-		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-msg list")
+		told := strings.Contains(strings.Join(cmd.Args, " "), "noclip-api list")
 		if s.StockVersion != 2 || !told {
 			t.Errorf("%s: version %d, %q", box, s.StockVersion, cmd.Args)
 		}
@@ -70,7 +70,7 @@ func TestMessagingByBox(t *testing.T) {
 		s.Operation = "resume"
 		again, err := claudeCommand("/home/u", &s, m, "/state")
 		check(t, err)
-		if s.StockVersion != 2 || !strings.Contains(strings.Join(again.Args, " "), "noclip-msg list") {
+		if s.StockVersion != 2 || !strings.Contains(strings.Join(again.Args, " "), "noclip-api list") {
 			t.Errorf("%s resumed: %q", box, again.Args)
 		}
 	}
@@ -104,7 +104,7 @@ func TestStockTextPresent(t *testing.T) {
 			for _, version := range []int64{1, 2} {
 				s.StockVersion = version
 				text := stockText(&s)
-				for _, word := range []string{"noclip-msg present --title", "--jj REV", "git diff", "OLD NEW", "--change"} {
+				for _, word := range []string{"noclip-api present --title", "--jj REV", "git diff", "OLD NEW", "--change"} {
 					if strings.Contains(text, word) != (version == 2) {
 						t.Fatalf("%s %s v%d: %q in %q", harness, box, version, word, text)
 					}

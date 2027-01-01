@@ -139,7 +139,7 @@ func (x *msgServer) mayWrite(ctx context.Context, me asker, r AgentRequest) (str
 		return "", err
 	}
 	if err != nil || r.To != me.starter && starter != me.agent {
-		return "", notAllowed{"not_allowed", "You can write to agents you started (`noclip-msg list` shows them) and to your starter. " +
+		return "", notAllowed{"not_allowed", "You can write to agents you started (`noclip-api list` shows them) and to your starter. " +
 			"Ask your starter to pass it on. Nothing was sent."}
 	}
 	pair := []string{x.box + "/" + me.agent, x.box + "/" + r.To}

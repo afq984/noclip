@@ -3,7 +3,7 @@
 // client, with a Messages stub on the box's own loopback and a fresh home.
 // TestPinnedCLI sends a prompt, interrupts it once text has streamed, then
 // interrupts a turn before any text and after a result. In a last turn the
-// agent runs a command: noclip-msg and rm must work in its shell. It checks
+// agent runs a command: noclip-api and rm must work in its shell. It checks
 // each step as observations this repository's decoder reports from the box's
 // output, and counts the requests the stub saw.
 //
@@ -77,9 +77,9 @@ const (
 	shell = "@shell" // has the agent run inShell, then a short answer
 )
 
-// inShell shows, in a file, how the agent's shell finds noclip-msg and rm, and
-// that both work: noclip-msg without arguments ends with 2.
-const inShell = `{ command -v noclip-msg; noclip-msg 2>/dev/null; echo $?; touch made && rm made && [ ! -e made ] && echo removed; command -v rm; } > ../seen 2>&1`
+// inShell shows, in a file, how the agent's shell finds noclip-api and rm, and
+// that both work: noclip-api without arguments ends with 2.
+const inShell = `{ command -v noclip-api; noclip-api 2>/dev/null; echo $?; touch made && rm made && [ ! -e made ] && echo removed; command -v rm; } > ../seen 2>&1`
 
 // stubMain serves the Messages API on the box's loopback. It prints
 // "listening PORT", then for each request "request METHOD PATH MARKER",
@@ -385,7 +385,7 @@ func inBox(t *testing.T, version, bin string) {
 	}
 	copyFile(t, runfile(t, "NOCLIP_BIN"), root+"/bin/noclip", 0755)
 	copyFile(t, runfile(t, "NOCLIP_BOX_BIN"), root+"/data/noclip/box-programs/noclip-box-1", 0700)
-	copyFile(t, runfile(t, "NOCLIP_MSG_BIN"), root+"/data/noclip/box-programs/noclip-msg", 0700)
+	copyFile(t, runfile(t, "NOCLIP_MSG_BIN"), root+"/data/noclip/box-programs/noclip-api", 0700)
 	copyFile(t, exe, root+"/data/noclip/box-programs/claude-stub", 0700)
 	settings := fmt.Sprintf(`{"program":"noclip-box-1","harnesses":["claude"],"picks":[],"state":%q,"protect":[]}`, root+"/state")
 	if err := os.MkdirAll(root+"/config/noclip/boxes", 0700); err != nil {
@@ -892,8 +892,8 @@ mkdir "$HOME/project"`, port)
 	}
 	seen := x.script(`cat "$HOME/seen"`)
 	t.Logf("in the agent's shell:\n%s", seen)
-	if !regexp.MustCompile(`^` + launch.ProgramsDir + `/noclip-msg\n2\nremoved\n(/usr/bin|` + home + `/\.claude/rm-guard/[0-9a-f]{32})/rm\n$`).MatchString(seen) {
-		t.Error("noclip-msg or rm isn't as it should be there")
+	if !regexp.MustCompile(`^` + launch.ProgramsDir + `/noclip-api\n2\nremoved\n(/usr/bin|` + home + `/\.claude/rm-guard/[0-9a-f]{32})/rm\n$`).MatchString(seen) {
+		t.Error("noclip-api or rm isn't as it should be there")
 	}
 
 	// Input closed: the output ends and the CLI exits. Then the network's

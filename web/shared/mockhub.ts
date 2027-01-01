@@ -230,7 +230,7 @@ export class MockHub {
       const off = Math.max(0, ...page.events.map((e) => Number(e.id.split(":")[0]))) + 1000;
       const callId = `present-${off}`;
       this.pushEvents(a.m, page.key, [
-        { id: `${off}:0`, kind: "call", callId, name: "Bash", tool: "exec", title: "noclip-msg present" },
+        { id: `${off}:0`, kind: "call", callId, name: "Bash", tool: "exec", title: "noclip-api present" },
         { id: `${off}:1`, kind: "result", callId, status: "ok", lines: 1, text: "Presented.", presented: change },
       ]);
     }

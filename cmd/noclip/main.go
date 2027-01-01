@@ -403,7 +403,7 @@ func run() error {
 		} else if err := host.programs(); err != nil {
 			// The units can outlive this hub. They have the serving hub's
 			// programs in the same place, including after a downgrade.
-			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-msg and noclip-ops for running agents:", err)
+			fmt.Fprintln(os.Stderr, "noclip: could not refresh noclip-api and noclip-ops for running agents:", err)
 		}
 	}
 	if err := boxes.PruneUploads(ctx, db); err != nil {

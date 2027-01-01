@@ -57,11 +57,11 @@ noclip-box@<id>.service  (systemd user unit, one per running box)
 - **The box process** (`noclip-box`; the name is open) is a program of its own, not the hub's binary. It starts
   everything in the box, relays bytes, keeps output journals and records exits. It never parses a harness's
   interface, and nothing that changes often lives in it. Agents depend on it, so it stays small.
-- **The messaging command** (`noclip-msg` here; the name is open) is a small separate program. It is mounted
+- **The messaging command** (`noclip-api`) is a small separate program. It is mounted
   read-only into every box and has no hub commands.
 - **`noclip-ops`** does what the hub needs done with an agent's files. The hub has one Go function for each such thing
   (`internal/hub/boxes/ops`): on Host it calls it, in a box it runs `noclip-ops`, once for each request, which calls the
-  same function there. It is mounted like `noclip-msg`, and each hub that starts puts its own version there. While it
+  same function there. It is mounted like `noclip-api`, and each hub that starts puts its own version there. While it
   can't, it asks nothing in a box, rather than another version's program.
   **What a box answers is its word:** the hub checks it, and never uses a path from it on Host.
 
@@ -278,7 +278,7 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | `/etc/resolv.conf`, or `/run/systemd/resolve` | the box's resolver file, which the launcher generates; at the second path in a folder of the box's own | read-only (DNS). The host's `/run/systemd/resolve`, which holds systemd-resolved's socket, isn't mounted. |
 | `$HOME` (the same path as the user's) | `$XDG_DATA_HOME/noclip/boxes/<id>/home` | read-write |
 | each harness the settings name, as the launcher's table derives it (below) | the user's install | read-only |
-| `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box` under a versioned name; `noclip-msg` and `noclip-ops`, which are the serving hub's) | read-only |
+| `/run/noclip/bin/` | a folder holding only the box-side programs (`noclip-box` under a versioned name; `noclip-api`, also as `noclip-msg`, and `noclip-ops`, which are the serving hub's) | read-only |
 | `/host` | a tmpfs of its own | read-only once its mounts are made; only with bind mounts |
 | `/host/<full path>` | each bind-mounted folder of the host | read-only or read-write, as chosen (Bind mounts) |
 | `/run/noclip/state` | `$XDG_STATE_HOME/noclip/boxes/<id>/` | read-write (journals) |
@@ -540,7 +540,7 @@ Forgetting a running child fails. Later requests for a forgotten number report a
 
 ## Agent messaging
 
-1. An agent runs `noclip-msg`. The command sends one request to the hub's own socket in the box's journal folder,
+1. An agent runs `noclip-api`. The command sends one request to the hub's own socket in the box's journal folder,
    `/run/noclip/state/msg.sock`, and prints the answer ([agent-messages.md](agent-messages.md)). The box process takes
    no part.
 2. The hub takes the box from the socket the request came through, and the agent from the token in the run's

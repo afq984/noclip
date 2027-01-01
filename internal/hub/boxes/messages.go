@@ -1,6 +1,6 @@
 package boxes
 
-// What a run gets so that it can message other agents with noclip-msg.
+// What a run gets so that it can message other agents with noclip-api.
 
 import (
 	"crypto/hmac"
@@ -25,6 +25,7 @@ func msgSocket(box, state string) string {
 // RunToken is what a run shows to say who it is.
 func RunToken(key []byte, job string) string {
 	mac := hmac.New(sha256.New, key)
+	// Keys, here and in agentsend.go, not words: running agents hold what was made with them.
 	mac.Write([]byte("noclip-msg/1\x00" + job))
 	return job + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -45,7 +46,7 @@ type messaging struct {
 	dataHome string
 }
 
-// programs is the folder with noclip-msg for a run's PATH.
+// programs is the folder with noclip-api for a run's PATH.
 func (m messaging) programs(box string) string {
 	if box != "host" {
 		return launch.ProgramsDir

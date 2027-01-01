@@ -65,7 +65,7 @@ export default async ({ page, url, until, asked }) => {
 
   // One that it starts gets the model, and not the effort.
   const known = new Set(agents.keys());
-  await page.getByTestId("composer-input").fill(`@do [["Bash",{"command":"echo Say heron. | noclip-msg start --name helper"}]]`);
+  await page.getByTestId("composer-input").fill(`@do [["Bash",{"command":"echo Say heron. | noclip-api start --name helper"}]]`);
   await page.getByTestId("composer-send").last().click();
   await until("no agent was started", () => [...agents.keys()].some((a) => !known.has(a)), 30_000);
   const helper = () => agents.get([...agents.keys()].find((a) => !known.has(a)));

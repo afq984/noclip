@@ -1,6 +1,6 @@
 package main
 
-// `noclip-msg present` shows the user a change: a diff from standard input, a jj revision or
+// `noclip-api present` shows the user a change: a diff from standard input, a jj revision or
 // two files, which is made here, where the agent is. The hub opens
 // nothing of the agent's (docs/design/agent-messages.md).
 

@@ -279,21 +279,24 @@ func TestPresentedCards(t *testing.T) {
 	}
 	// A Codex script prints what its command printed: one card for both.
 	words := string(asJSON(first))
-	cards := 0
-	for _, row := range []string{
-		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"i","command":["sh","-c","git diff | noclip-msg present"],"status":"completed","exit_code":0,"aggregated_output":` + words + `}}}`,
-		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"s","output":[{"type":"input_text","text":"Script completed"},{"type":"input_text","text":` + words + `}]}}`,
-	} {
-		v, err := transcript.Decode([]byte(row))
-		check(t, err)
-		for _, e := range past(codex.Parse(v, transcript.Context{})) {
-			if e.Result != nil && e.Result.Presented != nil {
-				cards++
+	// A conversation from before the program was called noclip-api reads the same.
+	for _, name := range []string{"noclip-msg", "noclip-api"} {
+		cards := 0
+		for _, row := range []string{
+			`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"i","command":["sh","-c","git diff | ` + name + ` present"],"status":"completed","exit_code":0,"aggregated_output":` + words + `}}}`,
+			`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"s","output":[{"type":"input_text","text":"Script completed"},{"type":"input_text","text":` + words + `}]}}`,
+		} {
+			v, err := transcript.Decode([]byte(row))
+			check(t, err)
+			for _, e := range past(codex.Parse(v, transcript.Context{})) {
+				if e.Result != nil && e.Result.Presented != nil {
+					cards++
+				}
 			}
 		}
-	}
-	if cards != 1 {
-		t.Fatal(cards)
+		if cards != 1 {
+			t.Fatal(name, cards)
+		}
 	}
 	check(t, changes.Delete(t.Context(), f.db, "host", 1))
 	if a := string(asJSON(card(who.Agent, first))); a != `{"change":"c1","revision":1,"deleted":true}` {

@@ -46,7 +46,7 @@ func TestCLIAcceptsLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	const programs = "/tmp/programs"
-	if err := errors.Join(os.Mkdir(programs, 0700), os.WriteFile(programs+"/noclip-msg", []byte("#!/bin/sh\necho noclip-msg took $1\n"), 0700)); err != nil {
+	if err := errors.Join(os.Mkdir(programs, 0700), os.WriteFile(programs+"/noclip-api", []byte("#!/bin/sh\necho noclip-api took $1\n"), 0700)); err != nil {
 		t.Fatal(err)
 	}
 	session, err := NewSession()
@@ -82,8 +82,8 @@ func TestCLIAcceptsLines(t *testing.T) {
 		c.write(env)
 		c.await(lifecycle(env.ID, "completed"))
 		seen := stub.toolOutput()
-		if !strings.Contains(seen, "\nnoclip-msg took this\n") || !strings.Contains(seen, "\nremoved") {
-			t.Errorf("noclip-msg or rm doesn't work:\n%s", seen)
+		if !strings.Contains(seen, "\nnoclip-api took this\n") || !strings.Contains(seen, "\nremoved") {
+			t.Errorf("noclip-api or rm doesn't work:\n%s", seen)
 		}
 		// Claude Code may put one folder of its own before PATH, with an rm that guards the home.
 		seen = regexp.MustCompile(`(?m)^PATH=`+home+`/\.claude/rm-guard/[0-9a-f]{32}:`).ReplaceAllString(seen, "PATH=")
@@ -378,7 +378,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.Contains(last, "@env") && !strings.Contains(last, "tool_result") {
 		event("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "tool_use", "id": "toolu_env", "name": "Bash", "input": map[string]any{}}})
-		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env; noclip-msg this; touch made && rm made && [ ! -e made ] && echo removed","description":"environment"}`}})
+		event("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"env; noclip-api this; touch made && rm made && [ ! -e made ] && echo removed","description":"environment"}`}})
 		event("content_block_stop", map[string]any{"index": 0})
 		event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "tool_use"}, "usage": map[string]int{"output_tokens": 1}})
 		event("message_stop", map[string]any{})

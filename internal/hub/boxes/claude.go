@@ -258,18 +258,18 @@ func otherHarness(s *start) string {
 func stockText(s *start) string {
 	stock := "Started by " + s.Starter + " in noclip. The user may talk to you directly. "
 	if s.StockVersion == 1 {
-		stock += "When available, use noclip-msg send to message another agent in this box."
+		stock += "When available, use noclip-api send to message another agent in this box."
 	} else {
-		stock += "`noclip-msg start --name NAME` starts an agent" + otherHarness(s) + ", and `noclip-msg send ID` writes to one you started, " +
-			"or to your `starter`; both read the text on stdin. `noclip-msg list` shows yours. " +
-			"`noclip-msg rename --name NAME` renames you, or with an ID after the name one you started. " +
+		stock += "`noclip-api start --name NAME` starts an agent" + otherHarness(s) + ", and `noclip-api send ID` writes to one you started, " +
+			"or to your `starter`; both read the text on stdin. `noclip-api list` shows yours. " +
+			"`noclip-api rename --name NAME` renames you, or with an ID after the name one you started. " +
 			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
 		if s.Starter != "owner" {
 			stock += " Your starter gets your last message when your turn ends: use send only for what can't wait."
 		}
 		// Version 2 describes the commands available from the serving hub,
 		// just as otherHarness names the harnesses it currently offers.
-		stock += " For changes worth the user's review, run `noclip-msg present --title \"…\" --jj REV` on its own in the foreground. " +
+		stock += " For changes worth the user's review, run `noclip-api present --title \"…\" --jj REV` on its own in the foreground. " +
 			"Replace `--jj REV` with `OLD NEW` or omit it and pipe in `git diff`. " +
 			"It doesn't wait for feedback. Ask if you need an answer. After addressing comments, present again with `--change ID`."
 	}

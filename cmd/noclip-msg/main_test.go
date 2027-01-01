@@ -315,7 +315,7 @@ func TestEnds(t *testing.T) {
 		"refused after busy":        {[]string{refusal("busy"), refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
 		"refused after silence":     {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
 		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "may come twice"},
-		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-msg list"},
+		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-api list"},
 		"never answers a list":      {[]string{""}, []string{"list"}, unreached, "didn't answer"},
 		"busy to the end":           {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
 		"silence, then busy":        {[]string{"", refusal("busy")}, []string{"send", "a-2"}, unsure, "may have been saved"},
@@ -341,7 +341,7 @@ func TestEnds(t *testing.T) {
 func TestHelp(t *testing.T) {
 	for _, tc := range []struct{ args, words []string }{
 		{[]string{"--help"}, []string{"start --name", "send AGENT-ID", "rename --name", "list", "present --help", "standard input"}},
-		{[]string{"present", "--help"}, []string{"--jj REV", "OLD NEW", "standard input", "--jj @", "old.toml new.toml", "git diff | noclip-msg present", "--change ID to add a revision", "--change c7"}},
+		{[]string{"present", "--help"}, []string{"--jj REV", "OLD NEW", "standard input", "--jj @", "old.toml new.toml", "git diff | noclip-api present", "--change ID to add a revision", "--change c7"}},
 	} {
 		var out, errs strings.Builder
 		if code := run(tc.args, nil, &out, &errs, nil, quick); code != 0 || errs.Len() != 0 {

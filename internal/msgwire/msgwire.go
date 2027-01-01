@@ -1,4 +1,4 @@
-// Package msgwire is what noclip-msg and the hub say to each other. See
+// Package msgwire is what noclip-api and the hub say to each other. See
 // docs/design/agent-messages.md.
 package msgwire
 

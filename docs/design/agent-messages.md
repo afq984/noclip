@@ -1,7 +1,12 @@
-# Messages between agents: what `noclip-msg` and the hub say to each other
+# Messages between agents: what `noclip-api` and the hub say to each other
 
-`noclip-msg` is how an agent starts others and writes to them. It is a small program of its own with no hub commands.
+`noclip-api` is how an agent starts others and writes to them. It is a small program of its own with no hub commands.
 This page is its protocol with the hub; `internal/msgwire` holds the types and limits.
+
+It was called `noclip-msg`. The hub still publishes it under that name too, for the agents that were told of it: those
+running over an update, and those whose harness keeps the words a session started with. Agents are told of
+`noclip-api` only. The names in the protocol and the environment keep `msg`: running agents hold what was made with
+them.
 
 ## Where
 
@@ -16,8 +21,8 @@ Each run's environment has:
 | `NOCLIP_MSG_SOCKET` | The hub's Unix socket. In a box, `/run/noclip/state/msg.sock`, in the journal folder the box already has. For the host box, `msg.sock` in its journal folder on the host (`boxes/host` in the hub's state folder). |
 | `NOCLIP_MSG_TOKEN` | Who asks: `<run>.<MAC>`, made from a secret of the hub and the run's ID (`boxes.RunToken`, `boxes.TokenRun`). The command only passes it on. |
 
-The programs folder, `/run/noclip/bin` in a box, is on the run's `PATH`, so `noclip-msg` is found by name. The hub
-publishes its embedded `noclip-msg` there when it starts serving Host or existing boxes, including after a
+The programs folder, `/run/noclip/bin` in a box, is on the run's `PATH`, so `noclip-api` is found by name. The hub
+publishes its embedded `noclip-api` there when it starts serving Host or existing boxes, including after a
 downgrade. An atomic replacement reaches running agents on their next command. Failure is logged and the hub
 continues to serve. A hub predating this refresh can leave a later command in place until it publishes a unit.
 
@@ -76,7 +81,7 @@ makes afresh for each invocation and repeats on every retry of it.
 Shows the user a change (api.md, "Presented changes"). A box's agent presents as Host's does: the change is of the
 box whose socket the request came by.
 
-`noclip-msg present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
+`noclip-api present --title T [--change c7]` with a diff on standard input, or `… OLD NEW` for two files, whose diff
 the command makes with `diff -u`. The diff's labels are the two names as given, so that a comment names a file as
 the agent did. `/dev/null` for one of them says that the file is created or deleted.
 Only the command opens files. With `--jj REV` instead, it resolves one commit in its workspace, then runs

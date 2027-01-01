@@ -952,7 +952,7 @@ waits for the user (`internal/hub/boxes/models.go`).
   app's list, on every device, or puts it back. It's sent as before, with `removed: true`, and the app shows it in History
   (§2.3) and not in the list; its page, Resume and the rest work as before. The mark is of the run that the user saw, so
   another run, whoever starts it, stands in the list. Nothing is deleted. An older hub lists it again.
-- **Names.** `agent.rename` names an agent for the user, running or stopped, and `noclip-msg rename` lets an agent name
+- **Names.** `agent.rename` names an agent for the user, running or stopped, and `noclip-api rename` lets an agent name
   itself and those it started ([Messages between agents](agent-messages.md)). The hub saves such a name beside the one
   from the start, which stays: an empty name from the user takes the given one away, and `renamed.was` shows again. A
   name that the user gave can't be changed by an agent until the user takes it away. The name holds over Stop, Resume

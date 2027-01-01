@@ -1,4 +1,4 @@
-// Command noclip-msg is how an agent that noclip runs starts other agents and
+// Command noclip-api is how an agent that noclip runs starts other agents and
 // writes to them. It sends one request to the hub's socket and prints the
 // answer; it has no other powers. See docs/design/agent-messages.md.
 package main
@@ -25,29 +25,29 @@ import (
 
 const usage = `Start agents, send messages and show changes to the user.
 
-  noclip-msg start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL]
-  noclip-msg send AGENT-ID|starter
-  noclip-msg rename --name NAME [AGENT-ID]
-  noclip-msg list
-  noclip-msg present --title TITLE [--jj REV | OLD NEW]
-  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
+  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL]
+  noclip-api send AGENT-ID|starter
+  noclip-api rename --name NAME [AGENT-ID]
+  noclip-api list
+  noclip-api present --title TITLE [--jj REV | OLD NEW]
+  noclip-api present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
 Start and send read the message from standard input.
-Run noclip-msg present --help for examples.
+Run noclip-api present --help for examples.
 `
 
 const presentHelp = `Show a change to the user under Changes.
 
-  noclip-msg present --title TITLE [--jj REV | OLD NEW]
-  noclip-msg present --change ID [--title TITLE] [--jj REV | OLD NEW]
+  noclip-api present --title TITLE [--jj REV | OLD NEW]
+  noclip-api present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
 Give one jj revision, two files in old then new order, or a unified diff
 on standard input. Use --change ID to add a revision to an existing change.
 
-  noclip-msg present --title "Fix retries" --jj @
-  noclip-msg present --title "Update defaults" old.toml new.toml
-  git diff | noclip-msg present --title "Add tests"
-  noclip-msg present --change c7 --jj @
+  noclip-api present --title "Fix retries" --jj @
+  noclip-api present --title "Update defaults" old.toml new.toml
+  git diff | noclip-api present --title "Add tests"
+  noclip-api present --change c7 --jj @
 `
 
 // Exit codes.
@@ -71,7 +71,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string, t timing) int {
 	fail := func(code int, format string, a ...any) int {
-		fmt.Fprintf(stderr, "noclip-msg: "+format+"\n", a...)
+		fmt.Fprintf(stderr, "noclip-api: "+format+"\n", a...)
 		return code
 	}
 	if len(args) == 1 && args[0] == "--help" {
@@ -159,7 +159,7 @@ func mayBeSaved(q msgwire.Request) string {
 		return "The name may have changed: running the command again does no harm."
 	}
 	if op == "start" {
-		return "The agent may have started: look with `noclip-msg list` before you start it again."
+		return "The agent may have started: look with `noclip-api list` before you start it again."
 	}
 	return "The message may have been saved. If it matters, send it again and say that it may come twice."
 }

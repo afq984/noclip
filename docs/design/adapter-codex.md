@@ -31,7 +31,7 @@ an update):
   valid and with a bad key of another provider it is a plain 401, which the hub doesn't tell apart: the conversation then
   has Codex's words alone.
 
-An agent starts one of the other harness with `noclip-msg start --harness` ([agent-messages.md](agent-messages.md)). Its
+An agent starts one of the other harness with `noclip-api start --harness` ([agent-messages.md](agent-messages.md)). Its
 start-up text names that only where both can be started.
 
 **Model and effort.** Every process is asked `model/list` in the same write as its thread, and its answer goes into

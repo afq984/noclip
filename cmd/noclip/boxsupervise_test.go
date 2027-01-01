@@ -182,7 +182,8 @@ func TestServeMessages(t *testing.T) {
 }
 
 // The Host process and its agent survive a hub update. A replacement
-// noclip-msg must reach that agent through the PATH it already has.
+// program must reach that agent through the PATH it already has, also under
+// noclip-msg, the name an agent from before the update was told of.
 func TestServeRefreshesMessages(t *testing.T) {
 	s := recordedMessageHost(t)
 	db, err := store.OpenWithBoxes(s.root + "/state")
@@ -241,12 +242,15 @@ exec cat >/dev/null
 	p := s.phone(t)
 	p.send(t, map[string]any{"t": "agent.start", "box": "host", "harness": "claude", "key": "before"})
 	p.until(t, func() bool { return p.last["ok"] != nil })
-	if args := file(home + "/ready"); !strings.Contains(args, "noclip-msg present --title") {
+	if args := file(home + "/ready"); !strings.Contains(args, "noclip-api present --title") || strings.Contains(args, "noclip-msg") {
 		t.Fatal("agent not told about present")
 	}
 	p.c.CloseNow()
 	s.stop()
+	// As the version before left it: one program, under the old name alone.
 	msg := s.root + "/data/noclip/box-programs/noclip-msg"
+	api := s.root + "/data/noclip/box-programs/noclip-api"
+	createCheck(t, os.Remove(api))
 	createCheck(t, installHubProgram(s.root+"/data", "noclip-msg", []byte("#!/bin/sh\necho unknown command\nexit 1\n")))
 	createCheck(t, installHubProgram(s.root+"/data", "noclip-ops", []byte("another hub's")))
 	up()
@@ -256,8 +260,10 @@ exec cat >/dev/null
 	if !strings.Contains(result, "Presented change c1, revision 1") {
 		t.Fatalf("%q\n%s", result, log)
 	}
-	if !bytes.Equal([]byte(file(msg)), embeddedMsg) {
-		t.Fatal("wrong noclip-msg")
+	for _, path := range []string{msg, api} {
+		if !bytes.Equal([]byte(file(path)), embeddedMsg) {
+			t.Fatal("wrong", path)
+		}
 	}
 	if !bytes.Equal([]byte(file(s.root + "/data/noclip/box-programs/noclip-ops")), embeddedOps) {
 		t.Fatal("wrong noclip-ops")
@@ -270,9 +276,9 @@ func TestServeMsgFailure(t *testing.T) {
 	b, err := os.ReadFile(config)
 	createCheck(t, err)
 	putTestFile(t, config, string(b)+"host_agents = true\n")
-	createCheck(t, os.MkdirAll(s.root+"/data/noclip/box-programs/noclip-msg", 0700))
+	createCheck(t, os.MkdirAll(s.root+"/data/noclip/box-programs/noclip-api", 0700))
 	s.up()
-	if log := s.stop(); !strings.Contains(log, "could not refresh noclip-msg") {
+	if log := s.stop(); !strings.Contains(log, "could not refresh noclip-api") {
 		t.Fatal(log)
 	}
 }

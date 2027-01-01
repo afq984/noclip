@@ -22,7 +22,7 @@ func (f *talkers) saved(t *testing.T) string {
 	return fmt.Sprint(count(t, f.db, "box_drivers"), count(t, f.db, "box_sends"))
 }
 
-// command runs noclip-msg with the environment that the hub gave a run, as a
+// command runs noclip-api with the environment that the hub gave a run, as a
 // child of the agent has it.
 func (f *talkers) command(t *testing.T, who StartedAgent, text string, args ...string) (code int, out, errs string) {
 	t.Helper()

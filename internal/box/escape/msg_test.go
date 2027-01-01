@@ -15,7 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/msgwire"
 )
 
-// A boxed program finds noclip-msg by name on its PATH and reaches the hub's
+// A boxed program finds noclip-api by name on its PATH and reaches the hub's
 // socket for its own box, in the folder that has the box's journals. That it
 // reaches no other is in TestEscape's list of sockets.
 func TestMsgInBox(t *testing.T) {
@@ -25,7 +25,7 @@ func TestMsgInBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, h.programs+"/noclip-msg", string(msg), 0700)
+	write(t, h.programs+"/noclip-api", string(msg), 0700)
 	rb := h.startReal(t, "msg", nil)
 	ctx := testContext(t)
 	b := rb.client(t, "")
@@ -41,8 +41,8 @@ func TestMsgInBox(t *testing.T) {
 		}
 		return string(readAll(t, ctx, b, p, "stdout", 0)), string(readAll(t, ctx, b, p, "stderr", 0))
 	}
-	out, errs := inside("command -v noclip-msg; noclip-msg list; echo $?")
-	if out != launch.ProgramsDir+"/noclip-msg\n2\n" || !strings.Contains(errs, "aren't available here") {
+	out, errs := inside("command -v noclip-api; noclip-api list; echo $?")
+	if out != launch.ProgramsDir+"/noclip-api\n2\n" || !strings.Contains(errs, "aren't available here") {
 		t.Fatalf("%q %q", out, errs)
 	}
 
@@ -68,7 +68,7 @@ func TestMsgInBox(t *testing.T) {
 	}
 	reaches := func(box string) {
 		t.Helper()
-		out, errs := inside("noclip-msg list", msgwire.SocketEnv+"="+msgwire.BoxSocket, msgwire.TokenEnv+"=x")
+		out, errs := inside("noclip-api list", msgwire.SocketEnv+"="+msgwire.BoxSocket, msgwire.TokenEnv+"=x")
 		if out != "a-1  socket of "+box+"  idle\n" {
 			t.Fatalf("%q %q", out, errs)
 		}

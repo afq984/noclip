@@ -62,10 +62,13 @@ func installBoxProgram(dataHome string, b []byte) (string, error) {
 }
 
 // installHubPrograms publishes the programs that speak to the serving hub:
-// noclip-msg, which agents run, and noclip-ops, which the hub runs in boxes.
-// One that fails doesn't keep the other away.
+// noclip-api, which agents run, and noclip-ops, which the hub runs in boxes.
+// noclip-msg is noclip-api under its earlier name, for the agents that were told
+// of that one: those running over an update, and those whose harness keeps the
+// words a session started with. One that fails doesn't keep the others away.
 func installHubPrograms(dataHome string) error {
-	return cmp.Or(installHubProgram(dataHome, "noclip-msg", embeddedMsg), installHubProgram(dataHome, "noclip-ops", embeddedOps))
+	return cmp.Or(installHubProgram(dataHome, "noclip-api", embeddedMsg), installHubProgram(dataHome, "noclip-msg", embeddedMsg),
+		installHubProgram(dataHome, "noclip-ops", embeddedOps))
 }
 
 // hubPrograms returns installHubPrograms for a serving hub, which does no more once it has worked:

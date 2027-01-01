@@ -1831,7 +1831,7 @@ test("a deleted change's card has its ID and nothing else", async ({
         callId: "gone",
         name: "Bash",
         tool: "exec",
-        title: "noclip-msg present",
+        title: "noclip-api present",
       },
       {
         id: "900000:1",

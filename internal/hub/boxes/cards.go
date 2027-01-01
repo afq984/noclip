@@ -11,7 +11,7 @@ import (
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
-// The success line from noclip-msg. A result with two such lines can't
+// The success line from noclip-api. A result with two such lines can't
 // name just one card. Redirected output needs no guess based on the clock.
 var presentedLine = regexp.MustCompile(`(?m)^Presented change (c[1-9][0-9]*), revision ([1-9][0-9]*) \(([1-9][0-9]*) files?, \+([0-9]+) −([0-9]+)\)\. The user can open it (?:under Changes|in this conversation)\. For a new version, present again with --change (c[1-9][0-9]*)\.\r?$`)
 

@@ -235,7 +235,7 @@ func TestCodexStarts(t *testing.T) {
 	}
 	first := codexAsked(t, dir, 2)
 	if first.Cwd != "" || first.ApprovalPolicy != "never" || first.Sandbox != "danger-full-access" || first.Model != "Big 1.0" || first.Config.Effort != "high" || first.ThreadID != "" ||
-		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-msg send ID") {
+		!strings.HasPrefix(first.DeveloperInstructions, "Started by owner in noclip.") || !strings.Contains(first.DeveloperInstructions, "noclip-api send ID") {
 		t.Errorf("asks for %+v", first)
 	}
 	args, err := os.ReadFile(dir + "/args")

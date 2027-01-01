@@ -1,6 +1,6 @@
 package boxes
 
-// The hub's end of noclip-msg: one socket for each open box, in the box's own
+// The hub's end of noclip-api: one socket for each open box, in the box's own
 // journal folder, and who may ask for what (docs/design/agent-messages.md).
 
 import (
@@ -117,7 +117,7 @@ func (m *Manager) serveMessages(box string, s Setup) (stop func()) {
 	}
 	if err != nil {
 		cancel()
-		log.Printf("box %s: its agents can't use noclip-msg until it opens again: %v", box, err)
+		log.Printf("box %s: its agents can't use noclip-api until it opens again: %v", box, err)
 		return func() {}
 	}
 	x := &msgServer{m: m, box: box, s: s, ctx: ctx, saves: make(chan struct{}, msgCalls)}
@@ -188,7 +188,7 @@ func (x *msgServer) answer(q msgwire.Request, line []byte, late <-chan time.Time
 	if errors.Is(err, sql.ErrNoRows) {
 		return sayNo(msgwire.BadToken, "noclip doesn't know this run, or it is over. Nothing was sent.")
 	} else if err != nil {
-		log.Printf("box %s: a request to noclip-msg's socket: %v", x.box, err)
+		log.Printf("box %s: a request to noclip-api's socket: %v", x.box, err)
 		return sayNo(msgwire.Busy, "noclip can't read its records right now")
 	}
 	switch q.Op {
@@ -215,7 +215,7 @@ func (x *msgServer) rename(me asker, q msgwire.Request) msgwire.Answer {
 			return x.fault(me, err)
 		}
 		if starter != me.agent {
-			return sayNo("not_allowed", "You can rename yourself and agents you started (`noclip-msg list` shows them). Nothing was changed.")
+			return sayNo("not_allowed", "You can rename yourself and agents you started (`noclip-api list` shows them). Nothing was changed.")
 		}
 	}
 	switch err := x.m.Rename(context.WithoutCancel(x.ctx), x.box, agent, q.Name, ByAgent); {
