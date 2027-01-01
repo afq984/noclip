@@ -64,6 +64,37 @@ func launch(t *testing.T, host, box string, extra ...string) *client.Box {
 	return b
 }
 
+// A lent login can't be renewed, where that would end the one it was copied from. All else is as it was.
+func TestLend(t *testing.T) {
+	for h, x := range map[Harness][2]string{
+		"claude": {`{"a":{"accessToken":"one","refreshToken":"two","expiresAt":1893456000000123456},"b":[{"refreshToken":"three"}]}`,
+			`{"a":{"accessToken":"one","expiresAt":1893456000000123456,"refreshToken":""},"b":[{"refreshToken":""}]}`},
+		"codex": {`{"tokens":{"refresh_token":"two","id_token":"one"},"refreshToken":"x"}`,
+			`{"refreshToken":"x","tokens":{"id_token":"one","refresh_token":""}}`},
+		"agy": {`{"refresh_token":"two"} `, `{"refresh_token":"two"} `},
+	} {
+		host, home := t.TempDir(), t.TempDir()
+		entry, _ := harness.Lookup(string(h))
+		path := entry.LoginFiles[0]
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(host, path)), 0700))
+		must(t, os.WriteFile(filepath.Join(host, path), []byte(x[0]), 0600))
+		l, err := Read(host, h)
+		must(t, err)
+		must(t, l.Lend(home, h))
+		got, err := os.ReadFile(filepath.Join(home, path))
+		must(t, err)
+		if string(got) != x[1] {
+			t.Errorf("%s: %s, want %s", h, got, x[1])
+		}
+		if i, err := os.Stat(filepath.Join(home, path)); err != nil || i.Mode() != 0600 {
+			t.Error(h, i.Mode(), err)
+		}
+		if again, err := Read(host, h); err != nil || string(again.Data()) != x[0] {
+			t.Errorf("%s: the host has %s (%v)", h, again.Data(), err)
+		}
+	}
+}
+
 // copyIn runs the login's command in the box, attached, with the login, and
 // returns all it says.
 func copyIn(t *testing.T, b *client.Box, l Login) string {

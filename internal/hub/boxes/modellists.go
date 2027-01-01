@@ -14,7 +14,7 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
-const maxOffered = 32 << 10 // a list as it's saved
+const maxOffered = 24 << 10 // a list as it's saved: a box tells those of three harnesses, and Claude Code's twice
 
 // offered is a harness's list. A damaged one offers nothing, and the log says so: agents start
 // without one.
@@ -71,10 +71,23 @@ func addOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error
 	return writeOffered(ctx, c, harness, joined(had, said.Models), false)
 }
 
-// joined is a list and after it what only the other one has, as far as there's room.
-func joined(list, other []claude.Model) []claude.Model {
-	list = slices.Clone(list)
-	for _, m := range other {
+// saveOffered saves what a harness told when it was asked for its models. Only its server's answer
+// takes one out. Without that it's the list built into the program, which has the newer words for
+// the models that it names.
+func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []claude.Model, server bool) error {
+	var had []claude.Model
+	if !server {
+		var err error
+		if had, _, err = readOffered(ctx, c, harness); err != nil {
+			return err
+		}
+	}
+	return writeOffered(ctx, c, harness, joined(told, had), server)
+}
+
+// joined is the first list and after it what only the other one has, as far as there's room.
+func joined(first, other []claude.Model) (list []claude.Model) {
+	for _, m := range slices.Concat(first, other) {
 		if _, ok := listedModel(list, m.Value); ok {
 			continue
 		}

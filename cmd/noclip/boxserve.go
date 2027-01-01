@@ -369,6 +369,17 @@ func (h *hubBoxes) models(ctx context.Context, box, agent string) (boxes.AgentMo
 	return m.AgentModels(ctx, box, agent)
 }
 
+// askModels runs the app's models.ask. It turns nothing on, either.
+func (h *hubBoxes) askModels(harness string) error {
+	h.mu.Lock()
+	m := h.manager
+	h.mu.Unlock()
+	if m == nil {
+		return boxes.ErrNotOpen
+	}
+	return m.AskModels(os.Getenv("HOME"), harness)
+}
+
 // commands runs the app's agent.commands. It turns nothing on, either.
 func (h *hubBoxes) commands(ctx context.Context, box, agent string) ([]claude.SlashCommand, error) {
 	h.mu.Lock()

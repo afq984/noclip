@@ -42,6 +42,8 @@ since Codex would take the effort in `config.toml`, which was set for another mo
 off (measured with 0.177.3). That can still happen to a model that another agent names before any list is saved. An
 agent that starts another of its harness passes on the model and the effort that were picked for it. A Resume names
 nothing: a thread keeps the model and the effort that it used last, also in a terminal.
+The hub also asks a Codex of its own (api.md, "Asking a harness for its models"). Its server has answered if there is a
+`.codex/models_cache.json` then: without network, or with a login that has run out, Codex leaves none (**measured**).
 **Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
 name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 

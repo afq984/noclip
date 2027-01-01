@@ -37,6 +37,8 @@ logins against a stand-in for the provider, 1.6.4 and 1.6.6 alike, and to be che
 ("big-1-low"), and the session's options have the names without one, so the hub shows each model once, with its
 efforts. It's saved in `harness_lists` for the next agent, as Codex's is. An agent that runs since before the hub read
 it can pick once another one was started or resumed. Where nothing is picked, the user's own default holds.
+The hub also asks an Antigravity of its own (api.md, "Asking a harness for its models"). It has no built-in list: without
+its server or a login it tells none.
 `turn_models` and `turnmodels.go` do the rest, with what is Antigravity's own (all **measured**):
 
 - **A change holds from the next turn on,** and is taken at any time. It writes none of the user's settings.

@@ -56,6 +56,8 @@ type Boxes struct {
 	Resume func(context.Context, boxes.AgentResume) (string, error)
 	// Models runs agent.models.
 	Models func(ctx context.Context, box, agent string) (boxes.AgentModels, error)
+	// AskModels runs models.ask; without it the hub doesn't ask.
+	AskModels func(harness string) error
 	// Commands runs agent.commands.
 	Commands func(ctx context.Context, box, agent string) ([]claude.SlashCommand, error)
 	// Configure runs agent.configure, and returns what the agent uses then.
@@ -108,7 +110,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 	switch {
 	case x.s.Boxes == nil:
 		x.err(id, "bad_request")
-	case t == "box.delete" && x.s.Boxes.Delete == nil || t == "agent.remove" && x.s.Boxes.Remove == nil || t == "agent.discard":
+	case t == "box.delete" && x.s.Boxes.Delete == nil || t == "agent.remove" && x.s.Boxes.Remove == nil ||
+		t == "models.ask" && x.s.Boxes.AskModels == nil || t == "agent.discard":
 		x.err(id, "not_supported")
 	case x.s.Boxes.Off != "":
 		x.reply(id, boxError("box_unavailable", "box_unavailable", map[string]string{"reason": "failed"}), 0)
@@ -138,6 +141,8 @@ func (x *connection) boxRequest(id, t string, req map[string]json.RawMessage) {
 		x.endLeft(id, req)
 	case t == "agent.models":
 		x.agentModels(id, req)
+	case t == "models.ask":
+		x.askModels(id, get[string](req, "harness"))
 	case t == "agent.commands":
 		x.agentCommands(id, req)
 	case t == "agent.configure":
@@ -420,6 +425,24 @@ func (x *connection) agentModels(id string, req map[string]json.RawMessage) {
 		ok := uses(got)
 		ok["models"] = boxes.Choices(got.Models)
 		x.reply(id, ok, 0)
+	}()
+}
+
+// askModels answers models.ask once the harness's list is in the boxes' records, which come to the
+// app by themselves.
+func (x *connection) askModels(id, harness string) {
+	go func() { // it waits for the harness
+		switch err := x.s.Boxes.AskModels(harness); {
+		case err == nil:
+			x.reply(id, map[string]any{"t": "ok"}, 0)
+		case errors.Is(err, boxes.ErrNoModels):
+			x.err(id, "not_supported")
+		case errors.Is(err, boxes.ErrNotTold):
+			x.err(id, "not_found")
+		default:
+			log.Printf("the models of a harness can't be asked for: %v", err)
+			x.err(id, "internal")
+		}
 	}()
 }
 
@@ -759,6 +782,9 @@ func (s *Server) welcomeBoxes(ctx context.Context, device string, welcome map[st
 	}
 	if s.Boxes.Remove != nil {
 		told["remove"] = true
+	}
+	if s.Boxes.AskModels != nil {
+		told["askModels"] = true
 	}
 	if s.Boxes.SetHarness != nil && why == "" {
 		told["addHarness"] = true

@@ -32,6 +32,7 @@ type Manager struct {
 	lifecycle sync.Map
 	naming    sync.Map // box → the lock StartAgent holds
 	asking    sync.Map // box/agent → the lock SaveAgentRequest holds
+	lists     sync.Map // harness → *lastList
 	bound     loopBound
 	failing   sync.Map // agentFailure → when; a reopened box goes on from it
 	// invocations is each box's unit run, as handshake last had it.
@@ -122,6 +123,9 @@ func LockRuntime(root string) (*Manager, error) {
 		unix.Close(lock)
 		unix.Close(dir)
 		return nil, fmt.Errorf("lock %s/noclip/hub.lock: %w", root, err)
+	}
+	if err := os.RemoveAll(askHomes(root)); err != nil {
+		log.Printf("the copy of a login that an earlier hub left can't be deleted: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	grace, abandon := context.WithCancel(context.Background())

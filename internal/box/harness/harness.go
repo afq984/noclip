@@ -20,6 +20,9 @@ type Entry struct {
 	LoginFiles []string
 	// LoginMark is the one of them that can be empty, and is no login by itself.
 	LoginMark string
+	// LoginRenews is the key in them, JSON then, of what the harness renews its login with and can
+	// use once: a copy that renews itself ends the login that it was copied from.
+	LoginRenews string
 }
 
 const antigravityLogin = ".gemini/antigravity-cli/antigravity-oauth-token"
@@ -28,11 +31,11 @@ const antigravityLogin = ".gemini/antigravity-cli/antigravity-oauth-token"
 var Table = []Entry{
 	{
 		Name: ClaudeCode, Command: ".local/bin/claude", Versions: ".local/share/claude/versions",
-		LoginFiles: []string{".claude/.credentials.json"},
+		LoginFiles: []string{".claude/.credentials.json"}, LoginRenews: "refreshToken",
 	},
 	{
 		Name: Codex, Command: "/usr/bin/codex", Under: "/usr/lib/openai-codex",
-		LoginFiles: []string{".codex/auth.json"},
+		LoginFiles: []string{".codex/auth.json"}, LoginRenews: "refresh_token",
 	},
 	{
 		Name: Antigravity, Command: ".local/bin/agy",

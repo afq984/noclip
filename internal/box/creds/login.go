@@ -1,6 +1,7 @@
 package creds
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/wire"
 )
 
@@ -82,6 +84,54 @@ func readWhole(path string, src *os.File, mark bool) ([]byte, error) {
 		return nil, errors.New("the login file isn't whole JSON")
 	}
 	return data, nil
+}
+
+// Lend writes the login into a new home of the hub's own, where the harness is asked something and
+// then ended. What it would renew the login with is left empty, if that can be used only once.
+func (l Login) Lend(home string, h Harness) error {
+	entry, _ := harness.Lookup(string(h))
+	for _, f := range l.Files {
+		data := f.Data
+		if entry.LoginRenews != "" {
+			var all any
+			d := json.NewDecoder(bytes.NewReader(data))
+			d.UseNumber()
+			if d.Decode(&all) != nil {
+				return errors.New("the login file isn't whole JSON")
+			}
+			empty(all, entry.LoginRenews)
+			var err error
+			if data, err = json.Marshal(all); err != nil {
+				return err
+			}
+		}
+		path := filepath.Join(home, f.Path)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// empty empties what has the key, anywhere in v.
+func empty(v any, key string) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k := range v {
+			if k == key {
+				v[k] = ""
+			} else {
+				empty(v[k], key)
+			}
+		}
+	case []any:
+		for _, x := range v {
+			empty(x, key)
+		}
+	}
 }
 
 // Data is the input of Command: the files, one after the other.

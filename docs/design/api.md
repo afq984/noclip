@@ -483,6 +483,7 @@ resolver, so private names may be visible.
 | `agent.endLeft{box,commands}`, `box` as `{box,agent}`; `commands` as in the agent's `left`, at most 64 | `ok` once signalled, or gone already | `not_found`, `bad_request`, `box_unavailable`, `outcome_unknown` | Ends nothing else: a command is named by run, PID and start. | the record's `left` |
 | `agent.resume{key,box,run,acceptIncompleteScan?}`, `run` from `driver.run` | `ok{run}` once saved, the new run | `box_unavailable`, `agent_state` (`run_changed` when `run` isn't the latest; else not offered, or `session_move`), `not_supported` (a harness that this hub can't start), `session_held`, `scan_failed`, `scan_incomplete`, `mode_unknown`, `rid_conflict`; `bad_request` for its folder, as for `agent.start` | The same attempt. | driver starting; `outcome` stays until it is live |
 | `agent.models{box}` | `ok{models,value?,effort?}` | `box_unavailable`, `agent_state` (the driver's state, or its `reason`), `not_supported`, `outcome_unknown` (no answer in 5 s) | Asks again. | the record's `model` and `effort` |
+| `models.ask{harness}` | `ok` once the harness's list is in the boxes' records | `not_supported` (also an older hub), `not_found` (it told none), `internal` | Asks nothing for 5 minutes after the harness's server told its models. | `Box.modelsOf` |
 | `agent.commands{box}` | `ok{commands}`, empty until the harness has said any | `box_unavailable` (only while boxes are off) | Reads again. | none |
 | `agent.configure{key,box,run,model?,effort?}`, at least one of the two | `ok{value?,effort?}`: what holds then, or with `modelNextTurn` from the next turn on | `box_unavailable`, `agent_state` (as `agent.models`, or `run_changed`), `not_supported` (not in the list), `harness_refused` with the harness's sentence in `msg`, `rid_conflict`, `outcome_unknown` (no answer in 5 s) | Changes nothing again, and says what holds now. After `outcome_unknown` a new key is harmless. With `modelNextTurn` the key isn't remembered: it picks the same again, also over a later pick. | the record's `model` and `effort` |
 | `agent.rename{box,name}`, `box` as `{box,agent}`; `name` as at `agent.start`, or `""` | `ok` once saved | `not_found`, `bad_request` (no `name`, or one that can't be a name), `box_unavailable` | Changes nothing again. It has no `key`. | the record's `name` and `renamed` |
@@ -517,17 +518,35 @@ resolver, so private names may be visible.
 - **The model and effort of a new agent** come from `Box.modelsOf`, which has a list for each harness, by its `kind`.
   Each harness has one list, saved in `harness_lists`, and it's the same in every box that has the harness: their programs
   and logins are the host's. An agent's harness tells its models as the agent starts. That can be the list built into an
-  older program, or into one without network, so it only adds what the saved list lacks. Without a list there is nothing to
-  choose, and the harness isn't in the field. It is told with the box, so the page has it at once, and the box targets
-  below leave it out. `Box.models` is Claude Code's list again, for
-  a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each list at its
-  32 KiB a box with both harnesses would tell 96 KiB of them, more than the 65,536 B below and less than the 128 KiB
-  that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
+  older program, or into one without network, so it only adds what the saved list lacks, and only while the harness's
+  server hasn't told its models (below). Without a list there is nothing to choose, and the harness isn't in the field. It
+  is told with the box, so the page has it at once, and the box targets below leave it out. `Box.models` is Claude Code's
+  list again, for a page from before `modelsOf`; a hub from before it tells only that one, and the app reads it. With each
+  list at its 24 KiB a box with all three harnesses would tell 96 KiB of them, more than the 65,536 B below and less than
+  the 128 KiB that close the socket. Real lists have a few KiB. A choice that isn't in it is `not_supported`; an effort without a
   model has to be one of `default`'s. What is left out isn't said to Claude Code, which then does what the user's own
   settings say. `default` is said: it's the harness's choice, and may be another model than the settings have (tried
   with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
   harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
   `agent.configure`, with the request 0.
+- **Asking a harness for its models** (`internal/hub/boxes/asking.go`). With `welcome.boxes.askModels`, the app sends
+  `models.ask{harness}` when somebody is about to pick one, and waits for nothing: the list comes with the boxes. The hub
+  starts the host's program as for an agent there, in a new folder below `$XDG_RUNTIME_DIR/noclip/models`, which is the
+  program's home. It has a copy of the login and nothing else, so none of the user's settings, hooks and MCP servers are
+  read. The program is ended as soon as it has told its list, and after 20 s in any case, with its process group. Then the
+  folder is deleted. Should the hub die, systemd ends the program with it, and the next hub deletes the folder as it
+  starts. Nothing that the harness prints goes to the log.
+  - **The login's copy** has no key to renew with for Claude Code and Codex: using that key would end the login on the
+    host and in the boxes. Antigravity's copy has it, as its login lasts an hour. By Google's documents a renewal there
+    ends no other copy (not tried).
+  - **What the server told** replaces the list. Otherwise it's the list built into the program, as without network or
+    with a login that has run out. That changes the entries it has and adds to the list, and takes none out. Until the
+    server answers again, what agents tell is added too. For Claude Code and Codex a file in the program's home says
+    whether the server answered ("Models of a Claude Code agent" below, and [Codex agents](adapter-codex.md)).
+  - **Not seen:** a provider of the user's own that the harness's settings name. An agent there still uses it where
+    nothing is picked, and an agent that runs lists its models.
+  - **Measured** with 2.1.358 and 2.1.332, 0.180.0 and 0.177.3, 1.6.7 and 1.6.4, against stand-ins for the servers: 0.1 to
+    0.4 s, without network 5 s for Claude Code and 3 s for Codex. After an update, check that all three still answer.
 - **Answers to agent.start.** An `err` other than `outcome_unknown` means that this request saved no agent, except while
   boxes are off: the hub looks nothing up then, so the app keeps the key. After `rid_conflict` the key belongs to an
   agent with other choices. `outcome_unknown` means the hub couldn't look the key up, so an agent may be saved: the app
@@ -956,6 +975,10 @@ waits for the user (`internal/hub/boxes/models.go`).
 - **The record's `model`** is a name of the model that runs, never "Default": that of the first other entry for the same model,
   otherwise the model's ID. The hub asks for it when a run is ready, after a change that the app asked for, and after each
   message that was a command. A run from before an update of the hub is asked once, too.
+- **The models of the account** come from Claude's server a moment after `initialize` is answered, and are only in the
+  answer to a later `list_models`. So when the hub asks a Claude Code of its own, it waits up to 5 s for the word
+  `additionalModelOptionsAnsweredAt` in that home's `.claude.json`, and then asks again. `ENABLE_CLAUDEAI_MCP_SERVERS=false`
+  keeps it from connecting to the MCP servers of the user's account (both **measured**).
 - **Saved** in `agent_models`, one row for each agent, in the step that saves Claude Code's answer. So a hub restart asks
   nothing again.
 

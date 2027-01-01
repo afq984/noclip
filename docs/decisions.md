@@ -46,6 +46,11 @@ Every feature meets these.
   - **Logins, for now.** A new box gets a copy of each of its harnesses' login files from the hub's account, and the
     user can copy them again. Anything in the box can use those accounts. A copy may log out another copy when its token
     refreshes. Nothing else is copied: no SSH keys, git credentials or harness settings, and copies never go back.
+  - **Asking for the models.** So that New agent offers the models there are, noclip asks the harness itself. For that
+    it makes a brief private copy of the harness's login file from the hub's account: in memory, readable only by the
+    user, and deleted once the harness has answered or was given up. Claude Code's and Codex's copies can't renew the
+    login. Antigravity's can, as its login lasts only an hour. Nothing goes back to the user's home. The owner said
+    "Yes" to this for all three harnesses on 1 January 2027.
 - **Agents.** Every agent in every box, showing which ones need the user, switching between them, and finding a
   session. Managed agents are told apart from the ones the user watches directly. Agents of different harnesses work
   together in one box. The user starts an agent in a box, choosing its harness, folder, mode and model.

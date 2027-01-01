@@ -620,6 +620,39 @@ func TestAgentModelsAnswers(t *testing.T) {
 	}
 }
 
+// models.ask is answered once the harness was asked, and a hub that has it says so.
+func TestAskModels(t *testing.T) {
+	f := newAPI(t)
+	var failed error
+	f.s.Boxes = &Boxes{AskModels: func(harness string) error {
+		if harness != "codex" {
+			t.Error("asked", harness)
+		}
+		return failed
+	}}
+	c, welcome := connectWelcome(t, f)
+	if string(get[map[string]json.RawMessage](welcome, "boxes")["askModels"]) != "true" {
+		t.Error("the app isn't told")
+	}
+	ask := func(what string, want string) {
+		t.Helper()
+		send(t, c, map[string]any{"t": "models.ask", "id": what, "harness": "codex"})
+		r := read(t, c)
+		if got := get[string](r, "t") + get[string](r, "code"); got != want || get[string](r, "re") != what {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	ask("answered", "ok")
+	failed = boxes.ErrNotTold
+	ask("no answer", "errnot_found")
+	failed = boxes.ErrNoModels
+	ask("no models", "errnot_supported")
+	failed = boxes.ErrNotOpen
+	ask("no boxes", "errinternal")
+	f.s.Boxes.AskModels = nil
+	ask("an older hub", "errnot_supported")
+}
+
 // agent.commands tells what the agent takes, an empty list too.
 func TestAgentCommandsAnswers(t *testing.T) {
 	f := newAPI(t)
