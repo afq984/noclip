@@ -814,7 +814,7 @@ mkdir "$HOME/project"`, port)
 		Subtype          string
 		SessionState     string `json:"session_state"`
 		Account          map[string]string
-		Commands, Models []string
+		Commands, Models []json.RawMessage
 		Invalid          []string
 	}
 	o := c.obs[c.await(0, "control", "", init.ID)]
