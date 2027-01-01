@@ -17,7 +17,7 @@ func TestImports(t *testing.T) {
 		root = filepath.Join(src, os.Getenv("TEST_WORKSPACE"))
 		ctx.BuildTags = []string{"bazel"}
 	}
-	for _, dir := range []string{"cmd/noclip-msg", "internal/msgwire"} {
+	for _, dir := range []string{"cmd/noclip-api", "internal/msgwire"} {
 		p, err := ctx.ImportDir(filepath.Join(root, dir), 0)
 		if err != nil {
 			t.Fatal(err)

@@ -2,19 +2,19 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//tools:sources.bzl", "dependency_sources")
 
 go_library(
-    name = "noclip-msg_lib",
+    name = "noclip-api_lib",
     srcs = [
         "main.go",
         "present.go",
     ],
-    importpath = "github.com/afq984/noclip/cmd/noclip-msg",
+    importpath = "github.com/afq984/noclip/cmd/noclip-api",
     visibility = ["//visibility:private"],
     deps = ["//internal/msgwire"],
 )
 
 go_binary(
-    name = "noclip-msg",
-    embed = [":noclip-msg_lib"],
+    name = "noclip-api",
+    embed = [":noclip-api_lib"],
     pure = "on",
     race = "off",
     visibility = ["//visibility:public"],
@@ -22,17 +22,17 @@ go_binary(
 
 dependency_sources(
     name = "msg_sources",
-    roots = [":noclip-msg_lib"],
+    roots = [":noclip-api_lib"],
 )
 
 go_test(
-    name = "noclip-msg_test",
+    name = "noclip-api_test",
     srcs = [
         "imports_test.go",
         "main_test.go",
         "present_test.go",
     ],
     data = [":msg_sources"],  # keep
-    embed = [":noclip-msg_lib"],
+    embed = [":noclip-api_lib"],
     deps = ["//internal/msgwire"],
 )

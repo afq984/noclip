@@ -15,13 +15,13 @@ go_test(
         "propagation_test.go",
     ],
     data = [
+        "//cmd/noclip-api",
         "//cmd/noclip-box",
-        "//cmd/noclip-msg",
         "//cmd/noclip-ops",
     ],  # keep
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
-        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
+        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-api)",
         "NOCLIP_OPS_BIN": "$(rootpath //cmd/noclip-ops)",
     },  # keep
     deps = [

@@ -93,8 +93,8 @@ go_test(
     ],
     data = [
         ":noclip",
+        "//cmd/noclip-api",
         "//cmd/noclip-box",
-        "//cmd/noclip-msg",
         "//internal/box/launch:noclip-box@.service",
         "//internal/box/launch:noclip-host.service",
     ],  # keep
@@ -103,7 +103,7 @@ go_test(
         "NOCLIP_BIN": "$(rootpath :noclip)",
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
         "NOCLIP_BOX_UNIT": "$(rootpath //internal/box/launch:noclip-box@.service)",
-        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-msg)",
+        "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-api)",
         "NOCLIP_HOST_UNIT": "$(rootpath //internal/box/launch:noclip-host.service)",
     },  # keep
     deps = [
@@ -127,9 +127,9 @@ go_test(
 
 genrule(
     name = "msg_asset",
-    srcs = ["//cmd/noclip-msg"],
-    outs = ["box/noclip-msg"],
-    cmd = "cp $(location //cmd/noclip-msg) $@",
+    srcs = ["//cmd/noclip-api"],
+    outs = ["box/noclip-api"],
+    cmd = "cp $(location //cmd/noclip-api) $@",
 )
 
 genrule(

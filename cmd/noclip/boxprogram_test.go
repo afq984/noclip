@@ -567,9 +567,9 @@ func TestHubPrograms(t *testing.T) {
 // noclip-msg keeps its name, and a newer one replaces it.
 func TestInstallHubProgram(t *testing.T) {
 	data := t.TempDir()
-	path := filepath.Join(data, "noclip", "box-programs", "noclip-msg")
+	path := filepath.Join(data, "noclip", "box-programs", "noclip-api")
 	for _, program := range []string{"one", "one", "two"} {
-		if err := installHubProgram(data, "noclip-msg", []byte(program)); err != nil {
+		if err := installHubProgram(data, "noclip-api", []byte(program)); err != nil {
 			t.Fatal(err)
 		}
 		b, err := os.ReadFile(path)
@@ -589,7 +589,7 @@ func TestInstallHubProgram(t *testing.T) {
 	if err := os.Symlink(other, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := installHubProgram(data, "noclip-msg", []byte("three")); err != nil {
+	if err := installHubProgram(data, "noclip-api", []byte("three")); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(other); string(b) != "two" {
@@ -598,7 +598,7 @@ func TestInstallHubProgram(t *testing.T) {
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
 		t.Fatal(err)
 	}
-	if err := installHubProgram(data, "noclip-msg", nil); err == nil {
+	if err := installHubProgram(data, "noclip-api", nil); err == nil {
 		t.Fatal("installed nothing")
 	}
 }
