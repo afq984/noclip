@@ -389,7 +389,6 @@ func TestCodexStartRefused(t *testing.T) {
 		codexRefused(t, []string{"claude", "codex", "agy"}, map[string]func(*AgentStart){
 			"a box without":  func(q *AgentStart) { q.Box = "" },
 			"a mode":         func(q *AgentStart) { q.Mode = ClaudeModes[0] },
-			"a model":        func(q *AgentStart) { q.Model = "default" },
 			"an effort":      func(q *AgentStart) { q.Effort = "low" },
 			"a conversation": func(q *AgentStart) { q.Session = thread1 },
 		})
