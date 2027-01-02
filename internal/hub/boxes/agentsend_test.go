@@ -114,12 +114,14 @@ func TestSaveAgentRequest(t *testing.T) {
 	unnamed := start
 	unnamed.Name = "a\u202eb"
 	refused(ErrNotOffered, unnamed, allow)
-	for _, model := range []string{"-x", "a\nb", " "} { // with no list to check them by
+	for _, bad := range []string{"-x", "a\nb", " ", strings.Repeat("e", 129)} { // with no list to check them by
 		odd := start
-		odd.Model = model
+		odd.Model = bad
 		refused(ErrNotOffered, odd, allow)
+		// Supply a valid explicit model so the empty-list judge path would pass if
+		// Effort syntax validation were missing.
 		odd = start
-		odd.Effort = model
+		odd.Model, odd.Effort = "big", bad
 		refused(ErrNotOffered, odd, allow)
 	}
 	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big"}]',0)`)

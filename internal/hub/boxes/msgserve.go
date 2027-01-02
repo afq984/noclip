@@ -161,15 +161,27 @@ func (x *msgServer) serve(c net.Conn) {
 	}
 	var q msgwire.Request
 	a := sayNo("bad_request", unreadable)
-	if err == nil && json.Unmarshal(line, &q) == nil && q.V == msgwire.Version {
+	if err == nil && json.Unmarshal(line, &q) == nil && validVersion(q) {
 		a = x.answer(q, line, late)
 	}
+	if out, err := marshalWire(a); err == nil {
+		c.Write(out)
+	}
+}
+
+func validVersion(q msgwire.Request) bool {
+	return q.V == msgwire.Version && q.Effort == "" ||
+		q.V == msgwire.EffortVersion && q.Op == "start" && q.Effort != ""
+}
+
+func marshalWire(v any) ([]byte, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
-	if enc.Encode(a) == nil {
-		c.Write(out.Bytes())
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
+	return out.Bytes(), nil
 }
 
 const unreadable = "noclip can't read this request. Nothing was sent."
@@ -240,23 +252,36 @@ func (x *msgServer) rename(me asker, q msgwire.Request) msgwire.Answer {
 const msgListed = 400
 
 // list is the agents that the asking one started, the newest first, as the app
-// has them.
+// has them. It drops the oldest rows once msgListed or msgwire.MaxAnswer is reached.
 func (x *msgServer) list(me asker) msgwire.Answer {
 	a := msgwire.Answer{OK: true, Agents: []msgwire.Agent{}}
 	all := x.shown()
 	slices.SortFunc(all, func(a, b hub.Agent) int { return strings.Compare(b.Term, a.Term) })
+	// Reserve room for the JSON envelope ({"ok":true,"agents":[...],"more":...}\n).
+	// marshalWire appends a trailing newline per row, which also accounts for the comma.
+	const envelopeBudget = 64
+	used := envelopeBudget
+	full := false
 	for _, g := range all {
 		if g.StartedBy != me.agent {
 			continue
 		}
-		if len(a.Agents) == msgListed {
+		if full || len(a.Agents) == msgListed {
 			a.More++
 			continue
 		}
-		a.Agents = append(a.Agents, msgwire.Agent{
+		row := msgwire.Agent{
 			Agent: g.Term, Name: g.Name, Harness: g.Kind,
 			State: listedState(g), Model: g.Model, Effort: g.Effort, Since: g.Since,
-		})
+		}
+		b, err := marshalWire(row)
+		if err != nil || used+len(b) > msgwire.MaxAnswer {
+			full = true
+			a.More++
+			continue
+		}
+		used += len(b)
+		a.Agents = append(a.Agents, row)
 	}
 	return a
 }

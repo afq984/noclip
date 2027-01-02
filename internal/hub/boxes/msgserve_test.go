@@ -100,7 +100,12 @@ func (f *talkers) ask(t *testing.T, box string, line []byte) (a msgwire.Answer) 
 
 func (f *talkers) request(t *testing.T, box string, who StartedAgent, q msgwire.Request) msgwire.Answer {
 	t.Helper()
-	q.V = msgwire.Version
+	if q.V == 0 {
+		q.V = msgwire.Version
+		if q.Op == "start" && q.Effort != "" {
+			q.V = msgwire.EffortVersion
+		}
+	}
 	if q.Token == "" {
 		q.Token = RunToken(f.s.RunKey, who.Run)
 	}
@@ -228,6 +233,79 @@ func TestMessageListSize(t *testing.T) {
 	}
 	if got := listedState(hub.Agent{Driver: &hub.Driver{State: "unconfirmed"}}); got != "unknown" {
 		t.Error(got)
+	}
+}
+
+// Even with 400 quote-heavy rows whose combined JSON would exceed MaxAnswer,
+// list bounds the encoded reply, drops the oldest rows (never skipping a newer
+// overflowing row to include an older smaller one), and counts all omitted rows
+// in More.
+func TestMessageListMaxAnswer(t *testing.T) {
+	x := &msgServer{box: "host"}
+	const heavy = msgListed
+	quote128 := strings.Repeat(`"`, 128)
+	name64 := strings.Repeat("n", msgwire.MaxName)
+	x.s.Shown = func(string) (all []hub.Agent) {
+		// Oldest row is tiny; it must still be dropped once a newer heavy row overflows.
+		all = append(all, hub.Agent{
+			Term: "a-000000000000-00000000", Name: "tiny", Kind: "codex",
+			Model: "m", StartedBy: "a-boss", Status: "idle", Driver: &hub.Driver{State: "live"},
+		})
+		for i := 1; i <= heavy; i++ {
+			all = append(all, hub.Agent{
+				Term: fmt.Sprintf("a-%012x-00000000", i), Name: name64, Kind: "codex",
+				Model: quote128, Effort: quote128, StartedBy: "a-boss",
+				Since: 1 << 52, Status: "working", Driver: &hub.Driver{State: "live"},
+			})
+		}
+		return all
+	}
+	a := x.list(asker{agent: "a-boss"})
+	out, err := marshalWire(a)
+	check(t, err)
+	if len(out) > msgwire.MaxAnswer {
+		t.Fatalf("encoded list is %d bytes, exceeds MaxAnswer (%d)", len(out), msgwire.MaxAnswer)
+	}
+	if len(a.Agents) >= heavy || a.More <= 1 || len(a.Agents)+a.More != heavy+1 {
+		t.Fatalf("got %d agents, more=%d (total %d)", len(a.Agents), a.More, heavy+1)
+	}
+	if a.Agents[0].Agent != fmt.Sprintf("a-%012x-00000000", heavy) {
+		t.Errorf("first row is %s, want newest", a.Agents[0].Agent)
+	}
+	for _, g := range a.Agents {
+		if g.Agent == "a-000000000000-00000000" {
+			t.Error("included older tiny row after dropping newer heavy rows")
+		}
+	}
+	var decoded msgwire.Answer
+	check(t, json.Unmarshal(out, &decoded))
+	if !decoded.OK || len(decoded.Agents) != len(a.Agents) || decoded.More != a.More {
+		t.Fatalf("round-trip mismatch: %+v", decoded)
+	}
+}
+
+// Effort-bearing starts require protocol version 2; version 1 rejects Effort and
+// version 2 rejects requests without Effort.
+func TestMessageEffortVersion(t *testing.T) {
+	f := newTalkers(t)
+	boss := f.owner(t, launch.HostID, "boss")
+	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big","efforts":["high"]}]',0)`)
+	before := f.saved(t)
+	for name, q := range map[string]msgwire.Request{
+		"v1 with effort":          {V: msgwire.Version, Op: "start", Key: "k1", Name: "x", Model: "big", Effort: "high", Text: "go"},
+		"v2 without effort":       {V: msgwire.EffortVersion, Op: "start", Key: "k2", Name: "x", Model: "big", Text: "go"},
+		"v2 on non-start with ef": {V: msgwire.EffortVersion, Op: "send", Key: "k3", To: "starter", Effort: "high", Text: "go"},
+		"v3 with effort":          {V: 3, Op: "start", Key: "k4", Name: "x", Model: "big", Effort: "high", Text: "go"},
+	} {
+		if a := f.request(t, launch.HostID, boss, q); a.OK || a.Error != "bad_request" {
+			t.Errorf("%s: %+v", name, a)
+		}
+	}
+	if got := f.saved(t); got != before {
+		t.Fatalf("bad versions saved state: %s vs %s", got, before)
+	}
+	if a := f.request(t, launch.HostID, boss, msgwire.Request{V: msgwire.EffortVersion, Op: "start", Key: "k5", Name: "ok", Model: "big", Effort: "high", Text: "go"}); !a.OK {
+		t.Fatalf("v2 with effort: %+v", a)
 	}
 }
 
@@ -459,5 +537,18 @@ func TestMessageModels(t *testing.T) {
 	a = f.request(t, f.made, boxed, msgwire.Request{Op: "models"})
 	if !a.OK || len(a.Harnesses) != 0 {
 		t.Fatalf("restricted caller models: %+v", a)
+	}
+
+	// A caller in the known restricted Antigravity mode (agyAsks = "default") can start no harness.
+	f.hasAgy(t)
+	agyDir := t.TempDir()
+	check(t, os.WriteFile(agyDir+"/session", []byte(thread1), 0600))
+	startedAgy, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "agy-models", Box: launch.HostID, Harness: "agy", Folder: agyDir, Name: "agy-one"})
+	check(t, err)
+	f.ready(t, launch.HostID, startedAgy.Agent)
+	f.exec(t, "UPDATE agent_starts SET mode=? WHERE box=? AND job=?", agyAsks, launch.HostID, startedAgy.Run)
+	a = f.request(t, launch.HostID, startedAgy, msgwire.Request{Op: "models"})
+	if !a.OK || len(a.Harnesses) != 0 {
+		t.Fatalf("restricted agyAsks caller models: %+v", a)
 	}
 }

@@ -11,8 +11,13 @@ const (
 	BoxSocket = "/run/noclip/state/msg.sock"
 )
 
-// Version is every request's v.
-const Version = 1
+// Version is the protocol version for ordinary requests. EffortVersion is used
+// for start requests that carry an explicit Effort so hubs predating --effort
+// reject the request instead of silently starting an agent without it.
+const (
+	Version       = 1
+	EffortVersion = 2
+)
 
 // Limits, in bytes.
 const (

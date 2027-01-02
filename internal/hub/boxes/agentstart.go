@@ -21,6 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -189,9 +190,17 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		q.Mode != "" && !slices.Contains(h.Modes, q.Mode) {
 		return none, ErrNotOffered
 	}
+	if q.Harness == "agy" && (q.Model != "" || q.Effort != "") && !agy.ValidModel(q.Model, q.Effort) {
+		return none, ErrNotOffered
+	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
 	// An explicit effort is always validated, even when the model is inherited or omitted.
 	if passed := q.asked != nil && q.asked.Model == "" && q.asked.Effort == ""; !passed && (q.Model != "" || q.Effort != "") {
+		// On harnesses without a "default" model entry (AsSet: Codex, Antigravity),
+		// "default" is the hub's sentinel for omitted model, not a model name.
+		if h.AsSet && q.Model == "default" {
+			return none, ErrNotOffered
+		}
 		list, err := r.offered(ctx, q.Harness)
 		if err != nil {
 			return none, err

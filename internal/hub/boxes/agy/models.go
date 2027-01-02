@@ -10,16 +10,27 @@ import (
 	"github.com/afq984/noclip/internal/transcript"
 )
 
+// ValidModel reports whether model and effort can be encoded for session/set_model.
+func ValidModel(model, effort string) bool {
+	if model == "" {
+		return false
+	}
+	if effort != "" {
+		model += "-" + effort
+	}
+	return adapter.Word(model)
+}
+
 // ModelLine has a session use a model from its next turn on, also while one runs. Only a prompt
 // written after the answer is sure to have it: of 30 written along with this line, 12 went to the
 // model before (measured with 1.6.4). It changes none of the user's settings, and lasts as long as
 // the process: a resumed session has the user's default again.
 func ModelLine(id, session, model, effort string) (adapter.Line, error) {
+	if !uuid.MatchString(session) || !ValidModel(model, effort) {
+		return adapter.Line{}, ErrInput
+	}
 	if effort != "" {
 		model += "-" + effort
-	}
-	if !uuid.MatchString(session) || !adapter.Word(model) {
-		return adapter.Line{}, ErrInput
 	}
 	return request(id, "session/set_model", object{"sessionId": session, "modelId": model})
 }

@@ -35,13 +35,15 @@ A connection carries one request and one answer, each a JSON object on one line,
 most 1.5 MiB, which holds a 1 MiB diff and any 16 KiB text however JSON escapes it, and an answer at most 256 KiB.
 The hub gives a connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
 
-Every request has `v` (1), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
-makes afresh for each invocation and repeats on every retry of it.
+Every request has `v` (1, or 2 for a `start` that carries `effort`), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
+makes afresh for each invocation and repeats on every retry of it. Using `v: 2` only when `effort` is set keeps
+ordinary starts compatible with an older hub after a rollback while ensuring an older hub rejects `--effort` instead
+of silently starting an agent without it.
 
 ### `start`
 
 ```json
-{"v":1,"op":"start","token":"j-4f1c.9Qm","key":"MZXW6YTBOI5GQZLSMVXA","name":"ui-author","folder":"/home/u/d/ui","model":"default","effort":"high","text":"Read tasks/x.md and build section 1."}
+{"v":2,"op":"start","token":"j-4f1c.9Qm","key":"MZXW6YTBOI5GQZLSMVXA","name":"ui-author","folder":"/home/u/d/ui","model":"default","effort":"high","text":"Read tasks/x.md and build section 1."}
 ```
 
 ```json
@@ -60,10 +62,12 @@ makes afresh for each invocation and repeats on every retry of it.
   default. Until a harness that takes one has told its list, any name is taken: the harness judges it, and a wrong one
   fails the turn.
 - `effort` is one of the levels listed for the model (or for `default` when no model is named and the harness lists a
-  `default` entry, as Claude Code does), or left out. An explicit `effort` is validated even when `model` is omitted and
-  inherited from the starter; without `effort`, Codex and Antigravity inherit the starter's chosen effort along with its
-  model. When a harness has no saved list yet and `model` is named, the harness judges both `model` and `effort`; an
-  `effort` without a `model` is refused.
+  `default` entry, as Claude Code does), or left out. An explicit `effort` requires `v: 2` and is validated even when
+  `model` is omitted and inherited from the starter; without `effort`, Codex and Antigravity inherit the starter's
+  chosen effort along with its model. On Codex and Antigravity (`AsSet`), `"default"` is never accepted as a model name,
+  and Antigravity requires the combined `model-effort` identifier to fit within 128 bytes. When a harness has no saved
+  list yet and a real model is named (explicitly or inherited from the starter), the harness judges both `model` and
+  `effort`; an `effort` without a model is refused.
 - `ok` means the agent and its first message are saved, however the start then goes.
 
 ### `send`

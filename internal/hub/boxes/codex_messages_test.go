@@ -215,28 +215,51 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 	}
 	thread := func(n int) string { return fmt.Sprintf("%s%02x", thread1[:len(thread1)-2], n) }
 
-	// Before Codex has a saved list: --effort alone is refused; --model + --effort goes to Codex to judge.
+	// Before Codex has a saved list: --effort alone and --model default are refused;
+	// --model + --effort (and inheriting a real model with explicit --effort) go to Codex to judge.
 	d0 := codexDir(thread(10))
 	if a := ask(f.boss, "codex", d0, "", "high"); a.Error != "bad_request" || !strings.Contains(a.Message, "effort") {
 		t.Fatalf("codex effort without model or list: %+v", a)
 	}
-	if a := ask(f.boss, "codex", d0, "vast-9", "high"); !a.OK {
-		t.Fatalf("codex unlisted model+effort before list: %+v", a)
+	if a := ask(f.boss, "codex", d0, "default", "high"); a.Error != "bad_request" {
+		t.Fatalf("codex --model default --effort high without list: %+v", a)
+	}
+	if a := ask(f.boss, "codex", d0, "default", ""); a.Error != "bad_request" {
+		t.Fatalf("codex --model default without list: %+v", a)
+	}
+	a0 := ask(f.boss, "codex", d0, "vast-9", "high")
+	if !a0.OK {
+		t.Fatalf("codex unlisted model+effort before list: %+v", a0)
+	}
+	f.ready(t, launch.HostID, a0.Agent)
+	if p := codexAsked(t, d0, 2); p.Model != "vast-9" || p.Config.Effort != "high" {
+		t.Errorf("before list got %q %q", p.Model, p.Config.Effort)
+	}
+	// Inherited real model + explicit --effort with no saved list goes to Codex to judge;
+	// inherited sentinel "default" + explicit --effort is refused.
+	noListStarter := StartedAgent{Agent: a0.Agent, Run: f.childOf(t, launch.HostID, a0.Agent).Job}
+	d0b := codexDir(thread(14))
+	if a0b := ask(noListStarter, "", d0b, "", "low"); !a0b.OK {
+		t.Fatalf("codex inherited real model + explicit effort without list: %+v", a0b)
 	} else {
-		f.ready(t, launch.HostID, a.Agent)
-		if p := codexAsked(t, d0, 2); p.Model != "vast-9" || p.Config.Effort != "high" {
-			t.Errorf("before list got %q %q", p.Model, p.Config.Effort)
+		f.ready(t, launch.HostID, a0b.Agent)
+		if p := codexAsked(t, d0b, 2); p.Model != "vast-9" || p.Config.Effort != "low" {
+			t.Errorf("codex inherited vast-9 + low without list got %q %q", p.Model, p.Config.Effort)
 		}
+	}
+	f.exec(t, "UPDATE agent_choices SET value='default' WHERE box=? AND agent=? AND kind='model'", launch.HostID, noListStarter.Agent)
+	if bad := ask(noListStarter, "", d0b, "", "high"); bad.Error != "bad_request" {
+		t.Fatalf("codex inherited default + explicit effort without list: %+v", bad)
 	}
 
 	// With Codex's saved list: validate explicit effort with and without --model.
 	f.exec(t, `INSERT INTO harness_lists VALUES('codex','[{"value":"vast-3","name":"Vast 3","efforts":["low","high"],"usual":"low"},{"value":"swift-3","name":"Swift 3"}]',0)`)
 	d1 := codexDir(thread(11))
 	for name, tc := range map[string][2]string{
-		"effort without model":   {"", "high"},
-		"unlisted effort":        {"vast-3", "highest"},
-		"model without efforts":  {"swift-3", "low"},
-		"unlisted model+effort":  {"vast-9", "high"},
+		"effort without model":  {"", "high"},
+		"unlisted effort":       {"vast-3", "highest"},
+		"model without efforts": {"swift-3", "low"},
+		"unlisted model+effort": {"vast-9", "high"},
 	} {
 		if a := ask(f.boss, "codex", d1, tc[0], tc[1]); a.Error != "bad_request" {
 			t.Errorf("codex %s: %+v", name, a)
@@ -282,8 +305,8 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 		t.Errorf("codex inherited swift-3 with effort: %+v", bad)
 	}
 
-	// Antigravity: --effort without --model is refused before and after a saved list;
-	// explicit --model + --effort sends session/set_model before the first prompt.
+	// Antigravity: --effort without --model, --model default, and >128-byte combined model-effort
+	// are refused before a saved list exists.
 	agyDir := func(sess string) string {
 		dir := t.TempDir()
 		check(t, os.WriteFile(dir+"/session", []byte(sess), 0600))
@@ -291,10 +314,43 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 		return dir
 	}
 	ad0 := agyDir(thread(20))
-	if bad := ask(f.boss, "agy", ad0, "", "low"); bad.Error != "bad_request" {
-		t.Errorf("agy effort without model or list: %+v", bad)
+	for name, tc := range map[string][2]string{
+		"effort without model": {"", "low"},
+		"default model+effort": {"default", "high"},
+		"129-byte combined id": {strings.Repeat("m", 124), "high"},
+	} {
+		if bad := ask(f.boss, "agy", ad0, tc[0], tc[1]); bad.Error != "bad_request" {
+			t.Errorf("agy no-list %s: %+v", name, bad)
+		}
 	}
-	f.exec(t, `INSERT INTO harness_lists VALUES('agy','[{"value":"vast-3","name":"Vast 3","efforts":["high","low"],"usual":"high"},{"value":"swift-3","name":"Swift 3","efforts":["high","medium"],"usual":"high"},{"value":"plain-1","name":"Plain 1"}]',0)`)
+	// 128-byte combined model-effort is accepted and dispatched intact when no list exists.
+	adMax := agyDir(thread(22))
+	maxModel := strings.Repeat("m", 123)
+	if agMax := ask(f.boss, "agy", adMax, maxModel, "high"); !agMax.OK {
+		t.Fatalf("agy 128-byte combined model-effort: %+v", agMax)
+	}
+	until(t, "agy 128-byte model-effort dispatched", func() bool { return agySent(t, adMax) == "model:"+maxModel+"-high text" })
+
+	// With no saved list, requesting --model plain-1 --effort high must preserve "high" through
+	// dispatch even after session/new populates harness_lists with plain-1 having no efforts; when
+	// Antigravity rejects plain-1-high, the prompt is refused instead of running on plain-1 alone.
+	f.exec(t, "DELETE FROM harness_lists WHERE harness='agy'")
+	adPlain := agyDir(thread(23))
+	check(t, os.WriteFile(adPlain+"/fails-model", nil, 0600))
+	agPlain := ask(f.boss, "agy", adPlain, "plain-1", "high")
+	if !agPlain.OK {
+		t.Fatalf("agy no-list plain-1 high: %+v", agPlain)
+	}
+	until(t, "agy plain-1-high refused before prompt", func() bool {
+		var reason string
+		err := f.db.DB.QueryRow("SELECT coalesce(reason,'') FROM box_sends WHERE box=? AND agent=?", launch.HostID, agPlain.Agent).Scan(&reason)
+		return err == nil && reason == noModel
+	})
+	if got := agySent(t, adPlain); got != "model:plain-1-high" {
+		t.Errorf("agy plain-1 high sent %q, want %q", got, "model:plain-1-high")
+	}
+
+	f.exec(t, `INSERT OR REPLACE INTO harness_lists VALUES('agy','[{"value":"vast-3","name":"Vast 3","efforts":["high","low"],"usual":"high"},{"value":"swift-3","name":"Swift 3","efforts":["high","medium"],"usual":"high"},{"value":"plain-1","name":"Plain 1"}]',0)`)
 	for name, tc := range map[string][2]string{
 		"effort without model":  {"", "low"},
 		"wrong effort":          {"swift-3", "low"},

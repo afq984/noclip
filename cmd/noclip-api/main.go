@@ -103,6 +103,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	}
 	socket := getenv(msgwire.SocketEnv)
 	q.V, q.Token = msgwire.Version, getenv(msgwire.TokenEnv)
+	if q.Op == "start" && q.Effort != "" {
+		q.V = msgwire.EffortVersion
+	}
 	if socket == "" || q.Token == "" {
 		return fail(misused, "messages between agents aren't available here (%s and %s aren't set). Nothing was sent. "+
 			"If this agent started before noclip was updated, the user can stop and resume it, and then this works.",
@@ -137,7 +140,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		case err != nil:
 			last, maybe = err, maybe || sent
 		case a.OK:
-			report(stdout, q, a, asJSON)
+			if err := report(stdout, q, a, asJSON); err != nil {
+				return fail(refused, "can't write output: %v", err)
+			}
 			return done
 		case a.Error == msgwire.Busy:
 			last = errors.New(a.Message)
@@ -204,7 +209,13 @@ func parseMessage(q msgwire.Request, args []string) (msgwire.Request, bool, erro
 		f.StringVar(&q.Harness, "harness", "", "")
 		f.StringVar(&q.Folder, "folder", "", "")
 		f.StringVar(&q.Model, "model", "", "")
-		f.StringVar(&q.Effort, "effort", "", "")
+		f.Func("effort", "", func(s string) error {
+			if strings.TrimSpace(s) == "" {
+				return errors.New("--effort needs a level")
+			}
+			q.Effort = s
+			return nil
+		})
 		if err := f.Parse(args); err != nil {
 			return q, false, err
 		}
@@ -312,7 +323,7 @@ func exchange(socket string, line []byte, until time.Time) (a msgwire.Answer, se
 	return a, true, nil
 }
 
-func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) {
+func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) error {
 	name := a.Name
 	switch q.Op {
 	case "present":
@@ -335,14 +346,12 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) {
 		fmt.Fprintf(w, "%s now called %s.\n", who, name)
 	case "models":
 		if asJSON {
-			reportModelsJSON(w, a)
-		} else {
-			reportModels(w, a)
+			return reportModelsJSON(w, a)
 		}
+		reportModels(w, a)
 	default:
 		if asJSON {
-			reportListJSON(w, a)
-			return
+			return reportListJSON(w, a)
 		}
 		if len(a.Agents) == 0 && a.More == 0 {
 			fmt.Fprintln(w, "You haven't started any agent.")
@@ -358,6 +367,7 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) {
 			fmt.Fprintf(w, "%d older ones aren't shown.\n", a.More)
 		}
 	}
+	return nil
 }
 
 type listJSON struct {
@@ -377,7 +387,7 @@ type listAgentJSON struct {
 	DurationMs *int64 `json:"durationMs,omitempty"`
 }
 
-func reportListJSON(w io.Writer, a msgwire.Answer) {
+func reportListJSON(w io.Writer, a msgwire.Answer) error {
 	now := time.Now()
 	out := listJSON{Agents: make([]listAgentJSON, 0, len(a.Agents)), More: a.More}
 	for _, g := range a.Agents {
@@ -398,10 +408,10 @@ func reportListJSON(w io.Writer, a msgwire.Answer) {
 		}
 		out.Agents = append(out.Agents, row)
 	}
-	writeJSON(w, out)
+	return writeJSON(w, out)
 }
 
-func reportModelsJSON(w io.Writer, a msgwire.Answer) {
+func reportModelsJSON(w io.Writer, a msgwire.Answer) error {
 	harnesses := make([]msgwire.Harness, len(a.Harnesses))
 	for i, h := range a.Harnesses {
 		if h.Models == nil {
@@ -409,7 +419,7 @@ func reportModelsJSON(w io.Writer, a msgwire.Answer) {
 		}
 		harnesses[i] = h
 	}
-	writeJSON(w, struct {
+	return writeJSON(w, struct {
 		Harnesses []msgwire.Harness `json:"harnesses"`
 	}{Harnesses: harnesses})
 }
@@ -453,8 +463,8 @@ func reportModels(w io.Writer, a msgwire.Answer) {
 	}
 }
 
-func writeJSON(w io.Writer, v any) {
+func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
-	enc.Encode(v)
+	return enc.Encode(v)
 }

@@ -49,4 +49,17 @@ func TestModelLine(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
+	// Combined model-effort length is bounded at 128 bytes.
+	if !ValidModel(strings.Repeat("m", 123), "high") {
+		t.Error("128-byte combined model-effort rejected")
+	}
+	if ValidModel(strings.Repeat("m", 124), "high") || ValidModel("", "high") {
+		t.Error("invalid combined model-effort accepted")
+	}
+	if _, err := ModelLine(id(1), session, strings.Repeat("m", 124), "high"); err != ErrInput {
+		t.Errorf("129-byte combined model-effort: %v", err)
+	}
+	if _, err := ModelLine(id(1), session, "", "high"); err != ErrInput {
+		t.Errorf("empty model with effort: %v", err)
+	}
 }

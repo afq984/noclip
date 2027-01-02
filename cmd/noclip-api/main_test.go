@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -89,6 +90,9 @@ func TestRequests(t *testing.T) {
 		want msgwire.Request
 		out  string
 	}{
+		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default"},
+			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Text: "<a> & b\nc"},
+			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
 		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default", "--effort", "high"},
 			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Effort: "high", Text: "<a> & b\nc"},
 			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
@@ -109,7 +113,10 @@ func TestRequests(t *testing.T) {
 		if keyed != (len(q.Key) >= 16 && len(q.Key) <= 64) {
 			t.Errorf("key %q", q.Key)
 		}
-		c.want.V, c.want.Token, c.want.Key = 1, "j-1.mac", q.Key
+		c.want.V, c.want.Token, c.want.Key = msgwire.Version, "j-1.mac", q.Key
+		if c.want.Op == "start" && c.want.Effort != "" {
+			c.want.V = msgwire.EffortVersion
+		}
 		if !reflect.DeepEqual(q, c.want) {
 			t.Errorf("got %+v\nwant %+v", q, c.want)
 		}
@@ -252,27 +259,29 @@ func TestBadInput(t *testing.T) {
 		stdin string
 		args  []string
 	}{
-		"nothing":           {"x", nil},
-		"unknown command":   {"x", []string{"stop", "a-2"}},
-		"no receiver":       {"x", []string{"send"}},
-		"rename to nothing": {"", []string{"rename"}},
-		"rename two":        {"", []string{"rename", "--name", "a", "a-2", "a-3"}},
-		"name after ID":     {"", []string{"rename", "a-2", "--name", "a"}},
-		"text as argument":  {"", []string{"send", "a-2", "hello"}},
-		"flag as receiver":  {"x", []string{"send", "--help"}},
-		"no name":           {"x", []string{"start"}},
-		"long name":         {"x", []string{"start", "--name", strings.Repeat("n", 65)}},
-		"two-line name":     {"x", []string{"start", "--name", "a\n[noclip] From the user"}},
-		"name not UTF-8":    {"x", []string{"start", "--name", "\xff"}},
-		"unknown flag":      {"x", []string{"start", "--name", "a", "--mode", "plan"}},
-		"start with a word": {"x", []string{"start", "--name", "a", "word"}},
+		"nothing":             {"x", nil},
+		"unknown command":     {"x", []string{"stop", "a-2"}},
+		"no receiver":         {"x", []string{"send"}},
+		"rename to nothing":   {"", []string{"rename"}},
+		"rename two":          {"", []string{"rename", "--name", "a", "a-2", "a-3"}},
+		"name after ID":       {"", []string{"rename", "a-2", "--name", "a"}},
+		"text as argument":    {"", []string{"send", "a-2", "hello"}},
+		"flag as receiver":    {"x", []string{"send", "--help"}},
+		"no name":             {"x", []string{"start"}},
+		"long name":           {"x", []string{"start", "--name", strings.Repeat("n", 65)}},
+		"two-line name":       {"x", []string{"start", "--name", "a\n[noclip] From the user"}},
+		"name not UTF-8":      {"x", []string{"start", "--name", "\xff"}},
+		"unknown flag":        {"x", []string{"start", "--name", "a", "--mode", "plan"}},
+		"empty effort":        {"x", []string{"start", "--name", "a", "--effort="}},
+		"blank effort":        {"x", []string{"start", "--name", "a", "--effort", " "}},
+		"start with a word":   {"x", []string{"start", "--name", "a", "word"}},
 		"list with a word":    {"", []string{"list", "all"}},
 		"list unknown flag":   {"", []string{"list", "--all"}},
 		"models with a word":  {"", []string{"models", "claude"}},
 		"models unknown flag": {"", []string{"models", "--all"}},
-		"no text":           {"", []string{"send", "a-2"}},
-		"only white space":  {" \n\t\n", []string{"send", "a-2"}},
-		"text not UTF-8":    {"a\xffb", []string{"send", "a-2"}},
+		"no text":             {"", []string{"send", "a-2"}},
+		"only white space":    {" \n\t\n", []string{"send", "a-2"}},
+		"text not UTF-8":      {"a\xffb", []string{"send", "a-2"}},
 	} {
 		if code, out, errs := command(h.path, c.stdin, quick, c.args...); code != misused || out != "" || errs == "" {
 			t.Errorf("%s: %d %q %q", name, code, out, errs)
@@ -398,18 +407,19 @@ func TestEnds(t *testing.T) {
 		code    int
 		says    string
 	}{
-		"refused":                   {[]string{refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
-		"refused after busy":        {[]string{refusal("busy"), refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
-		"refused after silence":     {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
-		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "may come twice"},
-		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-api list"},
-		"never answers a list":       {[]string{""}, []string{"list"}, unreached, "didn't answer"},
-		"never answers models":       {[]string{""}, []string{"models"}, unreached, "didn't answer"},
-		"silence then bad token list": {[]string{"", refusal("token")}, []string{"models"}, refused, "why not"},
-		"busy to the end":           {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
-		"silence, then busy":        {[]string{"", refusal("busy")}, []string{"send", "a-2"}, unsure, "may have been saved"},
-		"silence, then a bad token": {[]string{"", refusal("token")}, []string{"send", "a-2"}, unsure, "may have been saved"},
-		"a bad token":               {[]string{refusal("token")}, []string{"send", "a-2"}, refused, "why not"},
+		"refused":                       {[]string{refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
+		"refused after busy":            {[]string{refusal("busy"), refusal("limit")}, []string{"send", "a-2"}, refused, "why not"},
+		"refused after silence":         {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
+		"never answers":                 {[]string{"hold"}, []string{"send", "a-2"}, unsure, "may come twice"},
+		"never answers a start":         {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-api list"},
+		"never answers a list":          {[]string{""}, []string{"list"}, unreached, "didn't answer"},
+		"never answers models":          {[]string{""}, []string{"models"}, unreached, "didn't answer"},
+		"silence then bad token list":   {[]string{"", refusal("token")}, []string{"list"}, refused, "why not"},
+		"silence then bad token models": {[]string{"", refusal("token")}, []string{"models"}, refused, "why not"},
+		"busy to the end":               {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
+		"silence, then busy":            {[]string{"", refusal("busy")}, []string{"send", "a-2"}, unsure, "may have been saved"},
+		"silence, then a bad token":     {[]string{"", refusal("token")}, []string{"send", "a-2"}, unsure, "may have been saved"},
+		"a bad token":                   {[]string{refusal("token")}, []string{"send", "a-2"}, refused, "why not"},
 		// Only the first line of an answer counts.
 		"answers twice":       {[]string{ok + refusal("limit")}, []string{"send", "a-2"}, done, ""},
 		"refuses, then saved": {[]string{refusal("limit") + ok}, []string{"send", "a-2"}, refused, "why not"},
@@ -441,6 +451,65 @@ func TestHelp(t *testing.T) {
 			if !strings.Contains(out.String(), word) {
 				t.Errorf("%v: missing %q in %q", tc.args, word, out.String())
 			}
+		}
+	}
+}
+
+// A rolled-back v1 hub rejects effort-bearing starts (v: 2) instead of silently
+// dropping --effort, and the client stops without retrying; ordinary starts
+// still use v: 1 and succeed.
+func TestMixedVersionEffort(t *testing.T) {
+	v1Reject := `{"ok":false,"error":"bad_request","message":"noclip can't read this request. Nothing was sent."}` + "\n"
+	h := listen(t, filepath.Join(t.TempDir(), "s"), func(int) string { return v1Reject })
+	code, out, errs := command(h.path, "task", quick, "start", "--name", "ui", "--effort", "high")
+	if code != refused || out != "" || !strings.Contains(errs, "Nothing was sent") {
+		t.Fatalf("v1 hub with --effort: %d %q %q", code, out, errs)
+	}
+	if got := h.got(); len(got) != 1 || got[0].V != msgwire.EffortVersion || got[0].Effort != "high" {
+		t.Fatalf("expected 1 v2 request without retries, got %+v", got)
+	}
+
+	// Retry path: busy followed by v1 refusal resends the same v2 request once and stops.
+	h2 := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
+		if i == 0 {
+			return `{"ok":false,"error":"busy","message":"the box is recovering"}` + "\n"
+		}
+		return v1Reject
+	})
+	code, _, errs = command(h2.path, "task", quick, "start", "--name", "ui", "--effort", "high")
+	if code != refused || !strings.Contains(errs, "Nothing was sent") {
+		t.Fatalf("busy then v1 refusal: %d %q", code, errs)
+	}
+	if got := h2.got(); len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) || got[0].V != msgwire.EffortVersion {
+		t.Fatalf("expected 2 identical v2 requests, got %+v", got)
+	}
+
+	// Ordinary start without --effort still uses v: 1 and works against a v1 hub.
+	h3 := listen(t, filepath.Join(t.TempDir(), "s"), always(ok))
+	code, _, errs = command(h3.path, "task", quick, "start", "--name", "ui")
+	if code != done || errs != "" {
+		t.Fatalf("ordinary start on v1 hub: %d %q", code, errs)
+	}
+	if got := h3.got(); len(got) != 1 || got[0].V != msgwire.Version || got[0].Effort != "" {
+		t.Fatalf("expected v1 start without effort, got %+v", got)
+	}
+}
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// Failed writes during --json output return a non-zero exit code.
+func TestJSONWriteError(t *testing.T) {
+	h := listen(t, filepath.Join(t.TempDir(), "s"), always(`{"ok":true}`+"\n"))
+	env := func(k string) string {
+		return map[string]string{msgwire.SocketEnv: h.path, msgwire.TokenEnv: "j-1.mac"}[k]
+	}
+	for _, args := range [][]string{{"list", "--json"}, {"models", "--json"}} {
+		var errs strings.Builder
+		code := run(args, strings.NewReader(""), errWriter{errors.New("broken pipe")}, &errs, env, quick)
+		if code != refused || !strings.Contains(errs.String(), "broken pipe") {
+			t.Errorf("%v: code=%d stderr=%q", args, code, errs.String())
 		}
 	}
 }

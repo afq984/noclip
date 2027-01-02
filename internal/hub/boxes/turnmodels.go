@@ -231,10 +231,8 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		return false, err
 	}
 	use := p.use
-	if m, ok := listedModel(list, use.Model); ok && len(m.Efforts) == 0 {
-		use.Effort = ""
-	} else {
-		use.Effort = cmp.Or(use.Effort, m.Usual)
+	if m, ok := listedModel(list, use.Model); ok && use.Effort == "" {
+		use.Effort = m.Usual
 	}
 	q := ofHub("model")
 	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
@@ -331,6 +329,8 @@ func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string
 		case levels:
 			was, _ := listedModel(list, from.Model)
 			to.Effort = goesWith(m, t.level, cmp.Or(from.Effort, was.Usual))
+		case codecs[harness].setModel != nil:
+			to.Effort = ""
 		default: // the harness keeps the one it has
 			to.Effort = from.Effort
 		}
