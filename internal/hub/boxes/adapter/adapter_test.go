@@ -44,3 +44,18 @@ func TestSlashCommandUnmarshal(t *testing.T) {
 		t.Errorf("%s %v", s, err)
 	}
 }
+
+func TestSentinelErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{ErrNoFile, "claude: the session has no file"},
+		{ErrOtherFile, "claude: the session's file was replaced"},
+		{ErrReplaced, "claude: the conversation was numbered anew"},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("error text = %q, want %q", got, tc.want)
+		}
+	}
+}

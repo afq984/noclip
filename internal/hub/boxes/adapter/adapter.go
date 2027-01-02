@@ -128,12 +128,13 @@ type Range struct {
 
 var (
 	// ErrNoFile reports a session without a file.
-	ErrNoFile = errors.New("adapter: the session has no file")
+	// Keep the historical "claude:" prefix so diagnostic strings do not change.
+	ErrNoFile = errors.New("claude: the session has no file")
 	// ErrOtherFile reports that the file isn't the one that a window is of, or got shorter.
-	ErrOtherFile = errors.New("adapter: the session's file was replaced")
+	ErrOtherFile = errors.New("claude: the session's file was replaced")
 	// ErrReplaced means that a reader's entry isn't in the conversation any more, or
 	// not under that ID. What the view says next replaces all the reader has.
-	ErrReplaced = errors.New("adapter: the conversation was numbered anew")
+	ErrReplaced = errors.New("claude: the conversation was numbered anew")
 )
 
 // UID names what a harness, or noclip, gave the ID id, a prompt's line for example, on

@@ -171,6 +171,21 @@ func TestHarnessRegistryParity(t *testing.T) {
 			harness.Antigravity: agy.Ops,
 			harness.Codex:       codex.Ops,
 		}
+		// Independent inventory of operations expected in each package's Ops slice and
+		// served by cmd/noclip-ops, including unexported history/copy ops.
+		wantOps := map[string][]string{
+			"folder":            {"folder.list"},
+			harness.Antigravity: {"agy.copy", "agy.end", "agy.filed", "agy.loggedOut", "agy.recent"},
+			harness.Codex:       {"codex.earlier", "codex.filed", "codex.loggedOut", "codex.project", "codex.since", "codex.took"},
+		}
+		// Every exported ops.Func invoked directly by hub callers must be listed above
+		// and registered in its package's Ops slice.
+		hubCalled := map[string][]string{
+			"folder":            {folder.List.Name},
+			harness.Antigravity: {agy.LoggedOut.Name, agy.Filed.Name, agy.Recent.Name},
+			harness.Codex:       {codex.Project.Name, codex.LoggedOut.Name, codex.Took.Name, codex.Filed.Name},
+		}
+
 		for kind, list := range harnessOps {
 			if !seen[kind] {
 				t.Errorf("harnessOps includes %q, absent from harness.Table", kind)
@@ -186,9 +201,24 @@ func TestHarnessRegistryParity(t *testing.T) {
 			}
 		}
 
+		registered := map[string][]ops.Served{"folder": folder.Ops}
+		maps.Copy(registered, harnessOps)
+
 		expected := map[string]string{} // op name -> owner
-		addOps := func(owner string, list []ops.Served) {
-			for _, name := range ops.Names(list) {
+		for _, owner := range slices.Sorted(maps.Keys(wantOps)) {
+			got := ops.Names(registered[owner])
+			slices.Sort(got)
+			want := slices.Clone(wantOps[owner])
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("%s.Ops names = %v, want %v", owner, got, want)
+			}
+			for _, name := range hubCalled[owner] {
+				if !slices.Contains(got, name) {
+					t.Errorf("hub-called op %q is missing from %s.Ops (%v)", name, owner, got)
+				}
+			}
+			for _, name := range want {
 				if name == "" {
 					t.Errorf("%s has an op with empty name", owner)
 					continue
@@ -202,9 +232,10 @@ func TestHarnessRegistryParity(t *testing.T) {
 				expected[name] = owner
 			}
 		}
-		addOps("folder", folder.Ops)
-		for _, kind := range slices.Sorted(maps.Keys(harnessOps)) {
-			addOps(kind, harnessOps[kind])
+		for owner := range registered {
+			if _, ok := wantOps[owner]; !ok {
+				t.Errorf("registered ops owner %q is missing from wantOps inventory", owner)
+			}
 		}
 
 		bin := testbin.RequireBinary(t, "NOCLIP_OPS_BIN")
