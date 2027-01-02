@@ -65,13 +65,20 @@ export async function continueHere(page, url, session, newest) {
     async () => { const numbers = await shown(page); return newest ? numbers.at(-1) === newest : numbers.length; });
 }
 
-const count = async (page) => Number(await transcript(page).getAttribute("data-event-count"));
-const loading = (page) => transcript(page).getByText("Loading earlier messages…").count();
+/** How many events the transcript holds, and whether its top has the line that says earlier ones
+ * are on their way, or the button for them. All at one moment: one goes as another comes. */
+const edge = (page) => transcript(page).evaluate((log) => ({
+  count: Number(log.getAttribute("data-event-count")),
+  loading: [...log.querySelectorAll(".transcript-edge")].some((line) => /Loading earlier\s+messages/.test(line.textContent)),
+  button: !!log.querySelector(".load-earlier"),
+}));
 const settle = () => new Promise((done) => setTimeout(done, 300));
 
 /** The first question in sight, how far below the top of the transcript it stands, and how many
- * events the transcript holds. */
-const inSight = (page) => transcript(page).evaluate((log) => {
+ * events the transcript holds. With `toTop`, once it has scrolled to the top: in the same go, so
+ * that no answer of the hub's can come between, however fast it is. */
+const look = (page, toTop) => transcript(page).evaluate((log, toTop) => {
+  if (toTop) log.scrollTop = 0;
   const edge = log.getBoundingClientRect();
   const had = Number(log.getAttribute("data-event-count"));
   for (const row of log.querySelectorAll(".msg-user")) {
@@ -79,35 +86,60 @@ const inSight = (page) => transcript(page).evaluate((log) => {
     const number = /(Q\d{5}):/.exec(row.innerText)?.[1];
     if (number && at >= 0 && at < edge.height) return { had, number, at };
   }
-});
+  return { had };
+}, toTop);
+const inSight = async (page) => {
+  const place = await look(page, false);
+  return place.number ? place : undefined;
+};
 
-/** Scrolls to the top, and says what's in sight there. It looks two frames later: rows out of
- * sight aren't built. */
+/** Scrolls to the top, and says what's in sight there. Rows out of sight aren't built, so it stops
+ * three quarters of a screen before the top first: within half a screen of it, the app already
+ * reads on by itself (onScroll in web/lit/transcript.ts). Rows that turn out lower than reckoned can
+ * still bring it there, and what comes then moves the top away. So it goes on only once it has
+ * stood there for five frames with nothing on its way, and otherwise stops there again. */
 async function top(page) {
   await transcript(page).evaluate(async (log) => {
-    log.scrollTop = 0;
-    for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    const now = () => [log.scrollTop, log.getAttribute("data-event-count"), !!log.querySelector(".transcript-edge .spinner")].join();
+    const end = performance.now() + 10_000;
+    for (let still = 0; still < 5;) {
+      if (performance.now() > end) throw Error("the transcript doesn't come to rest near its top");
+      const stop = Math.min(log.clientHeight * 0.75, log.scrollHeight - log.clientHeight);
+      if (!still) log.scrollTop = stop;
+      const was = now();
+      await frame();
+      const there = log.scrollTop >= Math.min(stop, log.clientHeight / 2) - 1 && log.scrollTop <= stop + 1;
+      still = there && now() === was && !log.querySelector(".transcript-edge .spinner") ? still + 1 : 0;
+    }
   });
-  return inSight(page);
+  return look(page, true);
 }
 
 /** Goes to the top, as one who wants what's before, and presses "Load earlier messages" if that
  * alone brings nothing: older messages must come, the reader's place staying, or the button go.
- * False once there is nothing left to press; "placed" if the reader's place was checked. */
+ * False once there is nothing left to press; otherwise whether the scroll alone brought them
+ * (`alone`), and whether the reader's place was checked (`placed`). */
 async function earlier(page) {
   const button = page.getByRole("button", { name: /^(Load earlier messages|Try again)$/ });
-  if (!(await button.count()) && !(await loading(page))) return false;
-  const had = await count(page);
+  const before = await edge(page);
+  if (!before.button && !before.loading) return false;
   const place = await top(page);
+  const { had } = place;
   await settle();
-  if ((await count(page)) === had && !(await loading(page)) && (await button.count())) {
+  const now = await edge(page);
+  const alone = now.count > had || now.loading;
+  if (!alone && now.button) {
     // Pressed without scrolling to it: it's in sight.
     await button.evaluate((el) => el.click());
   }
   const oldest = (await shown(page))[0];
-  await until(`"Load earlier messages" did nothing: still from question ${oldest}`,
-    async () => !(await loading(page)) && ((await count(page)) > had || !(await button.count())), 10_000);
-  if (place) {
+  const { count } = await until(`"Load earlier messages" did nothing: still from question ${oldest}`, async () => {
+    const now = await edge(page);
+    return !now.loading && (now.count > had || !now.button) && now;
+  }, 10_000);
+  const came = count > had;
+  if (came && place.number) {
     await settle();
     const moved = await transcript(page).evaluate((log, { number, at }) => {
       const row = [...log.querySelectorAll(".msg-user")].find((r) => r.innerText.startsWith(`${number}:`));
@@ -116,7 +148,7 @@ async function earlier(page) {
     if (!(Math.abs(moved) <= 4)) throw Error(`the reader's place was lost: ${place.number} moved by ${moved}px as earlier messages came`);
   }
   whole(await shown(page));
-  return place?.had === had ? "placed" : true;
+  return { alone, placed: came && !!place.number };
 }
 
 /** Reads the loaded conversation from top to bottom, and gives the question numbers it shows:
@@ -160,13 +192,12 @@ export const steps = [
   ["continue the long conversation", ({ page, url, sessions, questions }) => continueHere(page, url, sessions.big, questions.big)],
   ["send in it", ({ page }) => send(page, "Say heron.")],
   ["load earlier, five pages", async ({ page }) => {
-    let placed = 0;
-    for (let i = 0; i < 5; i++) {
+    for (let i = 1; i <= 5; i++) {
       const got = await earlier(page);
       if (!got) throw Error(`no "Load earlier messages" button, at question ${(await shown(page))[0]}`);
-      if (got === "placed") placed++;
+      if (!got.alone) throw Error(`page ${i}: scrolling to the top didn't load it`);
+      if (!got.placed) throw Error(`page ${i}: the reader's place wasn't checked: no question was in sight at the top`);
     }
-    if (!placed) throw Error("the reader's place was never checked: no page was caught before it came");
   }],
   ["reload", async ({ page, questions }) => {
     const place = await inSight(page);
