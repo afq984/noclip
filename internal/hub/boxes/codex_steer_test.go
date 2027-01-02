@@ -222,6 +222,10 @@ func TestCodexSteerOrders(t *testing.T) {
 	for _, order := range []string{"WR", "RW", "WAE", "AWE", "AEW", "WEA", "EWA", "EAW"} {
 		rid, after := p.holdFor(t, p.k, "x", "A "+order), p.holdFor(t, p.k, "x", "B "+order)
 		w := steers(order, "A "+order)
+		if order == "WR" {
+			// A later hub may use a different line version when it settles this write.
+			p.exec(t, "UPDATE box_requests SET line_version='earlier' WHERE hub_id=?", w.HubID)
+		}
 		for _, step := range order {
 			reads(order, rid, "sending ")
 			does(w, step)

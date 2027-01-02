@@ -52,11 +52,6 @@ var allowedSharedImports = map[string][]string{
 	},
 	"views.go": {boxesImportPrefix + "claude"},
 
-	// A3.1: driver delivery hooks
-	"inputs.go":  {boxesImportPrefix + "codex"},
-	"live.go":    {boxesImportPrefix + "claude"},
-	"prompts.go": {boxesImportPrefix + "claude"},
-
 	// A3.2: adapter-owned SQL boundary
 	"send_states.go": {boxesImportPrefix + "agy"},
 
@@ -94,12 +89,8 @@ var debtSharedLiterals = map[string]map[string]int{
 	// A2.3b: history view seam
 	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
 
-	// A3.1: driver delivery hooks
-	"inputs.go":  {"claude": 1, "codex": 1},
-	"live.go":    {"claude": 1, "codex": 1},
-	"prompts.go": {"agy": 3},
-
 	// A3.2: adapter-owned SQL boundary
+	"prompts.go":     {"agy": 3},
 	"agents.go":      {"agy": 1, "codex": 3}, // turnOpened, keptThread, agy_questions, codex_commands
 	"records.go":     {"codex": 2},           // codex_commands, codex_lists cleanup
 	"send_states.go": {"agy": 2},             // agy_prompts

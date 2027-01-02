@@ -40,6 +40,7 @@ func agyCodec() codec {
 		interrupt: func(w input, session, _ string) (inputLine, error) {
 			return agyLine(agy.InterruptLine(adapter.LineID(w.Box, w.Source, w.Key), session))
 		},
+		linkPrompt: (*liveLoop).link, undoOpening: undoOpening,
 		singleCancelPerTurn:   true,
 		forgetsModelOnRestart: true, forgetsEffortOnRestart: true,
 		setModel: func(id, session string, use modelUse) (inputLine, error) {
@@ -274,9 +275,6 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 // or evidence already linked to a step contradicts the relay. Keep both
 // records and suspend that agent instead of making the prompt eligible again.
 func undoOpening(ctx context.Context, c *sql.Conn, w input) (bool, error) {
-	if w.LineVersion != agy.LineVersion {
-		return true, nil
-	}
 	var matches bool
 	var offset int64
 	err := c.QueryRowContext(ctx, `SELECT d.turn IS ?5 AND NOT EXISTS

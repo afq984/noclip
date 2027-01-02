@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 func initialization(k child) input {
@@ -17,14 +16,15 @@ func initialization(k child) input {
 
 func (w input) saveInit(ctx context.Context, db records) (input, bool, error) {
 	return db.saveLine(ctx, w.child, w.request, nil, func() (inputLine, error) {
-		return claudeLine(claude.InitializeLine(adapter.LineID(w.Box, w.Source, w.Key)))
+		h, err := runCodec(ctx, db.db.DB, w.child)
+		if err != nil {
+			return inputLine{}, err
+		}
+		if h.initLine == nil {
+			return inputLine{}, errStale
+		}
+		return h.initLine(adapter.LineID(w.Box, w.Source, w.Key))
 	})
-}
-
-func interruptLine(k child, q request, cancel bool) (inputLine, error) {
-	l, err := claudeLine(claude.InterruptLine(adapter.LineID(k.Box, q.Source, q.Key), cancel))
-	l.CancelQueued = cancel
-	return l, err
 }
 
 // whole covers a step of an agent's start from its save until it's written. No later attempt can
@@ -104,10 +104,6 @@ func (r *router) startStep(ctx context.Context, step input, save func(context.Co
 	return loadInput(ctx, r.local.db.DB, step.child, step.request)
 }
 
-func claudeLine(line adapter.Line, err error) (inputLine, error) {
-	return inputLine{LineID: line.ID, LineVersion: claude.LineVersion, Body: line.Bytes}, err
-}
-
 // Ticket before hashing or encoding. Holds can commit even while the
 // child's writer waits for Initialize or a previous prompt to settle.
 func (r *router) holdPrompt(ctx context.Context, k child, q request, blocks []promptBlock) (input, error) {
@@ -124,25 +120,17 @@ func (r *router) holdPrompt(ctx context.Context, k child, q request, blocks []pr
 	}
 	defer done()
 	s, _, err := (records{r.local.db}).saveLine(ctx, k, q, blocks, func() (inputLine, error) {
-		parts := make([]claude.Block, len(blocks))
-		for i, b := range blocks {
-			switch {
-			case b.Kind == "text" && b.MediaType == "":
-				parts[i].Text = string(b.Data)
-			case b.Kind == "image":
-				parts[i].MediaType, parts[i].Data = b.MediaType, b.Data
-			default:
-				return inputLine{}, errStale
-			}
+		h, err := runCodec(ctx, r.local.db.DB, k)
+		if err != nil {
+			return inputLine{}, err
 		}
-		return claudeLine(claude.PromptLine(adapter.LineID(k.Box, q.Source, q.Key), parts))
+		if h.promptLine == nil {
+			return inputLine{}, errStale
+		}
+		return h.promptLine(adapter.LineID(k.Box, q.Source, q.Key), blocks)
 	})
 	return s, err
 }
-
-// A pure decision on the allocation transaction's snapshot. A false
-// result leaves the head on hold until a later observation or settlement.
-type eligibility func(claude.Queue) (bool, error)
 
 // gate decides on a run's holds, one at a time. It keeps which of the written
 // messages may still wait in the CLI: those from hub ID next on, and open, which
@@ -169,7 +157,7 @@ func (r *router) gateOf(process int, eligible eligibility) *gate {
 }
 
 func (r *router) dispatchPrompt(ctx context.Context, w input, eligible eligibility) (input, error) {
-	if w.HubID == 0 || w.LineID == "" || eligible == nil {
+	if w.HubID == 0 || w.LineID == "" {
 		return input{}, errStale
 	}
 	return r.issueInput(ctx, w, nil, func(ctx context.Context, db records) (input, bool, error) {

@@ -36,6 +36,17 @@ func codexCodec() codec {
 		payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, inheritsEffort: true,
 		view: &threadView, doing: codex.ActivityOf, recent: codex.Recent, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
 		first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
+		onIdle: (*liveLoop).askSkills,
+		steers: codex.Steers, settleSteer: settleSteer,
+		rehold: func(w input) (inputLine, error) {
+			// A steer names a turn that ends before the next attempt. Keep
+			// the resolved skill or text choice when holding it again.
+			version := textVersion
+			if codex.PromptSkill(w.Body) != nil {
+				version = skillVersion
+			}
+			return heldTextLine(w.LineID, codex.PromptText(w.Body), version)
+		},
 		endedTurns: endedTurns, onRelease: (records).steersLeft,
 		encodeHeld: func(id, text string) (inputLine, error) {
 			if _, _, ok := codex.Slash(text); ok {

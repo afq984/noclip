@@ -66,6 +66,18 @@ type codec struct {
 	stop      func(input, adapter.Checkpoint, string, string) (inputLine, bool, error)
 	refuse    func(string, permission) (inputLine, error)
 
+	initLine         func(id string) (inputLine, error)
+	promptLine       func(id string, blocks []promptBlock) (inputLine, error)
+	acceptOlderLines bool // held messages may already contain a complete line from an earlier hub
+	tracksContext    bool
+	onIdle           func(*liveLoop, *liveAgent)
+	linkPrompt       func(*liveLoop, context.Context, *liveAgent)
+	liveEligibility  func(*liveLoop, string) eligibility
+	undoOpening      func(context.Context, *sql.Conn, input) (bool, error)
+	steers           func([]byte) bool
+	rehold           func(input) (inputLine, error)
+	settleSteer      func(context.Context, *sql.Conn, child, uint64) error
+
 	unsaved    func(state []byte, session string) bool
 	encodeHeld func(id, text string) (inputLine, error) // nil stores plain text until dispatch
 	endedTurns func(context.Context, *sql.Conn, child, []event) (map[string]bool, error)
@@ -148,6 +160,7 @@ func hostHarnesses() []string {
 var (
 	codecs            map[string]codec
 	inInitOnAdmission string
+	inContext         string
 	inSingleCancel    string
 )
 
@@ -224,6 +237,7 @@ func register(all ...codec) {
 	}
 	inSingleCancel = sqlHarnesses(func(c codec) bool { return c.singleCancelPerTurn })
 	inRuns = sqlHarnesses(func(codec) bool { return true })
+	inContext = sqlHarnesses(func(c codec) bool { return c.tracksContext })
 	inInitOnAdmission = sqlHarnesses(func(c codec) bool { return c.initOnAdmission })
 	HostConversations = hostConversationsSQL()
 	agentInput = agentInputSQL()

@@ -14,7 +14,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 type child struct {
@@ -60,10 +59,8 @@ func (l inputLine) heldText() string {
 		}
 		return ""
 	}
-	for _, c := range codecs {
-		if c.line == l.LineVersion {
-			return c.text(l.Body)
-		}
+	if text := codecForLine(l.LineVersion).text; text != nil {
+		return text(l.Body)
 	}
 	return ""
 }
@@ -77,6 +74,7 @@ type input struct {
 	State          string
 	Outcome        client.Outcome
 	digest         []byte
+	steer          string // harness of a saved steer still awaiting settlement
 }
 
 // Check a linked send against the original job even after a Resume.
@@ -88,7 +86,7 @@ func selectInputSQL() string {
 	coalesce(r.turn,''),coalesce(r.question,''),CASE WHEN i.instance=s.instance AND i.process=s.process THEN i.input_id ELSE 0 END,
 	r.state,coalesce(i.outcome,''),r.body,r.body_sha,r.hub_id,
 	coalesce(r.line_id,''),coalesce(r.line_version,''),coalesce(r.line_bytes,0),coalesce(r.cancel_queued,0),
-	s.kind='agent' AND s.harness ` + inRuns + `,
+	s.kind='agent' AND s.harness ` + inRuns + `,coalesce(s.harness,''),
 	CASE WHEN m.device_id IS NULL THEN r.request_key NOT GLOB 'send/*'
 		ELSE m.device_id=r.source AND r.request_key='send/'||m.rid
 		AND m.kind=r.kind AND s.kind='agent' AND m.agent IS s.agent
@@ -101,16 +99,23 @@ func selectInputSQL() string {
 func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	var w input
 	var cli, validSend bool
+	var harness string
 	err := row.Scan(&w.Box, &w.Job, &w.Instance, &w.ID, &w.Process, &w.Source, &w.Key, &w.Kind, &w.Turn, &w.Question,
 		&w.InputID, &w.State, &w.Outcome, &w.Body, &w.digest, &w.HubID,
-		&w.LineID, &w.LineVersion, &w.LineBytes, &w.CancelQueued, &cli, &validSend)
+		&w.LineID, &w.LineVersion, &w.LineBytes, &w.CancelQueued, &cli, &harness, &validSend)
 	if err != nil {
 		return input{}, err
+	}
+	// A new encoder version can still settle an earlier write of the same harness.
+	if w.State == "dispatched" && w.Body != nil {
+		if steers := codecs[harness].steers; steers != nil && steers(w.Body) {
+			w.steer = harness
+		}
 	}
 	// A foreign child projects a zero ID but still has an outcome.
 	if !validSend || (w.State == "dispatched") != (w.InputID != 0) || (w.InputID != 0) != (w.Outcome != "") ||
 		cli != (w.State == "local" || w.LineID != "") ||
-		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending" || w.Outcome == "written" && codex.Steers(w.Body)) {
+		w.LineID != "" && (w.Body != nil) != (w.State == "held" || w.Outcome == "pending" || w.Outcome == "written" && w.steer != "") {
 		return input{}, errStale
 	}
 	return w, nil
@@ -427,8 +432,7 @@ func allocate(ctx context.Context, c *sql.Conn, w *input, send *bool, hold bool,
 	} else if !hold && !closing && turn != q.Turn && !anyTurn(q.Kind) {
 		return errStale
 	}
-	// Much here makes Claude Code's lines. No other harness is sent one.
-	if cli && !hold && harness != "claude" && w.LineVersion != codecs[harness].line {
+	if cli && !hold && !codec.acceptOlderLines && w.LineVersion != codec.line {
 		return errStale
 	}
 	// Count the wire envelope with one base64 quartet. Avoid encoding
@@ -592,14 +596,10 @@ func takeBack(ctx context.Context, c *sql.Conn, w input, stopped bool) error {
 	if err := namedNothing(ctx, c, w.Box, w.Job, int64(w.HubID)); err != nil {
 		return err
 	}
-	if codex.Steers(w.Body) { // which is for a turn that ends before it goes again
-		line, err := heldLine("codex", w.LineID, w.heldText())
+	if w.steer != "" {
+		line, err := codecs[w.steer].rehold(w)
 		if err != nil {
 			return err
-		}
-		line.LineVersion = textVersion // and what it was found to be, it stays
-		if codex.PromptSkill(w.Body) != nil {
-			line.LineVersion = skillVersion
 		}
 		if err := changeOne(ctx, c, "UPDATE box_requests SET body=?,line_version=?,line_bytes=? WHERE box=? AND hub_id=? AND state='dispatched'",
 			line.Body, line.LineVersion, len(line.Body), w.Box, w.HubID); err != nil {
@@ -673,17 +673,21 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 			}
 		}
 		if outcome == client.NotWritten && saved.Kind == "message" && saved.LineID != "" {
-			if undo, err := undoOpening(ctx, c, saved); err != nil {
-				return err
-			} else if undo {
+			ok := true
+			if undo := codecForLine(saved.LineVersion).undoOpening; undo != nil {
+				if ok, err = undo(ctx, c, saved); err != nil {
+					return err
+				}
+			}
+			if ok {
 				return takeBack(ctx, c, saved, stopped)
 			}
 		}
-		if outcome == client.Written && codex.Steers(saved.Body) {
+		if outcome == client.Written && saved.steer != "" {
 			if err := sendChanged(ctx, c, w, ""); err != nil {
 				return err
 			}
-			return settleSteer(ctx, c, w.child, w.HubID)
+			return codecs[saved.steer].settleSteer(ctx, c, w.child, w.HubID)
 		}
 		if outcome == client.Written && saved.Kind == "interrupt" {
 			if err := crossedCancel(ctx, c, w.child, w.Turn); err != nil {

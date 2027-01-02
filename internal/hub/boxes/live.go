@@ -18,7 +18,6 @@ import (
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -114,7 +113,7 @@ func (r *router) liveAgents(ctx context.Context) (all []*liveAgent, err error) {
 		EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job AND d.turn IS NOT NULL),
 		CASE WHEN EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
 			THEN 0 ELSE coalesce((SELECT min(due,1)*since FROM agent_models m WHERE m.box=s.box AND m.agent=s.agent AND m.job=s.job),-1) END,
-		CASE WHEN s.harness<>'claude' OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
+		CASE WHEN s.harness NOT `+inContext+` OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault')
 			OR NOT json_valid(CAST(p.adapter_state AS TEXT)) THEN 0
 			ELSE coalesce((SELECT coalesce(c->>'since',0)+1 FROM (SELECT CAST(p.adapter_state AS TEXT)->'$.context' AS c)
 				WHERE c->>'used'>0 AND c->>'limit' IS NULL),0) END,
@@ -216,7 +215,9 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 			last[a.Run] += " turn"
 		}
 		last[a.Run] += " " + a.unlinked // once found, its sender and its conversation hear of it
-		x.link(ctx, a)
+		if link := codecs[a.harness].linkPrompt; link != nil {
+			link(x, ctx, a)
+		}
 		a.changed = x.last[a.Run] != last[a.Run]
 		if _, seen := x.last[a.Run]; !seen {
 			x.owed[a.Run] = true // an earlier hub may have saved a request and not answered it
@@ -358,9 +359,9 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 				return err
 			}
 		}
-		tells := codecs[of[w.Job]].setModel != nil
+		h := codecs[of[w.Job]]
 		x.beside.Go(func() { // an agent that doesn't read mustn't hold up the others
-			if tells {
+			if h.setModel != nil {
 				ready, err := x.tellModel(ctx, w)
 				if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 					log.Printf("box %s: agent %s: not told its model: %v", w.Box, w.Job, err)
@@ -369,12 +370,11 @@ func (x *liveLoop) deliver(ctx context.Context, all []*liveAgent) error {
 					return
 				}
 			}
-			sent, err := x.dispatchPrompt(ctx, w, func(q claude.Queue) (bool, error) {
-				if x.others.share(w.Job, q.Session) {
-					return false, nil
-				}
-				return claude.Eligible(q)
-			})
+			var eligible eligibility
+			if h.liveEligibility != nil {
+				eligible = h.liveEligibility(x, w.Job)
+			}
+			sent, err := x.dispatchPrompt(ctx, w, eligible)
 			switch {
 			case ctx.Err() != nil:
 			case err == nil && sent.Outcome != "":
@@ -434,8 +434,8 @@ func (x *liveLoop) tend(ctx context.Context, a *liveAgent, was wire.Process, pas
 			x.askBeside(ctx, a, "context", a.limit)
 		}
 	}
-	if a.harness == "codex" && a.input == "open" && a.startup == "ready" && !exited && !a.writing {
-		x.askSkills(a)
+	if idle := codecs[a.harness].onIdle; idle != nil && a.input == "open" && a.startup == "ready" && !exited && !a.writing {
+		idle(x, a)
 	}
 	if a.writing && !x.tended(a.Process) { // by an earlier hub
 		x.beside.Go(func() {

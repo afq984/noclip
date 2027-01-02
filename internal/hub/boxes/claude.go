@@ -34,6 +34,16 @@ func claudeCodec() codec {
 		},
 		line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
 		payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true,
+		initLine:   func(id string) (inputLine, error) { return claudeLine(claude.InitializeLine(id)) },
+		promptLine: claudePrompt, acceptOlderLines: true, tracksContext: true,
+		liveEligibility: func(x *liveLoop, job string) eligibility {
+			return func(q claude.Queue) (bool, error) {
+				if x.others.share(job, q.Session) {
+					return false, nil
+				}
+				return claude.Eligible(q)
+			}
+		},
 		unsaved: claude.NoConversation,
 		encodeHeld: func(id, text string) (inputLine, error) {
 			return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
@@ -360,6 +370,9 @@ func namedModel(text string) string {
 // Read the head and its history on the allocating connection. A missing
 // or foreign input must fail the scan, never silently return queue space.
 func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string) (bool, error) {
+	if g.eligible == nil {
+		return false, errStale
+	}
 	var head uint64
 	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held
 		WHERE box=?1 AND job=?2 AND state='held' AND NOT EXISTS
@@ -450,3 +463,32 @@ const (
 		WHERE r.box=?1 AND r.job=?4 AND r.kind='message' AND r.state='dispatched'
 		ORDER BY r.hub_id,e.end_offset,e.ordinal`
 )
+
+// A pure decision on the allocation transaction's snapshot. A false
+// result leaves the head on hold until a later observation or settlement.
+type eligibility func(claude.Queue) (bool, error)
+
+func interruptLine(k child, q request, cancel bool) (inputLine, error) {
+	l, err := claudeLine(claude.InterruptLine(adapter.LineID(k.Box, q.Source, q.Key), cancel))
+	l.CancelQueued = cancel
+	return l, err
+}
+
+func claudeLine(line adapter.Line, err error) (inputLine, error) {
+	return inputLine{LineID: line.ID, LineVersion: claude.LineVersion, Body: line.Bytes}, err
+}
+
+func claudePrompt(id string, blocks []promptBlock) (inputLine, error) {
+	parts := make([]claude.Block, len(blocks))
+	for i, b := range blocks {
+		switch {
+		case b.Kind == "text" && b.MediaType == "":
+			parts[i].Text = string(b.Data)
+		case b.Kind == "image":
+			parts[i].MediaType, parts[i].Data = b.MediaType, b.Data
+		default:
+			return inputLine{}, errStale
+		}
+	}
+	return claudeLine(claude.PromptLine(id, parts))
+}
