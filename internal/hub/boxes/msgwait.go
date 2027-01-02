@@ -59,7 +59,7 @@ var receiptStatus string
 func receiptStatusSQL() string {
 	return `SELECT m.agent,coalesce(` + ShownName + `,''),r.job,m.accepted_at,coalesce(m.reason,''),
 	r.state,coalesce(i.outcome,''),` + sentReceipts + `,` + runGoing + `,
-	coalesce(i.instance,''),coalesce(i.process,0),coalesce(t.end_offset,0),t.payload,
+	coalesce(i.instance,''),coalesce(i.process,0),coalesce(t.end_offset,e.end_offset,0),t.payload,coalesce(e.decision='recorded',0),
 	e.turn IS NOT NULL OR ` + linkedPromptWritten + `,
 	EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault'),
 	EXISTS (SELECT 1 FROM box_processes p WHERE (p.box,p.instance,p.process)=(s.box,s.instance,s.process) AND p.exit_unknown=1),
@@ -70,7 +70,7 @@ func receiptStatusSQL() string {
 	LEFT JOIN box_drivers d ON d.box=m.box AND d.agent=m.agent
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	LEFT JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.matched_hub_id=r.hub_id
-	AND e.decision='applied' AND e.turn IS NOT NULL AND (` + turnMessage + `)
+	AND ` + acceptedEvent + ` AND e.turn IS NOT NULL AND (` + turnMessage + `)
 	LEFT JOIN box_events t INDEXED BY box_event_turn ON t.box=e.box AND t.instance=e.instance AND t.process=e.process
 	AND t.kind='result' AND t.turn=e.turn AND t.decision='applied'
 	WHERE m.box=? AND m.device_id=? AND r.source=m.device_id AND m.rid=?
@@ -81,20 +81,22 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 	t := msgwire.Turn{Receipt: id}
 	var state, input, instance, disposition, harness string
 	var said, process int
-	var going, started, fault, exitUnknown, resumable bool
+	var going, started, fault, exitUnknown, resumable, superseded bool
 	var offset int64
 	var payload []byte
 	db := x.m.store.DB
 	err := db.QueryRowContext(ctx, receiptStatus, x.box, device, id).Scan(
-		&t.Agent, &t.Name, &t.Run, &t.Since, &t.Detail, &state, &input, &said, &going, &instance, &process, &offset, &payload, &started,
+		&t.Agent, &t.Name, &t.Run, &t.Since, &t.Detail, &state, &input, &said, &going, &instance, &process, &offset, &payload, &superseded, &started,
 		&fault, &exitUnknown, &disposition, &harness, &resumable)
 	if err != nil {
 		return t, err
 	}
-	if payload != nil {
-		var p turnResult
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return t, err
+	if payload != nil || superseded {
+		p := turnResult{superseded: superseded}
+		if !superseded {
+			if err := json.Unmarshal(payload, &p); err != nil {
+				return t, err
+			}
 		}
 		if p.outcome() == "running" {
 			if err := x.follow(ctx, t, instance, process, &offset, &p, going && !fault && !exitUnknown); err != nil {
@@ -206,7 +208,7 @@ func (x *msgServer) follow(ctx context.Context, t msgwire.Turn, instance string,
 		return err
 	}
 	idle := false
-	if live {
+	if live && !p.superseded {
 		err = db.QueryRowContext(ctx, idleCheck, x.box, t.Run, instance, process, *offset).Scan(&idle)
 		if err != nil {
 			return err

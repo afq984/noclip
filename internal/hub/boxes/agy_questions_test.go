@@ -125,6 +125,7 @@ func TestAgyQuestionLive(t *testing.T) {
 	f.ready(t, id, a.Agent)
 	first := f.sendsAgy(t, a, "One.")
 	until(t, "the prompt", func() bool { return len(agyHeard(t, dir)) == 1 })
+	waitAgyQuestion(t, f)
 	second := f.sendsAgy(t, a, "Two.")
 	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
 	status := func(want string) {
@@ -226,6 +227,7 @@ func TestAgyQuestionHiddenBetween(t *testing.T) {
 	f.ready(t, id, a.Agent)
 	first := f.sendsAgy(t, a, "One.")
 	until(t, "the prompt", func() bool { return len(agyHeard(t, dir)) == 1 })
+	waitAgyQuestion(t, f)
 	second := f.sendsAgy(t, a, "Two.")
 	updated := func(offered bool) {
 		t.Helper()
@@ -303,4 +305,12 @@ func TestAgyQuestionRoom(t *testing.T) {
 	if room("device") || !room("agent:boss") {
 		t.Error("room for a second answer")
 	}
+}
+
+// Wait for the pending tool call, before the prompt result makes it answerable.
+func waitAgyQuestion(t *testing.T, f *fleet) {
+	t.Helper()
+	until(t, "pending question", func() bool {
+		return count(t, f.db, `box_processes WHERE json_array_length(CAST(adapter_state AS TEXT),'$.Questions')>0`) > 0
+	})
 }

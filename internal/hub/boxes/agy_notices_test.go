@@ -83,3 +83,47 @@ func TestAgyNotices(t *testing.T) {
 	turn(user, asks, ends, "")
 	turn(user, answered, ends, "")
 }
+
+func TestAgySteerNotice(t *testing.T) {
+	noneLost(t)
+	p := newAgyPeer(t)
+	p.paired(t, "device")
+	p.claude(t, p.b, "a", 2)
+	check(t, p.claim(t, p.k.startKey, thread1))
+	p.exec(t, "UPDATE box_processes SET startup='ready'")
+	p.exec(t, "UPDATE agent_starts SET starter='a' WHERE job=?", p.k.Job)
+	write := func(source, text string) string {
+		w, send, err := p.promote(t.Context(), p.holdFrom(t, source, text), &gate{})
+		if err != nil || !send {
+			t.Fatal(send, err)
+		}
+		check(t, p.settleInput(t.Context(), w, client.Written))
+		return acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`)
+	}
+	first := write("agent:a", "one")
+	second := write("device", "two")
+	p.writes(t, p.k, agySays("step-1", "partial")+first)
+	const notices = "box_requests WHERE request_key GLOB 'notice/*'"
+	if count(t, p.db, notices) != 0 {
+		t.Fatal("premature notice")
+	}
+	p.writes(t, p.k, agySays("step-2", "final")+second)
+	if count(t, p.db, notices) != 1 {
+		t.Fatal("missing combined notice")
+	}
+	third := write("device", "three")
+	fourth := write("agent:a", "four")
+	p.writes(t, p.k, third)
+	turns, err := ReadTurns(t.Context(), p.db, p.k.Box, p.k.Job, 1)
+	check(t, err)
+	if !turns.OpenUser {
+		t.Fatal("lost the user's prompt during the steer")
+	}
+	p.writes(t, p.k, fourth)
+	turns, err = ReadTurns(t.Context(), p.db, p.k.Box, p.k.Job, 1)
+	check(t, err)
+	if !turns.User || turns.OpenUser {
+		t.Fatal("lost the user's prompt after the steer")
+	}
+
+}

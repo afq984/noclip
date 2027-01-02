@@ -197,8 +197,11 @@ const receiptBit = `CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEX
 	ELSE CASE e.kind WHEN 'control_ok' THEN 1 WHEN 'control_error' THEN 4 WHEN 'result' THEN 2
 		WHEN 'answer' THEN 1 WHEN 'withdrawn' THEN 4 ELSE 0 END END`
 
+// A recorded, matched result acknowledges a prompt superseded by a steer.
+const acceptedEvent = "(e.decision='applied' OR e.kind='result' AND e.decision='recorded' AND e.matched_hub_id IS NOT NULL)"
+
 const receiptEvents = `FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
-	AND e.decision='applied' AND e.kind IN ('receipt','listed','control_ok','control_error','answer','withdrawn','result')`
+	AND ` + acceptedEvent + ` AND e.kind IN ('receipt','listed','control_ok','control_error','answer','withdrawn','result')`
 
 // runGoing says that the run of a request r may still say something about it.
 const runGoing = `EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=r.box AND d.job=r.job AND d.disposition<>'ended')`

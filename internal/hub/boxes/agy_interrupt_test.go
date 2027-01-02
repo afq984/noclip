@@ -199,12 +199,12 @@ func TestAgyInterruptLive(t *testing.T) {
 	f.ready(t, id, a.Agent)
 	f.sendsAgy(t, a, "One.")
 	until(t, "a turn", func() bool { return len(agyHeard(t, dir)) == 1 })
-	second := f.sendsAgy(t, a, "Two.")
 	check(t, os.Remove(dir+"/until-cancel"))
 	s, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Kind: "interrupt", Run: a.Run, Turn: f.turnOf(t, id, a.Agent)}, 1<<10, 10)
 	if err != nil || s.Reason != "" {
 		t.Fatal(s, err)
 	}
+	second := f.sendsAgy(t, a, "Two.")
 	until(t, "the next message", func() bool { return f.appSays(t, "device")[second].Outcome == "delivered" })
 	if got := f.appSays(t, "device")[s.RID]; got.Outcome != "delivered" {
 		t.Errorf("the Interrupt reads %+v", got)
@@ -220,13 +220,14 @@ func TestAgyInterruptLive(t *testing.T) {
 func TestAgyInterruptLateLive(t *testing.T) {
 	const id = launch.HostID
 	f := agyFleet(t)
-	a, dir := f.agyAgent(t, "one", thread1, "until-cancel", "fails-prompt")
+	a, dir := f.agyAgent(t, "one", thread1, "until-cancel", "fails-prompt", "wait-prompt")
 	f.ready(t, id, a.Agent)
 	f.sendsAgy(t, a, "One.")
 	until(t, "a turn", func() bool { return len(agyHeard(t, dir)) == 1 })
-	second := f.sendsAgy(t, a, "Two.")
 	_, err := f.m.Send(t.Context(), Send{Device: "device", RID: randomRID(), Box: id, Agent: a.Agent, Kind: "interrupt", Run: a.Run, Turn: f.turnOf(t, id, a.Agent)}, 1<<10, 10)
 	check(t, err)
+	second := f.sendsAgy(t, a, "Two.")
+	check(t, os.WriteFile(dir+"/go-prompt", nil, 0600))
 	until(t, "the message that waited to be given back", func() bool { return f.appSays(t, "device")[second].Outcome == "refused" })
 	reads := func(state, reason string) {
 		t.Helper()
@@ -262,4 +263,26 @@ func TestAgyInterruptLateOldVersion(t *testing.T) {
 	p.exec(t, "UPDATE box_requests SET line_version='previous' WHERE kind='interrupt'")
 	p.c.writes(t, p.c.k, p.result("end_turn"))
 	p.goesOn(t, false, "late_cancel")
+}
+
+func TestAgyInterruptSteer(t *testing.T) {
+	p := newAgyInterruptPeer(t)
+	w := p.reserves(t, p.k)
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	unread := p.result("end_turn")
+	p.unread.Store(&unread)
+	got := p.press(t, p.turnOf(t, p.b.ID, "x"))
+	<-p.writes
+	p.want(t, got, "sending")
+	p.reply <- "written"
+	p.settled(t)
+	p.c.writes(t, p.k, p.result("end_turn"))
+	p.c.reads(t, p.k, thread1, w.LineID, "")
+	held := p.c.holdFrom(t, "device", "after cancel")
+	if _, send, err := p.promote(t.Context(), held, &gate{}); err != nil || send {
+		t.Fatalf("steered across a cancel: %v %v", send, err)
+	}
+	p.c.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"cancelled"}`))
+	p.later(t, "done delivered acknowledged")
+	p.goesOn(t, true, "")
 }

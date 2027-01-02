@@ -315,12 +315,17 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		if e.End > limit && (limit >= 0 || decision == "applied") {
 			decision = "refused"
 		}
+		// Keep the original frame for replay and its match for delivery. Only
+		// an applied result counts a completion and runs the turn-end effects.
+		if decision == "applied" && promptResult && batch.superseded[e.End] {
+			decision = "recorded"
+		}
 		if err := changeOne(ctx, c, `INSERT INTO box_events(box,instance,process,stream,end_offset,ordinal,kind,turn,question,
 			correlation,version,payload,decision,matched_hub_id)
 			VALUES(?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,coalesce(?,x''),?,?)`, append(args, decision, match)...); err != nil {
 			return err
 		}
-		if decision == "applied" && match.Valid {
+		if decision != "refused" && match.Valid {
 			if err := sendChanged(ctx, c, input{child: k, request: request{Key: key}, HubID: uint64(match.Int64)}, ""); err != nil {
 				return err
 			}

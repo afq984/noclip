@@ -22,12 +22,12 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 )
 
-// agyAbove is the last step in the file of an agent whose message w may be written next, as no turn
-// is open. It's null if that can't be read, which holds the message up only briefly.
+// agyAbove is the last step in the file of an agent whose message w may be written next, including a steer.
+// It's null if that can't be read, which holds the message up only briefly.
 func (r *router) agyAbove(ctx context.Context, w input) (above sql.NullInt64) {
 	from := agy.Source{Place: r.place(), Running: true}
 	err := r.local.db.DB.QueryRowContext(ctx, `SELECT s.session FROM box_drivers d JOIN box_starts s USING(box,job)
-		WHERE d.box=? AND d.job=? AND d.turn IS NULL AND s.harness='agy' AND s.session<>''`, w.Box, w.Job).Scan(&from.Session)
+		WHERE d.box=? AND d.job=? AND s.harness='agy' AND s.session<>''`, w.Box, w.Job).Scan(&from.Session)
 	if err != nil {
 		return above
 	}
@@ -73,7 +73,7 @@ func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []ada
 	return sendChanged(ctx, c, w, "")
 }
 
-// unlinked are the messages of a run whose rows are to be looked for, of the last two written, as the
+// unlinked are the messages of a run whose rows are to be looked for, of the last eight written, as the
 // next can be written in the pass that sees a turn's end. A line for each has the message, what it is
 // to be found by, if anything, and whether its turn is over. An answer to a question has no row.
 const unlinked = `CASE WHEN s.harness='agy' THEN coalesce((SELECT group_concat(look,char(10)) FROM
@@ -81,7 +81,7 @@ const unlinked = `CASE WHEN s.harness='agy' THEN coalesce((SELECT group_concat(l
 		(SELECT turn FROM box_drivers d WHERE d.box=s.box AND d.agent=s.agent AND d.job=s.job)
 		THEN coalesce(a.message,a.call) ELSE coalesce(a.message,a.call,'')||' over' END END look
 	FROM box_inputs i CROSS JOIN box_requests r USING(box,source,request_key) CROSS JOIN agy_prompts a USING(box,hub_id)
-	WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND a.answer IS NULL ORDER BY i.input_id DESC LIMIT 2)),'') ELSE '' END`
+	WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND a.answer IS NULL ORDER BY i.input_id DESC LIMIT 8)),'') ELSE '' END`
 
 // link looks beside the loop for the rows of an agent's last messages, once for each step or call
 // that may lead to one, and once more when its turn is over. Where the file can't be read, a later
@@ -92,6 +92,10 @@ func (x *liveLoop) link(ctx context.Context, a *liveAgent) {
 			continue
 		}
 		key := a.Run + " " + look
+		// A superseded prompt may only reach the file when the tool finishes.
+		if !a.turn {
+			key += " idle"
+		}
 		if _, looked := x.linked.LoadOrStore(key, true); looked {
 			continue
 		}
@@ -168,6 +172,9 @@ func (r *router) onlyPrompt(ctx context.Context, w input, from agy.Source, above
 	// Asked after the read, so that a message written meanwhile is in neither.
 	var next sql.NullInt64
 	err = r.local.db.DB.QueryRowContext(ctx, nextAbove, w.Box, w.Instance, w.Process, w.HubID).Scan(&next)
+	if len(all) > 1 && (err == sql.ErrNoRows || err == nil && next.Valid && next.Int64 == above) {
+		return r.sharedPrompts(ctx, w, above, all)
+	}
 	if err == nil {
 		all = slices.DeleteFunc(all, func(p agy.Prompt) bool { return !next.Valid || p.Idx > next.Int64 })
 	} else if err != sql.ErrNoRows {
@@ -202,7 +209,7 @@ func (m *Manager) agyRefused(ctx context.Context, k viewKey) (map[string]agy.Ref
 	return all, rows.Err()
 }
 
-// notLinked are the messages of an agent's run whose rows are still to be found, as unlinked has them.
+// Only guess at the last two messages while looking for definitive links.
 const notLinked = `SELECT r.line_id,a.above,a.words FROM box_drivers d JOIN box_starts s USING(box,job) CROSS JOIN agy_prompts a ON a.box=s.box AND a.hub_id IN
 		(SELECT p.hub_id FROM box_inputs i CROSS JOIN box_requests q USING(box,source,request_key) CROSS JOIN agy_prompts p USING(box,hub_id)
 		WHERE (i.box,i.instance,i.process)=(s.box,s.instance,s.process) AND p.answer IS NULL ORDER BY i.input_id DESC LIMIT 2)
@@ -249,4 +256,46 @@ func (m *Manager) agySent(ctx context.Context, k viewKey, session string) (sent 
 		sent = append(sent, s)
 	}
 	return sent, rows.Err()
+}
+
+// Consecutive steers during a command can share the same file position.
+// Only accept the group if its size, order and every message agree, with
+// a superseded reply between each pair. Both sequences are newest first.
+func (r *router) sharedPrompts(ctx context.Context, w input, above int64, all []agy.Prompt) (l agy.Link, err error) {
+	rows, err := r.local.db.DB.QueryContext(ctx, `SELECT a.above,a.words,a.hub_id,
+		EXISTS (SELECT 1 FROM box_events e WHERE e.box=a.box AND e.matched_hub_id=a.hub_id AND e.kind='result' AND e.decision='recorded')
+		FROM box_inputs i CROSS JOIN box_requests r USING(box,source,request_key) CROSS JOIN agy_prompts a USING(box,hub_id)
+		WHERE (i.box,i.instance,i.process)=(?,?,?) ORDER BY i.input_id DESC LIMIT 9`, w.Box, w.Instance, w.Process)
+	if err != nil {
+		return l, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var pos sql.NullInt64
+		var words []byte
+		var id uint64
+		var earlier bool
+		if err := rows.Scan(&pos, &words, &id, &earlier); err != nil {
+			return agy.Link{}, err
+		}
+		if !pos.Valid || pos.Int64 != above {
+			break
+		}
+		if n >= len(all) || n == 8 || n > 0 && !earlier {
+			return agy.Link{}, nil
+		}
+		sum := sha256.Sum256([]byte(all[n].Text))
+		if !bytes.Equal(sum[:], words) {
+			return agy.Link{}, nil
+		}
+		if id == w.HubID {
+			l, l.Line = all[n].Link, w.LineID
+		}
+		n++
+	}
+	if n != len(all) {
+		return agy.Link{}, rows.Err()
+	}
+	return l, rows.Err()
 }

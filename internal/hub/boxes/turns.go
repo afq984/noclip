@@ -35,13 +35,20 @@ const fromUser = `r.kind IN ('message','answer') AND r.source NOT LIKE 'agent:%'
 
 // tookUsers says that the turn named turn, of the start s, took in a message of the
 // user's, or an answer. A turn takes a message in by opening with it, or later, as
-// a receipt or the harness's list of the turn's messages says.
-func tookUsers(turn string) string {
+// a receipt or the harness's list of the turn's messages says. Superseded
+// prompts belong to the same turn up to the next applied result.
+func tookUsers(turn, end string) string {
 	return `(EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.line_id=` + turn + ` AND ` + fromUser + `)
 		OR EXISTS (SELECT 1 FROM box_events v INDEXED BY box_event_turn
 			CROSS JOIN box_requests r ON r.box=v.box AND r.hub_id=v.matched_hub_id
 			WHERE v.box=s.box AND v.instance=s.instance AND v.process=s.process AND v.kind IN ('listed','receipt','answer') AND v.turn=` + turn + ` AND v.decision='applied'
-			AND (v.kind<>'receipt' OR CAST(v.payload AS TEXT)->>'state'='started') AND r.job=s.job AND ` + fromUser + `))`
+			AND (v.kind<>'receipt' OR CAST(v.payload AS TEXT)->>'state'='started') AND r.job=s.job AND ` + fromUser + `)
+		OR EXISTS (SELECT 1 FROM box_events v CROSS JOIN box_requests r ON r.box=v.box AND r.hub_id=v.matched_hub_id
+		WHERE (v.box,v.instance,v.process,v.stream)=(s.box,s.instance,s.process,'stdout')
+		AND v.end_offset<` + end + ` AND v.end_offset>coalesce((SELECT b.end_offset FROM box_events b
+		WHERE (b.box,b.instance,b.process,b.stream)=(s.box,s.instance,s.process,'stdout')
+		AND b.end_offset<` + end + ` AND b.kind='result' AND b.decision='applied' ORDER BY b.end_offset DESC LIMIT 1),0)
+		AND v.kind='result' AND v.decision='recorded' AND ` + fromUser + `))`
 }
 
 // latestResults reads a run's results from the end of its output, so that the
@@ -55,14 +62,14 @@ var latestResults = `SELECT
 		coalesce(CAST(e.payload AS TEXT)->>'stopReason'='cancelled',
 		EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
 			AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END)),
-		` + tookUsers("e.turn") + `,
+		` + tookUsers("e.turn", "e.end_offset") + `,
 		coalesce(CAST(e.payload AS TEXT)->>'question','')<>''
 	FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
 	WHERE s.box=? AND s.job=? AND e.kind='result' AND e.decision='applied'
 	ORDER BY e.end_offset DESC, e.ordinal DESC LIMIT ?`
 
 var openTurnOfUser = `SELECT EXISTS (SELECT 1 FROM box_drivers d JOIN box_starts s USING(box,job)
-	WHERE d.box=? AND d.job=? AND d.turn IS NOT NULL AND ` + tookUsers("d.turn") + `)`
+	WHERE d.box=? AND d.job=? AND d.turn IS NOT NULL AND ` + tookUsers("d.turn", "9223372036854775807") + `)`
 
 // ReadTurns reads how the turns of box's run job went, n of them new to the
 // caller. Turns of an earlier run are not read.

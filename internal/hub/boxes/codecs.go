@@ -33,6 +33,7 @@ type codec struct {
 	initOnAdmission  bool   // box recovery sends Initialize before opening the box
 	first, last      string // startup steps, the same for a single step
 	step             func(*router, context.Context, child, string) (input, error)
+	superseded       func(context.Context, rowReader, child, string) (bool, error)
 	match            func(context.Context, *sql.Conn, child, event) (string, error) // require a reply to a saved input
 	offsetRefusal    bool                                                           // a server request ID can be reused
 	earlyRefusal     bool                                                           // requests may precede even the handshake reply

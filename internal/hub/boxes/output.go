@@ -22,6 +22,8 @@ type decodedBatch struct {
 	named   string     // the session of a run that had none yet
 	said    map[int64]adapter.Said
 	live    []adapter.Live
+
+	superseded map[int64]bool // matched replies that leave a newer prompt running
 }
 
 // Preserve the decoder's fields. Only a known control outcome can
@@ -215,6 +217,21 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 					return err
 				}
 				seen[e.Correlation] = true
+			}
+			if conflict == "" && codec.superseded != nil && e.Kind == "result" && driver.turn != "" && driver.turn != e.Turn &&
+				driver.agent && driver.live && driver.claimed {
+				older, err := codec.superseded(ctx, c, k, e.Turn)
+				if err != nil {
+					return err
+				}
+				if older {
+					if b.superseded == nil {
+						b.superseded = make(map[int64]bool)
+					}
+					b.superseded[e.End] = true
+					delete(b.said, e.End) // don't publish a premature Done with a partial reply
+					continue
+				}
 			}
 			if conflict == "" {
 				conflict = driver.apply(e)

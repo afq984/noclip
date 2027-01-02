@@ -24,7 +24,15 @@ A result's `question` is the call that is still open. The updates of the call sa
 `Said` has the last message before each result, or the question's choices.
 A failed result has `error`, in noclip's words where the protocol gives only a reason.
 
-Serialize prompts. A cancel names the entire session. Send it at most once while
+A prompt written mid-turn takes over at the next invocation. ACP answers the
+earlier prompt immediately with `end_turn`, even while a tool or text stream
+continues. The hub records that reply as delivery evidence. Only the newest
+prompt's result counts a completion, settles waits and can notify the starter.
+The same ordering is possible if the earlier prompt completed just before the
+steer arrived. The hub groups the two if the steer was saved before the
+earlier result was read. Text before that result cannot distinguish the cases.
+
+A cancel names the entire session. Send it at most once while
 the prompt is open. After its `cancelled` reply, the next prompt can proceed
 (100 of 100 immediate follow-ups worked with the 1.6.4 stub setup). After any
 other end, hold further dispatch for recovery. A late cancel can hit the next
@@ -106,12 +114,14 @@ in `Reader.Links` by user step, removing a link on an ambiguous result.
 Walk back from the output in at most 32 batches, matching the turn ID.
 For numbered output also check the following 63 steps for overlap.
 A missing or ambiguous prompt stays unnamed. The hub maps line IDs
-to senders. It does all this in `boxes/agylinks.go`, for the two prompts written last: with
+to senders. It does all this in `boxes/agylinks.go`, for the eight prompts written last, with
 each new step or call until the row is found, at the result, and after a restart. `End`, read
 just before a prompt is written, is below its row, whatever late output leads to.
 A turn can end with nothing that leads to its prompt: an error, or an Interrupt before the
 first word. Its prompt is then the only user step after that `End` and not after the next
-prompt's, if it has the words that were sent. `Prompts` gives these steps.
+prompt's, if it has the words that were sent. Consecutive steers can share
+one file position. Their rows must match the written group in order and
+content. `Prompts` gives these steps.
 
 In the hub, `boxes/agyview.go` has one reader for each run. Frames wait there for the
 next read, so nothing waits for the file. Every page is served from a copy of the last

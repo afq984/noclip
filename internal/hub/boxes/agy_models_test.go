@@ -310,6 +310,9 @@ func TestAgyWaitingPick(t *testing.T) {
 	}
 	picks("vast-3", "")
 	state("turn")
+	if _, send, err := p.promote(t.Context(), p.holdFrom(t, "device", "Later."), &gate{}); err != nil || send {
+		t.Fatalf("steered across a pending pick: %v %v", send, err)
+	}
 	p.writes(t, p.k, acpReply("session/prompt", w.LineID, `{"stopReason":"end_turn"}`))
 	told = tells(state("tell"), true)
 	check(t, p.settleInput(t.Context(), told, client.Written))

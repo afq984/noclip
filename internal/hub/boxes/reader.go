@@ -193,6 +193,8 @@ func (x *outputReader) checkCap(ctx context.Context, l localRecords) error {
 	return err
 }
 
+var errPendingSteer = errors.New("waiting for the prompt write to settle")
+
 func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) error {
 	c := &x.in.Checkpoint
 	x.Stdout.End, x.Stderr.End = max(c.Stdout, unchanged), c.Stderr
@@ -227,6 +229,11 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 		x.in.StdoutEOF, x.in.StderrEOF = out.EOF, diag.EOF
 		before := c.Stdout
 		if err := x.consume(ctx, r.local, faults); err != nil {
+			if errors.Is(err, errPendingSteer) {
+				// Retry from the saved checkpoint after the writer or recovery gets a pass.
+				x.More, x.Partial = true, false
+				return nil
+			}
 			return err
 		}
 		if x.Capped {

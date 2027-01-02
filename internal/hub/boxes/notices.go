@@ -204,7 +204,7 @@ const turnMessage = `e.kind='listed' OR e.kind='result' AND e.matched_hub_id IS 
 const noticeDue = `SELECT coalesce(max(due),0),coalesce(max(asked),0) FROM (
 	SELECT count(r.hub_id)=0 OR max(instr(r.source,':'))>0 AS due,max(r.source NOT GLOB 'noclip:*') AS asked
 	FROM box_events e LEFT JOIN box_requests r ON r.box=e.box AND r.hub_id=e.matched_hub_id
-	WHERE e.box=?1 AND e.instance=?2 AND e.process=?3 AND e.stream='stdout' AND e.decision='applied' AND e.turn IS NOT NULL
+	WHERE e.box=?1 AND e.instance=?2 AND e.process=?3 AND e.stream='stdout' AND ` + acceptedEvent + ` AND e.turn IS NOT NULL
 	AND (e.kind='turn' OR ` + turnMessage + `)
 	AND e.end_offset>` + lastBound + `
 	GROUP BY e.turn)`
@@ -218,6 +218,7 @@ const lastBound = `coalesce((SELECT end_offset FROM box_events
 		ORDER BY end_offset DESC LIMIT 1),0)`
 
 type turnResult struct {
+	superseded       bool
 	Error            any    // Claude Code's says whether there was one, the others' which
 	Question         string // Antigravity's, which ended the turn
 	Empty            bool
@@ -231,7 +232,7 @@ func (p turnResult) outcome() string {
 	switch {
 	case strings.HasPrefix(p.Terminal, "aborted") || p.Status == "interrupted":
 		return "interrupted"
-	case p.Agents > 0:
+	case p.superseded || p.Agents > 0:
 		return "running"
 	case p.Error == true || p.Status == "failed":
 		return "error"

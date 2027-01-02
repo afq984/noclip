@@ -182,11 +182,12 @@ func agySenders(t *testing.T, f *fleet, id string) {
 	// An answer goes ahead of a message that waited longer, and has no row. The other one's is still found.
 	f.sendsAgy(t, a, "Ask me.")
 	opens(9, "user")
-	waited := f.sendsAgy(t, a, "Later.")
 	asks := func(call, kind, status string) string {
 		return agyUpdate(thread1, kind, `"toolCallId":"`+call+`","name":"ask_question","status":"`+status+`"`)
 	}
 	say(t, dir, asks("which", "tool_call", "in_progress")+asks("which", "tool_call_update", "pending"))
+	waitAgyQuestion(t, f)
+	waited := f.sendsAgy(t, a, "Later.")
 	ends()
 	answer := f.sendsAgy(t, a, "Blue.")
 	sent++
@@ -272,8 +273,8 @@ func agySenders(t *testing.T, f *fleet, id string) {
 	until(t, "all rows to be found", func() bool { return len(looked()) == 0 })
 }
 
-// The next message can be written in the pass that sees a turn's end. The row of the one before it is
-// still found, also if it came after the frame.
+// The row of the previous prompt is still found after a subsequent write,
+// even when the row arrived after its output frame.
 func TestAgySendersOneAfterTheOther(t *testing.T) {
 	const id = launch.HostID
 	for _, late := range []bool{false, true} {
@@ -284,7 +285,6 @@ func TestAgySendersOneAfterTheOther(t *testing.T) {
 		page := f.page(t, a.Agent)
 		f.sendsAgy(t, a, "One.")
 		until(t, "the first", func() bool { return len(agyHeard(t, dir)) == 1 })
-		f.sendsAgy(t, a, "Two.")
 		file.asks(0, "One.")
 		if late {
 			say(t, dir, agyChunk(thread1, 1, "ready"))
@@ -294,6 +294,7 @@ func TestAgySendersOneAfterTheOther(t *testing.T) {
 		file.says(1, 3, "ready")
 		say(t, dir, agyChunk(thread1, 1, "ready"))
 		f.endsAgy(t, a, dir)
+		f.sendsAgy(t, a, "Two.")
 		until(t, "the second", func() bool { return len(agyHeard(t, dir)) == 2 })
 		f.links(t, 1)
 		page.from(t, 0, "user")
@@ -336,12 +337,14 @@ func TestAgySendersWithoutAWord(t *testing.T) {
 
 	// What the file had before the second one isn't known, so neither can be told from a terminal's.
 	first := sends("user", "First.")
-	f.sendsAgy(t, a, "Second.")
 	f.exec(t, "CREATE TEMP TRIGGER blind AFTER INSERT ON main.agy_prompts BEGIN UPDATE agy_prompts SET above=NULL WHERE hub_id=new.hub_id; END")
-	row(first)
-	f.endsAgy(t, a, dir)
+	f.sendsAgy(t, a, "Second.")
 	sent++
 	until(t, "the second", func() bool { return len(agyHeard(t, dir)) == sent })
+	row(first)
+	var firstLine string
+	check(t, f.db.DB.QueryRow("SELECT line_id FROM box_requests WHERE job=? AND kind='message' ORDER BY hub_id LIMIT 1", a.Run).Scan(&firstLine))
+	say(t, dir, acpReply("session/prompt", firstLine, `{"stopReason":"end_turn"}`))
 	f.exec(t, "DROP TRIGGER blind")
 	f.quiet(id, a.Agent)
 	row("Second.")
@@ -361,11 +364,11 @@ func TestAgySendersWithoutAWord(t *testing.T) {
 	f.links(t, 2)
 	page.from(t, 4, boss.Agent)
 
-	// The next one is written in the pass that sees the end.
+	// The next write follows the end immediately.
 	three := sends("user", "Three.")
-	f.sendsAgy(t, a, "Four.")
 	row(three)
 	f.endsAgy(t, a, dir)
+	f.sendsAgy(t, a, "Four.")
 	sent++
 	until(t, "the fourth", func() bool { return len(agyHeard(t, dir)) == sent })
 	row("Four.")
@@ -511,5 +514,40 @@ func TestAgySendersLockedForLong(t *testing.T) {
 	pass()
 	if count(t, f.db, "agy_prompts WHERE line IS NOT NULL") != 1 {
 		t.Error("the row isn't found once the file can be read")
+	}
+}
+
+func TestAgySteerLinks(t *testing.T) {
+	const id = launch.HostID
+	f := toldFleet(t)
+	a, dir := f.agyAgent(t, "one", thread1)
+	f.ready(t, id, a.Agent)
+	file := newAgySteps(t, f.s.Home, thread1, "WAL")
+	send := func(n int, text string) string {
+		t.Helper()
+		f.sendsAgy(t, a, text)
+		until(t, "prompt", func() bool { return len(agyHeard(t, dir)) == n })
+		var line string
+		check(t, f.db.DB.QueryRow("SELECT turn FROM box_drivers WHERE agent=?", a.Agent).Scan(&line))
+		return line
+	}
+	first := send(1, "one")
+	file.asks(0, "one")
+	file.says(1, 3, "busy")
+	second := send(2, "two")
+	say(t, dir, acpReply("session/prompt", first, `{"stopReason":"end_turn"}`))
+	third := send(3, "three")
+	say(t, dir, acpReply("session/prompt", second, `{"stopReason":"end_turn"}`))
+	file.asks(2, "two")
+	file.asks(3, "three")
+	file.says(4, 3, "final")
+	say(t, dir, agyChunk(thread1, 4, "final")+acpReply("session/prompt", third, `{"stopReason":"end_turn"}`))
+	f.links(t, 3)
+	for idx, want := range map[int]string{0: first, 2: second, 3: third} {
+		var got string
+		check(t, f.db.DB.QueryRow("SELECT line FROM agy_prompts WHERE idx=?", idx).Scan(&got))
+		if got != want {
+			t.Errorf("step %d linked to %s, want %s", idx, got, want)
+		}
 	}
 }

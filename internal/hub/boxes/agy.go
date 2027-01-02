@@ -27,13 +27,13 @@ func agyCodec() codec {
 	return codec{
 		harness: Harness{
 			Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"},
-			Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true,
+			Models: true, MidTurn: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true,
 			TerminalOnly: []string{"clear", "new", "reset"}, FolderPrograms: true, Files: true,
 		},
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, offered: true, inheritsEffort: true, assigns: true, first: "handshake", last: "session",
 		askModels: agyAskModels(),
-		view:      &stepView, doing: agy.ActivityOf, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		view:      &stepView, doing: agy.ActivityOf, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy, superseded: agySuperseded,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
@@ -159,16 +159,20 @@ func awaits(ctx context.Context, c *sql.Conn, k child, source string, seen *int6
 			WHERE h.box=?1 AND h.job=?2 AND h.state='held' AND h.source=?3 AND h.hub_id>q.since))`, k.Box, k.Job, source, seen).Scan(&ok)
 }
 
-// agyTakesNext makes the next message on hold the next prompt, if no turn is open. Antigravity
-// doesn't say that it took one, so the turn opens in the transaction that saves the write. Only the
-// answer to the prompt ends it.
+// A prompt written during a turn takes over the remainder at the next invocation.
+// A pending question can already be visible in the decoder before the result
+// saves it. A session-wide cancel must never cross into a new prompt.
 func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
 	var ok bool
 	var session string
 	var call sql.NullString // of the question that it answers
-	if err := c.QueryRowContext(ctx, `SELECT `+isNext+`,(SELECT session FROM box_starts WHERE box=?1 AND job=?5),
+	if err := c.QueryRowContext(ctx, `SELECT `+isNext+` AND (?7='' OR NOT EXISTS (
+		SELECT 1 FROM box_requests r INDEXED BY box_request_job JOIN box_inputs i USING(box,source,request_key)
+		WHERE r.box=?1 AND r.job=?5 AND r.kind='interrupt' AND r.turn=?7 AND i.outcome<>'notWritten')
+		AND NOT EXISTS (SELECT 1 FROM box_processes p WHERE p.box=?1 AND p.instance=?2 AND p.process=?3
+		AND json_array_length(CAST(p.adapter_state AS TEXT),'$.Questions')>0)),(SELECT session FROM box_starts WHERE box=?1 AND job=?5),
 		(SELECT call FROM agy_questions WHERE box=?1 AND job=?5)`,
-		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source).Scan(&ok, &session, &call); err != nil || !ok || turn != "" {
+		w.Box, w.Instance, w.Process, w.HubID, w.Job, w.Source, turn).Scan(&ok, &session, &call); err != nil || !ok || turn != "" && call.Valid {
 		return false, err
 	}
 	pick, err := waitingPick(ctx, c, *w)
@@ -190,8 +194,8 @@ func agyTakesNext(ctx context.Context, c *sql.Conn, g *gate, w *input, turn stri
 	if err := turnBegan(ctx, c, w.child, pick.request, w.LineID); err != nil {
 		return false, err
 	}
-	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS NULL",
-		w.LineID, w.Box, w.Job)
+	return true, changeOne(ctx, c, "UPDATE box_drivers SET turn=? WHERE box=? AND job=? AND disposition='live' AND turn IS nullif(?,'')",
+		w.LineID, w.Box, w.Job, turn)
 }
 
 func (r *router) agyStep(ctx context.Context, k child, kind string) (input, error) {
@@ -240,7 +244,7 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 		WHERE r.box=? AND r.job=? AND r.line_id=? AND r.line_version=? AND r.state='dispatched'
 		AND i.instance=? AND i.process=? AND i.outcome<>'notWritten'
 		AND NOT EXISTS (SELECT 1 FROM box_events a WHERE a.box=r.box AND a.matched_hub_id=r.hub_id
-			AND a.decision='applied' AND a.kind IN ('control_ok','control_error','result'))`,
+			AND a.decision IN ('applied','recorded') AND a.kind IN ('control_ok','control_error','result'))`,
 		k.Box, k.Job, e.Correlation, agy.LineVersion, k.Instance, k.Process).Scan(&kind, &key, &source, &op)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "unmatched_reply", nil
@@ -309,9 +313,38 @@ func undoOpening(ctx context.Context, c *sql.Conn, w input) (bool, error) {
 	if !matches {
 		return false, saveRange(ctx, c, w.child, "fault", streamRange{Stream: "stdout", Start: offset, End: &offset, Code: "write_conflict"})
 	}
-	if err := changeOne(ctx, c, "UPDATE box_drivers SET turn=NULL WHERE box=? AND job=? AND turn=?", w.Box, w.Job, w.LineID); err != nil {
+	if err := changeOne(ctx, c, `UPDATE box_drivers SET turn=(
+		SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM box_events e WHERE e.box=r.box AND e.matched_hub_id=r.hub_id
+		AND e.kind='result' AND e.decision IN ('applied','recorded')) THEN r.line_id END
+		FROM box_inputs i CROSS JOIN box_requests r USING(box,source,request_key)
+		WHERE i.box=?1 AND i.instance=?4 AND i.process=?5 AND i.input_id<?6 AND r.job=?2 AND r.kind='message'
+		AND i.outcome='written' ORDER BY i.input_id DESC LIMIT 1)
+		WHERE box=?1 AND job=?2 AND turn=?3`, w.Box, w.Job, w.LineID, w.Instance, w.Process, w.InputID); err != nil {
 		return false, err
 	}
 	_, err = c.ExecContext(ctx, "DELETE FROM agy_prompts WHERE box=? AND hub_id=?", w.Box, w.HubID)
 	return true, err
+}
+
+// A result can only be superseded by a later prompt in the same process.
+// A pending write may still come back notWritten. Leave the frame unread
+// until the relay settles that write, including after hub recovery.
+func agySuperseded(ctx context.Context, db rowReader, k child, line string) (bool, error) {
+	var outcome string
+	err := db.QueryRowContext(ctx, `SELECT j.outcome FROM box_requests a
+		JOIN box_inputs i USING(box,source,request_key)
+		JOIN box_drivers d ON d.box=a.box AND d.job=a.job
+		JOIN box_requests b ON b.box=d.box AND b.job=d.job AND b.line_id=d.turn
+		JOIN box_inputs j ON j.box=b.box AND j.source=b.source AND j.request_key=b.request_key
+		WHERE a.box=?1 AND a.job=?2 AND a.line_id=?3 AND a.kind='message' AND a.state='dispatched'
+		AND i.instance=?4 AND i.process=?5 AND i.outcome='written' AND i.input_id<j.input_id
+		AND b.kind='message' AND b.state='dispatched' AND j.process=i.process AND j.instance=i.instance`,
+		k.Box, k.Job, line, k.Instance, k.Process).Scan(&outcome)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if outcome == "pending" {
+		return false, errPendingSteer
+	}
+	return outcome == string(client.Written) || outcome == string(client.Unknown), err
 }
