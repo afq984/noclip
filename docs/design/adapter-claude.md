@@ -549,7 +549,8 @@ The user can open its session in a terminal at any time. What the app is told, a
   session, or a file that isn't regular, is an error. The file found is held before it's opened, so a FIFO or a device
   never is, and another file that takes its name meanwhile isn't read instead. What a box says went wrong isn't repeated
   in the hub's errors. Links out of `projects` are followed, on Host too, also by the check before Resume
-  (`HasRecord`); only the history still doesn't take a file there.
+  (`HasRecord`). Two things still don't take a file there: the history, and the look at the size of an ended Host
+  agent's file, so what a terminal adds to it isn't noticed while a page is open.
 - **The window** (`claude.Window`) is the end of the file as one read found it, whole rows only. A refresh replaces it as a
   whole. It reads from the last message shown, or from 1 MiB before the end of the last whole row if that is earlier, so
   what was written in between can't fall out. If that is over 32 MiB, or the file got shorter, it takes the last 1 MiB

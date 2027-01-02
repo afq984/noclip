@@ -1161,12 +1161,68 @@ func TestViewsUnknown(t *testing.T) {
 		t.Error(n, "reads for a harness that isn't known")
 	}
 
-	is(&viewRecord{session: "s-ba", run: a.Run})
+	w.mu.Lock()
 	w.files["s-ba"] = promptLine(1, "hi") + "\n"
+	w.mu.Unlock()
+	is(&viewRecord{session: "s-ba", run: a.Run})
 	w.m.convs.changed(a)
 	w.sees(e, "user:hi")
 	w.starts(a, "m2", "more")
 	w.sees(e, "user:hi|text:more")
+}
+
+// A record that can't be read is tried again while someone looks at an open box, ever later,
+// though nothing else happens.
+func TestViewsRecordRetried(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	w.add(a, promptLine(1, "hi"))
+	record := w.m.convs.record
+	var tries atomic.Int64
+	var fixed atomic.Bool
+	w.m.convs.record = func(ctx context.Context, k viewKey) (viewRecord, error) {
+		tries.Add(1)
+		if !fixed.Load() {
+			return viewRecord{}, errors.New("the records are busy")
+		}
+		return record(ctx, k)
+	}
+	after := func(d time.Duration) int64 {
+		settle()
+		before := tries.Load()
+		w.clock.move(d)
+		settle()
+		return tries.Load() - before
+	}
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "unread")
+	w.starts(a, "m1", "half") // it's lost, and wakes the view for the last time
+	for range 8 {
+		if after(maxRetry) != 1 {
+			t.Fatal("not tried once after the longest wait")
+		}
+	}
+	if n := after(maxRetry / 2); n != 0 {
+		t.Error("tried", n, "times though it failed so often")
+	}
+	w.m.convs.box("b", false)
+	if n := after(2 * maxRetry); n != 0 {
+		t.Error("tried", n, "times in a closed box")
+	}
+	w.m.convs.box("b", true)
+	e.r.Close()
+	settle()
+	if n := after(linger / 2); n != 0 {
+		t.Error("tried", n, "times for nobody")
+	}
+	e = w.open(a)
+	settle()
+	if got := e.look(); got != "unread" {
+		t.Fatal("before it can be read:", got)
+	}
+	fixed.Store(true)
+	w.sees(e, "user:hi") // by the clock alone
 }
 
 // Claude Code's frames count from the first, though its session has no ID yet.
@@ -1189,6 +1245,13 @@ func TestViewsBeforeSession(t *testing.T) {
 	known.Store(true)
 	w.m.convs.changed(a)
 	w.sees(e, "text:first words")
+	w.add(a, answerLine(1, "m1", "first words, and the last"))
+	w.frame(a, "assistant", answerLine(1, "m1", "first words, and the last"))
+	w.frame(a, "result", `{"type":"result"}`)
+	w.sees(e, "text:first words, and the last")
+	if e.of != "s-ba" {
+		t.Errorf("of the session %q", e.of)
+	}
 }
 
 // A file may be missing only until the first turn has ended, and never for a

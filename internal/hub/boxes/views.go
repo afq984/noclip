@@ -256,8 +256,8 @@ func (r *Reader) Next() conv.Update {
 	if blank == conv.Reading {
 		return conv.Update{State: blank}
 	}
-	if view != r.view {
-		r.view, r.of, r.count = view, of, 0 // all of a new one
+	if view != r.view || of != r.of {
+		r.view, r.of, r.count = view, of, 0 // all of a new one, or of one whose session is known now
 	}
 	u, count := view.Since(r.count)
 	u.Session = r.of
@@ -487,17 +487,19 @@ func (c *convs) box(id string, open bool) {
 
 // viewState is what a view's goroutine alone uses.
 type viewState struct {
-	hooks   *viewHooks
-	v       *openView
-	open    bool
-	stale   bool // read the record again
-	session string
-	run     string // as recorded
-	user    string // the box user's home
-	begun   bool   // the session must have a file
-	dead    string // a run whose frames are another session's
-	next    view   // started over, and not read yet
-	limited bool   // takes no live messages until the turn ends
+	hooks       *viewHooks
+	v           *openView
+	open        bool
+	stale       bool      // read the record again
+	recheck     time.Time // when to, if it couldn't be read
+	recheckStep time.Duration
+	session     string
+	run         string // as recorded
+	user        string // the box user's home
+	begun       bool   // the session must have a file
+	dead        string // a run whose frames are another session's
+	next        view   // started over, and not read yet
+	limited     bool   // takes no live messages until the turn ends
 
 	reading     bool
 	want        bool // read the file at once
@@ -615,6 +617,9 @@ func (v *openView) run(ctx context.Context, open bool) {
 			}
 			at, due = end, true
 		}
+		if !s.recheck.IsZero() && s.open && !alone && (!due || s.recheck.Before(at)) {
+			at, due = s.recheck, true // nothing else may happen
+		}
 		if !held.IsZero() && (!due || held.Before(at)) {
 			at, due = held, true
 		}
@@ -713,6 +718,7 @@ func (v *openView) take(ctx context.Context, s *viewState) {
 		case evOpened:
 			// What the old opening left unfinished goes, and the records and file may have changed.
 			s.open, s.stale, s.retry, s.opening, s.limited = true, true, 0, true, false
+			s.recheck, s.recheckStep = time.Time{}, 0
 			s.startOver()
 		case evClosed:
 			s.open = false
@@ -743,6 +749,12 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 	got, err := v.c.record(ctx, v.viewKey)
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if err == nil || errors.Is(err, sql.ErrNoRows) { // what changes that is told
+		s.recheck, s.recheckStep = time.Time{}, 0
+	} else if now := v.c.clock.Now(); !now.Before(s.recheck) {
+		s.recheckStep = min(max(2*s.recheckStep, readApart), maxRetry)
+		s.recheck = now.Add(s.recheckStep)
+	}
 	hooks := codecs[got.harness].view
 	if s.hooks == &unknown && hooks != nil && !hooks.bind {
 		s.hooks, v.nameSubagents = hooks, hooks.nameSubagents
@@ -752,7 +764,7 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 			v.view = hooks.newView(v.c, v.viewKey, got.user, got.session, got.run)
 		}
 	}
-	if s.stale = err != nil || hooks == nil; s.stale { // the next wake tries again
+	if s.stale = err != nil || hooks == nil; s.stale { // the next wake tries again, or recheck
 		if v.blank == conv.Reading {
 			v.blank = conv.Unread
 			v.tell()
