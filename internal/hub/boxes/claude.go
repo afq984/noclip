@@ -15,6 +15,10 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
+// claudeTurnEnd is in each frame of Claude Code's that ends a turn. Text within a frame
+// has its quotes escaped, so it's never taken for this.
+const claudeTurnEnd = `"type":"result"`
+
 // ClaudeModes are what a Claude Code agent can be started in, the default first.
 var ClaudeModes = []string{claude.ModeNoAsk}
 
@@ -39,6 +43,10 @@ func claudeCodec() codec {
 		},
 		dispatch: func(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
 			return g.mayDispatch(ctx, c, *w, turn)
+		},
+		readAsked: claude.ReadAsked,
+		answerLine: func(a adapter.Asked, id, request string, with adapter.Answer) (inputLine, error) {
+			return claudeLine(claude.AnswerLine(a, id, request, with))
 		},
 		interrupt: func(w input, _, _ string) (inputLine, error) { return interruptLine(w.child, w.request, false) },
 		stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {

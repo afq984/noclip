@@ -16,7 +16,7 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -27,6 +27,13 @@ const (
 	// its answers' labels stay.
 	leastQuestion = 64
 )
+
+func (c codec) question(payload []byte) adapter.Asked {
+	if c.readAsked == nil {
+		return adapter.Asked{}
+	}
+	return c.readAsked(payload)
+}
 
 // openQuestion picks from box_events q those still waiting for an answer: not
 // withdrawn or answered since, nor closed by their turn's result.
@@ -51,7 +58,7 @@ func readQuestions(ctx context.Context, db *store.Store, box, job string) (shown
 			box, at.instance, at.process, at.stream, at.end, at.ordinal).Scan(&payload); err != nil {
 			return nil, 0, err
 		}
-		asked := claude.ReadAsked(payload)
+		asked := codecs[at.harness].question(payload)
 		q := fitQuestion(hub.BoxQuestion{ID: questionID(job, at.end), Kind: asked.Kind, Since: now, Parts: questionParts(asked),
 			Clipped: slices.ContainsFunc(asked.Questions, hasPreview)})
 		if encodedLen(append(shown, q)) > maxQuestionList {
@@ -93,16 +100,16 @@ func hasPreview(q agentwire.Question) bool {
 // ReadQuestion returns the whole of an agent's open question, for a plan one part
 // with its text. It isn't ok if there's no such question or it has no words.
 func ReadQuestion(ctx context.Context, db *store.Store, box, agent, id string) (parts []agentwire.Question, ok bool, err error) {
-	var job string
+	var job, harness string
 	var payload []byte
 	end, _ := strconv.ParseInt(id[strings.LastIndexByte(id, '-')+1:], 10, 64)
-	err = db.DB.QueryRowContext(ctx, `SELECT d.job,q.payload FROM box_drivers d JOIN box_starts s USING(box,job)
+	err = db.DB.QueryRowContext(ctx, `SELECT d.job,s.harness,q.payload FROM box_drivers d JOIN box_starts s USING(box,job)
 		JOIN box_events q ON q.box=s.box AND q.instance=s.instance AND q.process=s.process AND q.turn=d.turn
-		WHERE d.box=? AND d.agent=? AND q.stream='stdout' AND q.end_offset=? AND `+openQuestion, box, agent, end).Scan(&job, &payload)
+		WHERE d.box=? AND d.agent=? AND q.stream='stdout' AND q.end_offset=? AND `+openQuestion, box, agent, end).Scan(&job, &harness, &payload)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && questionID(job, end) != id {
 		return nil, false, nil
 	}
-	asked := claude.ReadAsked(payload)
+	asked := codecs[harness].question(payload)
 	if asked.Plan != "" {
 		return []agentwire.Question{{Header: "Plan", Question: asked.Plan}}, true, err
 	}
@@ -120,13 +127,13 @@ func questionEnd(job, id string) (end int64, ok bool) {
 
 // eventAt is where one event is kept.
 type eventAt struct {
-	instance, stream      string
-	process, end, ordinal int64
+	harness, instance, stream string
+	process, end, ordinal     int64
 }
 
 // openAt is where run job's open questions are, oldest first, their text unread.
 func openAt(ctx context.Context, db *store.Store, box, job string) (open []eventAt, err error) {
-	rows, err := db.DB.QueryContext(ctx, `SELECT q.instance,q.process,q.stream,q.end_offset,q.ordinal
+	rows, err := db.DB.QueryContext(ctx, `SELECT s.harness,q.instance,q.process,q.stream,q.end_offset,q.ordinal
 		FROM box_drivers d JOIN box_starts s USING(box,job)
 		JOIN box_events q INDEXED BY box_event_turn
 		ON q.box=s.box AND q.instance=s.instance AND q.process=s.process AND q.turn=d.turn
@@ -137,7 +144,7 @@ func openAt(ctx context.Context, db *store.Store, box, job string) (open []event
 	defer rows.Close()
 	for rows.Next() {
 		var at eventAt
-		if err := rows.Scan(&at.instance, &at.process, &at.stream, &at.end, &at.ordinal); err != nil {
+		if err := rows.Scan(&at.harness, &at.instance, &at.process, &at.stream, &at.end, &at.ordinal); err != nil {
 			return nil, err
 		}
 		open = append(open, at)
@@ -162,7 +169,7 @@ const waits = "The agent is waiting for something that can't be answered here ye
 
 // questionParts are the words of a question, with control characters and direction
 // marks made visible. A plan without its text has none, and the app says it.
-func questionParts(asked claude.Asked) (parts []hub.QuestionPart) {
+func questionParts(asked adapter.Asked) (parts []hub.QuestionPart) {
 	clean := agentwire.AskDisplay
 	switch asked.Kind {
 	case "plan":

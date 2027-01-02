@@ -5,12 +5,16 @@ go_library(
     srcs = [
         "activity.go",
         "adapter.go",
+        "asked.go",
         "commands.go",
         "models.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/adapter",
     visibility = ["//:__subpackages__"],
-    deps = ["//internal/transcript"],
+    deps = [
+        "//internal/agentwire",
+        "//internal/transcript",
+    ],
 )
 
 go_test(

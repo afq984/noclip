@@ -54,14 +54,11 @@ var allowedSharedImports = map[string][]string{
 	"views.go": {boxesImportPrefix + "claude"},
 
 	// A2.4: controls seam
-	"answers.go":    {boxesImportPrefix + "claude"},
-	"interrupts.go": {boxesImportPrefix + "agy"},
-	"models.go":     {boxesImportPrefix + "claude"},
-	"questions.go":  {boxesImportPrefix + "claude"},
-	"sends.go":      {boxesImportPrefix + "claude"},
+	"models.go": {boxesImportPrefix + "claude"},
+	"sends.go":  {boxesImportPrefix + "claude"},
 
 	// A3.1: driver delivery hooks
-	"inputs.go":  {boxesImportPrefix + "agy", boxesImportPrefix + "codex"},
+	"inputs.go":  {boxesImportPrefix + "codex"},
 	"live.go":    {boxesImportPrefix + "claude"},
 	"prompts.go": {boxesImportPrefix + "claude"},
 

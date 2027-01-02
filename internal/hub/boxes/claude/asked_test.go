@@ -36,7 +36,7 @@ func TestReadAsked(t *testing.T) {
 		}{"values": {Answer{Values: map[string]string{"Which?": "One"}}, "ask"}, "text": {Answer{Text: "yes"}, "ask plan"}, "approval": {Answer{Approve: true}, "plan"},
 			"none": {}, "text and approval": {with: Answer{Text: "yes", Approve: true}}, "values and approval": {with: Answer{Values: map[string]string{"Which?": "One"}, Approve: true}},
 			"values and text": {with: Answer{Values: map[string]string{"Which?": "One"}, Text: "yes"}}} {
-			l, err := a.AnswerLine(session, session, c.with)
+			l, err := AnswerLine(a, session, session, c.with)
 			if (err == nil) != (want != "" && strings.Contains(c.by, want)) {
 				t.Errorf("%s: %s is taken: %v", payload, name, err)
 			}
@@ -62,17 +62,17 @@ func TestAnswerLine(t *testing.T) {
 		return `{"response":{"request_id":"` + request + `","response":{"behavior":"allow","updatedInput":{"answers":` + answers +
 			`,"questions":` + questions + `}},"subtype":"success"},"type":"control_response"}` + "\n"
 	}
-	l, err := a.AnswerLine(id, request, Answer{Values: map[string]string{"Which <one>?": "A & \"B\"\n"}})
+	l, err := AnswerLine(a, id, request, Answer{Values: map[string]string{"Which <one>?": "A & \"B\"\n"}})
 	if want := line(`{"Which <one>?":"A & \"B\"\n"}`); err != nil || string(l.Bytes) != want || l.ID != id {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
 	// Half a character in a question stays as it came, and names it in the answers.
 	cut := ReadAsked([]byte(`{"tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which \ud83c one?"},{"question":"And?"},{"question":null}]}}`))
-	l, err = cut.AnswerLine(id, request, Answer{Values: map[string]string{cut.Questions[0].Question: "A", "And?": "B", "": "C"}})
+	l, err = AnswerLine(cut, id, request, Answer{Values: map[string]string{cut.Questions[0].Question: "A", "And?": "B", "": "C"}})
 	if want := `"answers":{"Which \ud83c one?":"A","And?":"B","":"C"},"questions":[{"question":"Which \ud83c one?"},`; err != nil || !strings.Contains(string(l.Bytes), want) {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 	}
-	l, err = a.AnswerLine(id, request, Answer{Text: "Neither"})
+	l, err = AnswerLine(a, id, request, Answer{Text: "Neither"})
 	var got struct {
 		Response struct {
 			Response struct {
@@ -89,18 +89,18 @@ func TestAnswerLine(t *testing.T) {
 	if in := got.Response.Response.UpdatedInput; err != nil || in.Response != "Neither" || in.Answers == nil || len(in.Answers) != 0 {
 		t.Errorf("%v: %s", err, l.Bytes)
 	}
-	if _, err := a.AnswerLine(id, "", Answer{Text: "x"}); err == nil {
+	if _, err := AnswerLine(a, id, "", Answer{Text: "x"}); err == nil {
 		t.Error("answered no request")
 	}
 
 	// A plan's input goes back as it came too, and the user's words say whose they are.
 	for input, want := range map[string]string{`{"plan":"Do <it>","planFilePath":"/p"}`: `{"plan":"Do <it>","planFilePath":"/p"}`, `{}`: `{}`, `null`: `{}`, `7`: `{}`} {
-		l, err := ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":`+input+`}`)).AnswerLine(id, request, Answer{Approve: true})
+		l, err := AnswerLine(ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":`+input+`}`)), id, request, Answer{Approve: true})
 		if want := `{"response":{"request_id":"` + request + `","response":{"behavior":"allow","updatedInput":` + want + `},"subtype":"success"},"type":"control_response"}` + "\n"; err != nil || string(l.Bytes) != want {
 			t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)
 		}
 	}
-	l, err = ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":{}}`)).AnswerLine(id, request, Answer{Text: "Smaller.\nAnd \"sooner\"."})
+	l, err = AnswerLine(ReadAsked([]byte(`{"tool_name":"ExitPlanMode","input":{}}`)), id, request, Answer{Text: "Smaller.\nAnd \"sooner\"."})
 	if want := `{"response":{"request_id":"` + request + `","response":{"behavior":"deny","message":"The user read this plan and doesn't approve it yet. ` +
 		`To tell you what to change, the user said:\n\nSmaller.\nAnd \"sooner\"."},"subtype":"success"},"type":"control_response"}` + "\n"; err != nil || string(l.Bytes) != want {
 		t.Errorf("%v\n got %s\nwant %s", err, l.Bytes, want)

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
@@ -226,20 +225,20 @@ const unconfirmed = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED B
 	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.claimed=1
 	AND NOT EXISTS (SELECT 1 FROM box_events e INDEXED BY box_event_match WHERE e.box=r.box AND e.matched_hub_id=r.hub_id)`
 
-// cancels are the Interrupts of a turn of Antigravity's, which its result answers.
+// cancels are the Interrupts answered by the result of a turn.
 const cancels = `SELECT r.hub_id,r.request_key FROM box_requests r INDEXED BY box_request_job JOIN box_inputs i USING(box,source,request_key)
 	WHERE r.box=?1 AND i.instance=?2 AND i.process=?3 AND r.job=?5 AND r.turn=?4 AND r.kind='interrupt'`
 
 // lateCancelled is the fault of an agent that crossedCancel suspended. Its output is whole.
 const lateCancelled = "late_cancel"
 
-// crossedCancel suspends an agent of Antigravity's if its turn ended by itself while an Interrupt of
+// crossedCancel suspends an agent if its turn ended by itself while an Interrupt of
 // it was written. A cancel names no turn, so this one could still end a later one.
 func crossedCancel(ctx context.Context, c *sql.Conn, k child, turn string) error {
 	var at int64
 	err := c.QueryRowContext(ctx, `SELECT t.end_offset FROM box_events t INDEXED BY box_event_turn
 		WHERE t.box=?1 AND t.instance=?2 AND t.process=?3 AND t.turn=?4 AND t.kind='result' AND t.decision='applied'
-		AND CAST(t.payload AS TEXT)->>'stopReason' IS NOT 'cancelled' AND EXISTS (`+cancels+` AND i.outcome='written')`,
+		AND CAST(t.payload AS TEXT)->>'stopReason' IS NOT 'cancelled' AND EXISTS (`+cancels+` AND r.line_version `+inSingleCancel+` AND i.outcome='written')`,
 		k.Box, k.Instance, k.Process, turn, k.Job).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -276,10 +275,6 @@ func tellAll(ctx context.Context, c *sql.Conn, k child, turn, which string) erro
 	}
 	return nil
 }
-
-// claudeTurnEnd is in each frame of Claude Code's that ends a turn. Text within a frame
-// has its quotes escaped, so it's never taken for this.
-const claudeTurnEnd = `"type":"result"`
 
 // admitAtOnce saves an Interrupt, or the answer a, as refused for good, or with its
 // write if the caller holds the agent's write slot. Without the slot, a record
@@ -326,7 +321,7 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),p.adapter_state,`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
-					AND (m.at BETWEEN ?3 AND ?5 OR r.line_version='`+agy.LineVersion+`') AND NOT `+sentReceipts+`&?4)
+					AND (m.at BETWEEN ?3 AND ?5 OR r.line_version `+inSingleCancel+`) AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
 				Scan(&w.Turn, &ready, &harness, &session, &state, &opened, &ending); err != nil {

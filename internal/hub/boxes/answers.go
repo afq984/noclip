@@ -14,7 +14,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -39,28 +38,30 @@ func (r records) replyTo(ctx context.Context, s boxSend, limit int) (a reply, er
 	if a.end, ok = questionEnd(s.Run, s.Question); !ok {
 		return a, nil
 	}
+	var harness string
 	var payload []byte
-	err = r.db.DB.QueryRowContext(ctx, `SELECT q.turn,q.question,q.payload FROM box_starts s JOIN box_events q USING(box,instance,process)
+	err = r.db.DB.QueryRowContext(ctx, `SELECT s.harness,q.turn,q.question,q.payload FROM box_starts s JOIN box_events q USING(box,instance,process)
 		WHERE s.box=? AND s.job=? AND q.stream='stdout' AND q.end_offset=? AND q.kind='question' AND q.decision='applied'`,
-		s.Box, s.Run, a.end).Scan(&a.turn, &a.question, &payload)
+		s.Box, s.Run, a.end).Scan(&harness, &a.turn, &a.question, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, nil
 	}
 	if err != nil {
 		return a, err
 	}
-	asked := claude.ReadAsked(payload)
+	codec := codecs[harness]
+	asked := codec.question(payload)
 	size := len(s.Text)
 	for _, part := range s.Answers {
 		size += len(part.Text)
 	}
-	with := claude.Answer{Text: s.Text, Approve: s.Approve}
+	with := adapter.Answer{Text: s.Text, Approve: s.Approve}
 	fits := s.Text != "" || s.Approve == (asked.Kind == "plan")
 	if fits && s.Answers != nil {
 		with.Values, fits = agentwire.QuestionAnswers(asked.Questions, s.Answers)
 	}
 	switch {
-	case asked.Kind == "":
+	case asked.Kind == "" || codec.answerLine == nil:
 		a.refused = errRefused("not_supported")
 	case size > limit:
 		a.refused = errRefused("too_large")
@@ -68,7 +69,7 @@ func (r records) replyTo(ctx context.Context, s boxSend, limit int) (a reply, er
 		a.refused = sendError("bad_request")
 	default:
 		q := s.request()
-		a.line, err = claudeLine(asked.AnswerLine(adapter.LineID(s.Box, q.Source, q.Key), a.question, with))
+		a.line, err = codec.answerLine(asked, adapter.LineID(s.Box, q.Source, q.Key), a.question, with)
 	}
 	return a, err
 }
@@ -84,7 +85,7 @@ func (a reply) check(ctx context.Context, c *sql.Conn, k child) (reason string, 
 		return "question_gone", nil
 	}
 	var open, taken, answered bool
-	if err := c.QueryRowContext(ctx, `SELECT q.turn IS d.turn AND `+openQuestion+`,EXISTS (SELECT 1 `+claimed+`),
+	if err := c.QueryRowContext(ctx, `SELECT s.harness,q.turn IS d.turn AND `+openQuestion+`,EXISTS (SELECT 1 `+claimed+`),
 		EXISTS (SELECT 1 FROM box_events a INDEXED BY box_event_turn WHERE a.box=q.box AND a.instance=q.instance AND a.process=q.process
 			AND a.turn=q.turn AND a.question=q.question AND a.kind='answer' AND a.decision='applied')
 		FROM box_events q JOIN box_drivers d ON d.box=q.box AND d.job=?

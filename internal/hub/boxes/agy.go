@@ -40,6 +40,7 @@ func agyCodec() codec {
 		interrupt: func(w input, session, _ string) (inputLine, error) {
 			return agyLine(agy.InterruptLine(adapter.LineID(w.Box, w.Source, w.Key), session))
 		},
+		singleCancelPerTurn: true,
 		setModel: func(id, session string, use modelUse) (inputLine, error) {
 			return agyLine(agy.ModelLine(id, session, use.Model, use.Effort))
 		},
