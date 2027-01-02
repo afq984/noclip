@@ -41,10 +41,6 @@ var allowedSiblingImports = map[string][]string{
 // package imports in shared internal/hub/boxes/*.go files. No shared file needs
 // a permanent harness import; every entry belongs to a scheduled cleanup slice.
 var allowedSharedImports = map[string][]string{
-	// A2.2: discovery seam
-	"asking.go":   {boxesImportPrefix + "agy", boxesImportPrefix + "claude", boxesImportPrefix + "codex"},
-	"commands.go": {boxesImportPrefix + "codex"},
-
 	// A2.3b: history view seam
 	"agentresume.go": {boxesImportPrefix + "agy", boxesImportPrefix + "claude", boxesImportPrefix + "codex"},
 	"recall.go":      {boxesImportPrefix + "claude"},
@@ -103,10 +99,6 @@ var permanentSharedLiterals = map[string]map[permanentLiteral]int{
 // so expanding a single SQL/JSON string with another harness name or swapping
 // one harness name for another fails immediately.
 var debtSharedLiterals = map[string]map[string]int{
-	// A2.2: discovery seam
-	"asking.go":   {"agy": 2, "claude": 2, "codex": 2},
-	"commands.go": {"codex": 7},
-
 	// A2.3b: history view seam
 	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
 

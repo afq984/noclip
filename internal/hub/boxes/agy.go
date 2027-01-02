@@ -32,7 +32,8 @@ func agyCodec() codec {
 		},
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
 		payload: agy.PayloadVersion, offered: true, inheritsEffort: true, assigns: true, first: "handshake", last: "session",
-		view: &stepView, doing: agy.ActivityOf, recent: agy.Recent.At, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
+		askModels: agyAskModels(),
+		view:      &stepView, doing: agy.ActivityOf, recent: agy.Recent.At, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
@@ -54,6 +55,19 @@ func agyCodec() codec {
 			return agy.Source{Place: place, Session: session, Running: true}.LoginRefused(ctx, result)
 		},
 		// Stop closes stdin. There is no safe second cancel on this protocol.
+	}
+}
+
+func agyAskModels() *question {
+	return &question{
+		begin: func(home, folder string) (client.Command, []byte, error) {
+			cmd, err := agy.Command(home, agy.Start{Folder: folder})
+			hello, bad := agy.InitializeLine(askID(0))
+			list, worse := agy.SessionLine(askID(1), agy.Start{Folder: folder}, agy.Capabilities{})
+			return cmd, slices.Concat(hello.Bytes, list.Bytes), errors.Join(err, bad, worse)
+		},
+		answers: 2,
+		env:     "AGY_CLI_DISABLE_AUTO_UPDATE=true",
 	}
 }
 

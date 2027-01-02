@@ -40,8 +40,18 @@ type codec struct {
 	assigns          bool                                                           // the harness assigns the session
 	receipt          func(adapter.Observation) []byte                               // the harness can open a turn at a receipt
 	opens            bool                                                           // the write of a prompt opens its turn: nothing that comes says so
-	commands         func() []adapter.SlashCommand                                  // what an agent takes that has listed none; nil: nothing
-	view             *viewHooks
+	// commands returns what an agent takes that has listed none; nil: nothing.
+	commands func() []adapter.SlashCommand
+	// saveCommands stores a harness's command list update inside the event transaction;
+	// nil stores into the default agent_commands table.
+	saveCommands func(ctx context.Context, c *sql.Conn, k child, payload []byte) error
+	// commandsTable is a harness-specific table read before agent_commands by AgentCommands;
+	// empty reads agent_commands alone.
+	commandsTable string
+	// askModels describes how AskModels probes the harness for its model list;
+	// nil means the harness has no proactive model discovery probe.
+	askModels *question
+	view      *viewHooks
 	// doing is what a frame says that the agent does, for its line in the list.
 	doing func(l adapter.Live, folder string) adapter.Activity
 	// recent is the end of a session's file, or nil for Claude Code's (remembered.last).
@@ -149,6 +159,19 @@ func validHarnessKind(kind string) bool {
 	return true
 }
 
+func validSQLTable(name string) bool {
+	if len(name) == 0 || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func register(all ...codec) {
 	codecs = make(map[string]codec, len(all))
 	harnesses = make([]Harness, 0, len(all))
@@ -156,6 +179,9 @@ func register(all ...codec) {
 		kind := c.harness.Kind
 		if !validHarnessKind(kind) {
 			panic("boxes: invalid harness kind " + kind)
+		}
+		if c.commandsTable != "" && !validSQLTable(c.commandsTable) {
+			panic("boxes: invalid commands table " + c.commandsTable)
 		}
 		if _, dup := codecs[kind]; dup {
 			panic("boxes: duplicate harness registration " + kind)
@@ -169,6 +195,7 @@ func register(all ...codec) {
 	agentInput = agentInputSQL()
 	selectInput = selectInputSQL()
 	agentBinding = agentBindingSQL()
+	agentCommandsQuery = agentCommandsSQL()
 }
 
 func init() {

@@ -67,7 +67,7 @@ func newAsked(t *testing.T, kind, login string, answers map[string]string) *aske
 	if kind == "claude" {
 		id = "request_id"
 	}
-	program := fmt.Sprintf(fakeAsked, a.said, cmp.Or(questions[kind].heard[0], "none"), id)
+	program := fmt.Sprintf(fakeAsked, a.said, cmp.Or(codecs[kind].askModels.heard[0], "none"), id)
 	entry, _ := harness.Lookup(kind)
 	for path, text := range map[string]string{filepath.Join(a.home, entry.Command): program, filepath.Join(a.home, entry.LoginFiles[0]): login} {
 		check(t, os.MkdirAll(filepath.Dir(path), 0700))

@@ -29,7 +29,8 @@ func claudeCodec() codec {
 		line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
 		payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true,
 		needsSessionScan: true, legacyStartRow: true, initOnAdmission: true,
-		view: &unbound, doing: claude.ActivityOf, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
+		askModels: claudeAskModels(),
+		view:      &unbound, doing: claude.ActivityOf, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
 		first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
 			return r.initialize(ctx, k)
 		},
@@ -51,6 +52,22 @@ func claudeCodec() codec {
 		refuse: func(id string, p permission) (inputLine, error) {
 			return claudeLine(claude.RefuseLine(id, p.request, p.reason))
 		},
+	}
+}
+
+func claudeAskModels() *question {
+	return &question{
+		begin: func(home, folder string) (client.Command, []byte, error) {
+			cmd, err := claude.Command(home, claude.Start{Operation: claude.Create, Snapshot: claude.SnapshotDefault,
+				Session: askID(0), Folder: folder, Mode: claude.ModeNoAsk, StockText: " "}) // no model reads it
+			hello, bad := claude.InitializeLine(askID(0))
+			return cmd, hello.Bytes, errors.Join(err, bad)
+		},
+		answers: 1,
+		// Or it connects to the MCP servers of the user's account on claude.ai.
+		env:   "ENABLE_CLAUDEAI_MCP_SERVERS=false",
+		heard: [2]string{".claude.json", "additionalModelOptionsAnsweredAt"},
+		again: func(id string) (adapter.Line, error) { return claude.ModelLine(id, "models", "") },
 	}
 }
 

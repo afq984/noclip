@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -26,9 +25,6 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/creds"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
 const listHolds = 5 * time.Minute // for so long a harness isn't asked again for what its server told
@@ -56,42 +52,6 @@ type question struct {
 // askID is the ID of a line that asks.
 func askID(n int) string { return adapter.LineID("", "models", fmt.Sprint(n)) }
 
-var questions = map[string]question{
-	"claude": {
-		begin: func(home, folder string) (client.Command, []byte, error) {
-			cmd, err := claude.Command(home, claude.Start{Operation: claude.Create, Snapshot: claude.SnapshotDefault,
-				Session: askID(0), Folder: folder, Mode: claude.ModeNoAsk, StockText: " "}) // no model reads it
-			hello, bad := claude.InitializeLine(askID(0))
-			return cmd, hello.Bytes, errors.Join(err, bad)
-		},
-		answers: 1,
-		// Or it connects to the MCP servers of the user's account on claude.ai.
-		env:   "ENABLE_CLAUDEAI_MCP_SERVERS=false",
-		heard: [2]string{".claude.json", "additionalModelOptionsAnsweredAt"},
-		again: func(id string) (adapter.Line, error) { return claude.ModelLine(id, "models", "") },
-	},
-	"codex": {
-		begin: func(home, folder string) (client.Command, []byte, error) {
-			cmd, err := codex.Command(home, codex.Start{Folder: folder})
-			hello, bad := codex.InitializeLine(askID(0))
-			list, worse := codex.ModelsLine(askID(1))
-			return cmd, slices.Concat(hello.Bytes, []byte("{\"method\":\"initialized\"}\n"), list.Bytes), errors.Join(err, bad, worse)
-		},
-		answers: 2,
-		heard:   [2]string{".codex/models_cache.json", "models"},
-	},
-	"agy": {
-		begin: func(home, folder string) (client.Command, []byte, error) {
-			cmd, err := agy.Command(home, agy.Start{Folder: folder})
-			hello, bad := agy.InitializeLine(askID(0))
-			list, worse := agy.SessionLine(askID(1), agy.Start{Folder: folder}, agy.Capabilities{})
-			return cmd, slices.Concat(hello.Bytes, list.Bytes), errors.Join(err, bad, worse)
-		},
-		answers: 2,
-		env:     "AGY_CLI_DISABLE_AUTO_UPDATE=true",
-	},
-}
-
 // lastList is when a harness's server last told its models, and the asking that is under way.
 type lastList struct {
 	sync.Mutex
@@ -104,8 +64,8 @@ type lastList struct {
 // wanted it, and whoever wants one meanwhile has its result: on a network that never answers they
 // don't queue up.
 func (m *Manager) AskModels(home, harness string) error {
-	q, ok := questions[harness]
-	if !ok || !report(harness).Models {
+	q := codecs[harness].askModels
+	if q == nil || !report(harness).Models {
 		return ErrNoModels
 	}
 	m.mu.Lock()
@@ -125,7 +85,7 @@ func (m *Manager) AskModels(home, harness string) error {
 	}
 	if last.ask == nil {
 		last.ask = sync.OnceValue(func() error {
-			server, err := m.askNow(q, home, harness)
+			server, err := m.askNow(*q, home, harness)
 			last.Lock()
 			defer last.Unlock()
 			last.ask = nil

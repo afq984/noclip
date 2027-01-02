@@ -51,7 +51,9 @@ func codexCodec() codec {
 			_, _, reason, err := codexSkill(ctx, db, w)
 			return reason, err
 		},
-		interrupt: codexInterrupt, inner: codex.OpenTurn, commands: codexCommands,
+		interrupt: codexInterrupt, inner: codex.OpenTurn,
+		commands: codexCommands, saveCommands: saveCodexCommands, commandsTable: "codex_lists",
+		askModels: codexAskModels(),
 		stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {
 			names, told := codex.OpenTurn(p.State, turn)
 			line, err := codexInterrupt(w, session, names)
@@ -73,6 +75,70 @@ func codexCommands() []adapter.SlashCommand {
 		}
 	}
 	return out
+}
+
+func codexAskModels() *question {
+	return &question{
+		begin: func(home, folder string) (client.Command, []byte, error) {
+			cmd, err := codex.Command(home, codex.Start{Folder: folder})
+			hello, bad := codex.InitializeLine(askID(0))
+			list, worse := codex.ModelsLine(askID(1))
+			return cmd, slices.Concat(hello.Bytes, []byte("{\"method\":\"initialized\"}\n"), list.Bytes), errors.Join(err, bad, worse)
+		},
+		answers: 2,
+		heard:   [2]string{".codex/models_cache.json", "models"},
+	}
+}
+
+func saveCodexCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
+	var had string
+	if err := c.QueryRowContext(ctx, `SELECT coalesce(a.list,'[]') FROM box_starts s LEFT JOIN codex_lists a USING(box,agent)
+		WHERE s.box=? AND s.job=?`, k.Box, k.Job).Scan(&had); err != nil {
+		return err
+	}
+	var old []codex.SlashCommand
+	var now struct {
+		Commands []codex.SlashCommand `json:"commands"`
+	}
+	if err := errors.Join(json.Unmarshal([]byte(had), &old), json.Unmarshal(payload, &now)); err != nil {
+		return err
+	}
+	now.Commands = codex.KeepGone(old, now.Commands)
+	payload, _ = json.Marshal(now)
+	if err := changeOne(ctx, c, `INSERT OR REPLACE INTO codex_lists(box,agent,list)
+		SELECT box,agent,coalesce(CAST(?3 AS TEXT)->'commands','[]') FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, payload); err != nil {
+		return err
+	}
+	return settleHeld(ctx, c, k.Box, k.Job)
+}
+
+// commandBegan saves which command of the user's began a turn, if a receipt says so.
+func commandBegan(ctx context.Context, c *sql.Conn, k child, e event) error {
+	var said struct{ Command string }
+	if json.Unmarshal(e.Payload, &said); said.Command == "" || e.Turn == "" {
+		return nil
+	}
+	return changeOne(ctx, c, `INSERT OR REPLACE INTO codex_commands(box,agent,turn,line,command)
+		SELECT box,agent,?3,?4,?5 FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, e.Turn, e.Correlation, said.Command)
+}
+
+// begunBy has the turns of a Codex agent that commands of the user's began.
+func (m *Manager) begunBy(ctx context.Context, k viewKey) (map[string]codex.Begun, error) {
+	rows, err := m.store.DB.QueryContext(ctx, "SELECT turn,line,command FROM codex_commands WHERE box=? AND agent=?", k.box, k.agent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := map[string]codex.Begun{}
+	for rows.Next() {
+		var turn string
+		var b codex.Begun
+		if err := rows.Scan(&turn, &b.Line, &b.Command); err != nil {
+			return nil, err
+		}
+		all[turn] = b
+	}
+	return all, rows.Err()
 }
 
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
