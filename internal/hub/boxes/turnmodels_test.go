@@ -532,7 +532,18 @@ func TestTellModelEffort(t *testing.T) {
 			ctx := t.Context()
 			heads, err := p.holdHeads(ctx, p.b)
 			check(t, err)
-			done := attempt(func() error { _, err := p.r.tellModel(ctx, heads[0]); return err })
+			pick, err := waitingPick(ctx, p.db.DB, heads[0])
+			check(t, err)
+			h := codecs[pick.harness]
+			h.forgetsEffortOnRestart = false
+			done := attempt(func() error {
+				if tc.model == "plain" {
+					_, err := p.r.tellModel(ctx, heads[0])
+					return err
+				}
+				_, err := p.r.tellPick(ctx, heads[0], pick, h)
+				return err
+			})
 			q := receive(t, p.writes)
 			p.reply <- "written"
 			check(t, receive(t, done))

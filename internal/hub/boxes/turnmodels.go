@@ -279,6 +279,10 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 	if err != nil || p.state != "tell" {
 		return p.state == "", err
 	}
+	return r.tellPick(ctx, w, p, codecs[p.harness])
+}
+
+func (r *router) tellPick(ctx context.Context, w input, p pick, h codec) (bool, error) {
 	list, err := records{r.local.db}.offered(ctx, p.harness)
 	if err != nil {
 		return false, err
@@ -288,8 +292,13 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		switch {
 		case len(m.Efforts) == 0:
 			use.Effort = ""
+		case h.forgetsModelOnRestart == h.forgetsEffortOnRestart:
+			// A pair chosen together stays together even if a list refresh
+			// dropped that level. The harness judges the explicit choice.
+			use.Effort = cmp.Or(use.Effort, m.Usual)
 		case !slices.Contains(m.Efforts, use.Effort):
-			// A retained setting may not be offered by the restored model.
+			// Only mixed persistence can combine a retained setting with
+			// a restored model that doesn't offer it.
 			use.Effort = m.Usual
 			if !slices.Contains(m.Efforts, use.Effort) {
 				use.Effort = m.Efforts[0]
@@ -297,7 +306,7 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		}
 	}
 	q := ofHub("model")
-	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
+	line, err := h.setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
 	if err != nil {
 		return false, err
 	}
