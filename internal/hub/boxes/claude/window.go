@@ -56,8 +56,8 @@ var ErrNoFile = adapter.ErrNoFile
 // shorter.
 var ErrOtherFile = adapter.ErrOtherFile
 
-// Next returns the window as the file is now. read runs RangeCommand and
-// ParseRange. The window starts at w's last message, or usualWindow before the
+// Next returns the window as the file is now. read is ReadRange of its
+// session. The window starts at w's last message, or usualWindow before the
 // end of w's last whole row if that is earlier, so no row is missed between
 // the two. If that is more than one read takes, or the file got shorter, it is
 // the last usualWindow bytes, and the last RowBound bytes if those show

@@ -8,20 +8,15 @@ package boxes
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
-	rows "github.com/afq984/noclip/internal/transcript/claude"
-	"github.com/afq984/noclip/internal/transcript/jsonl"
 )
 
 const (
@@ -120,14 +115,8 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 // lastOf reads the end of a's session. It waits for its turn among the reads of
 // open conversations, and gives it up when it is slow, as they do.
 func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activity, at time.Time, calls map[string]time.Time, err error) {
-	var r *router
-	if a.Box != launch.HostID {
-		m.mu.Lock()
-		r = m.routers[a.Box]
-		m.mu.Unlock()
-		if r == nil || !m.open(a.Box) {
-			return what, at, nil, ErrAway
-		}
+	if a.Box != launch.HostID && m.opened(a.Box) == nil {
+		return what, at, nil, ErrAway
 	}
 	if err := m.convs.turn.take(ctx, false); err != nil {
 		return what, at, nil, err
@@ -137,7 +126,7 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activi
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		what, at, calls, err = a.last(ctx, r, m.place(a.Box, a.home))
+		what, at, calls, err = a.last(ctx, m.place(a.Box, a.home))
 	}()
 	select {
 	case <-read:
@@ -149,8 +138,8 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activi
 	return what, at, calls, err
 }
 
-// last reads the file at place, in r if the agent is a box's.
-func (a remembered) last(ctx context.Context, r *router, place ops.Place) (adapter.Activity, time.Time, map[string]time.Time, error) {
+// last reads the file at place.
+func (a remembered) last(ctx context.Context, place ops.Place) (adapter.Activity, time.Time, map[string]time.Time, error) {
 	if recent := codecs[a.harness].recent; recent != nil {
 		entries, err := recent(ctx, place, a.session)
 		var events []transcript.Event
@@ -161,42 +150,9 @@ func (a remembered) last(ctx context.Context, r *router, place ops.Place) (adapt
 		return what, at, calls, viewError(err)
 	}
 	return claude.Last(ctx, a.folder, func(off, n int64) (adapter.Range, error) {
-		if r == nil {
-			return fileRange(a.home, a.session, off, n)
-		}
-		out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
-			return claude.RangeCommand(home, a.session, off, n)
-		})
-		if err != nil {
-			return adapter.Range{}, err
-		}
-		return claude.ParseRange(out, off, n)
+		return claude.ReadRange(ctx, place, a.session, off, n)
 	})
 }
 
 // pastMilli is at in ms, as far as that is a time and not after now.
 func pastMilli(at time.Time) int64 { return max(0, min(at.UnixMilli(), time.Now().UnixMilli())) }
-
-// fileRange is RangeCommand for a session of this computer's.
-func fileRange(home, session string, off, n int64) (adapter.Range, error) {
-	path, err := rows.Find(home, session)
-	if errors.Is(err, os.ErrNotExist) {
-		return adapter.Range{}, nil
-	} else if err != nil {
-		return adapter.Range{}, err
-	}
-	f, err := jsonl.OpenRegular(path)
-	if err != nil {
-		return adapter.Range{}, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return adapter.Range{}, err
-	}
-	data := make([]byte, max(0, min(n, info.Size()-off)))
-	if _, err := f.ReadAt(data, off); err != nil && err != io.EOF {
-		return adapter.Range{}, err
-	}
-	return adapter.Range{ID: path, Size: info.Size(), Data: data}, nil
-}

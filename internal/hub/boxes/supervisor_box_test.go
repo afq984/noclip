@@ -58,6 +58,7 @@ func newFleet(t *testing.T, n int) *fleet {
 	delete(u.m.wakes, u.id)
 	f := &fleet{fixture: u.fixture, m: u.m, s: u.s, ids: []string{u.id}, units: map[string]*exec.Cmd{}, last: map[string]hub.Box{},
 		program: testbin.RequireBinary(t, "NOCLIP_BOX_BIN"), state: t.TempDir()}
+	opsAre(t, testbin.RequireBinary(t, "NOCLIP_OPS_BIN"))
 	f.m.OnChange(f.tell)
 	f.onAgents()
 	check(t, os.MkdirAll(filepath.Join(f.s.Home, ".codex"), 0700))

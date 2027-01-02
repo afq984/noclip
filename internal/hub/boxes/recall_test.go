@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -73,91 +72,46 @@ func TestRecall(t *testing.T) {
 	}
 }
 
-// stopProcess stops pid and says whether it's stopped. A process that is
-// ending takes the signal without an error, and ends all the same.
-func stopProcess(pid int) bool {
-	if syscall.Kill(pid, syscall.SIGSTOP) != nil {
-		return false
-	}
-	for {
-		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		// The state comes after the name, which is in brackets.
-		_, rest, _ := bytes.Cut(b, []byte(") "))
-		switch {
-		case err != nil || len(rest) == 0 || rest[0] == 'Z' || rest[0] == 'X':
-			return false
-		case rest[0] == 'T':
-			return true
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-func TestStopProcessEnded(t *testing.T) {
-	cmd := exec.Command("/bin/true")
-	check(t, cmd.Start())
-	defer cmd.Wait()
-	// Not waited for: it stays a zombie, which takes a signal.
-	until(t, "the end", func() bool {
-		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", cmd.Process.Pid))
-		return bytes.Contains(b, []byte(") Z "))
-	})
-	if stopProcess(cmd.Process.Pid) {
-		t.Fatal("an ended process counts as stopped")
-	}
-}
-
-// Anything in a box can stop the helper that reads there. That holds up no open
+// Anything in a box can stop the program that reads there. That holds up no open
 // conversation, and the agent is read again.
 func TestRecallHungBox(t *testing.T) {
 	f := newTalkers(t)
-	boxed := f.owner(t, f.made, "boxed")
+	f.owner(t, f.made, "boxed")
 	host := f.owner(t, launch.HostID, "host")
-	var session string // the box's in the end, which its helper is told
-	for _, a := range []StartedAgent{host, boxed} {
-		check(t, f.db.DB.QueryRow("SELECT session FROM box_drivers WHERE agent=?", a.Agent).Scan(&session))
+	sessions, err := f.db.DB.Query("SELECT session FROM box_drivers")
+	check(t, err)
+	defer sessions.Close()
+	for sessions.Next() {
+		var session string
+		check(t, sessions.Scan(&session))
 		file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
-		// Folders for the helper to look through, or it has mostly ended before
-		// it can be stopped.
-		for i := range 3000 {
-			check(t, os.MkdirAll(filepath.Join(filepath.Dir(filepath.Dir(file)), strconv.Itoa(i)), 0700))
-		}
 		check(t, os.MkdirAll(filepath.Dir(file), 0700))
 		check(t, os.WriteFile(file, []byte(`{"type":"user","timestamp":"2026-12-20T09:00:00Z","message":{"role":"user","content":"go"},"promptSource":"typed"}`+"\n"), 0600))
 	}
+	check(t, sessions.Err())
+	// The first one in the box is stopped.
+	said := filepath.Join(t.TempDir(), "pid")
+	script := filepath.Join(t.TempDir(), "ops")
+	check(t, os.WriteFile(script, fmt.Appendf(nil, "#!/bin/sh\nif ! [ -e %[1]s ]; then echo $$ >%[1]s.new; /bin/mv %[1]s.new %[1]s; kill -STOP $$; fi\nexec %[2]s\n",
+		said, opsProgram), 0700))
+	opsAre(t, script)
 	var told sync.Map
 	ended := make(chan struct{})
-	stopped := make(chan int)
-	go func() {
-		for {
-			all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-			for _, p := range all {
-				b, _ := os.ReadFile(p)
-				if bytes.HasPrefix(b, []byte("/bin/bash\x00-c")) && bytes.Contains(b, []byte("noclip-range\x00")) && bytes.Contains(b, []byte(session)) {
-					pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(p)))
-					if stopProcess(pid) {
-						stopped <- pid
-						return
-					}
-				}
-			}
-			select {
-			case <-ended:
-				return
-			case <-time.After(time.Millisecond):
-			}
-		}
-	}()
 	go func() {
 		f.m.recall(func(a AgentRun, _ adapter.Activity, _ int64, _ map[string]int64) { told.Store(a.Box, true) })
 		close(ended)
 	}()
 	var pid int
-	select {
-	case pid = <-stopped:
-	case <-ended:
-		t.Fatal("the helper ended before it could be stopped")
-	}
+	until(t, "the program to stop", func() bool {
+		b, err := os.ReadFile(said)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+		check(t, err)
+		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		return bytes.Contains(stat, []byte(") T "))
+	})
 	r, err := f.m.Converse(launch.HostID, host.Agent)
 	check(t, err)
 	defer r.Close()
@@ -166,7 +120,12 @@ func TestRecallHungBox(t *testing.T) {
 	if took := time.Since(begun); took > slowRead+10*time.Second {
 		t.Error("held up for ", took)
 	}
-	check(t, syscall.Kill(pid, syscall.SIGKILL))
+	if _, ok := told.Load(f.made); ok {
+		t.Error("the box's agent was read by a stopped program")
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH { // the hub may have given it up
+		t.Error(err)
+	}
 	<-ended
 	if _, ok := told.Load(f.made); !ok {
 		t.Error("the box's agent wasn't read again")

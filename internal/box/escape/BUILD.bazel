@@ -29,6 +29,7 @@ go_test(
         "//internal/box/launch",
         "//internal/box/wire",
         "//internal/hub/boxes",
+        "//internal/hub/boxes/claude",
         "//internal/hub/boxes/codex",
         "//internal/hub/boxes/folder",
         "//internal/hub/boxes/ops",

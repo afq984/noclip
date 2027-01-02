@@ -279,9 +279,9 @@ func isolateView(t *testing.T, name, bin string) {
 		"--unshare-ipc", "--unshare-uts", "--new-session", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
 		"--symlink", "usr/sbin", "/sbin", "--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--proc", "/proc",
 		"--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/etc", "--dir", "/run", "--dir", "/home",
-		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", exe, "/opt/probe",
+		"--ro-bind", bin, "/opt/claude", "--ro-bind", program, "/opt/noclip-box", "--ro-bind", testbin.RequireBinary(t, "NOCLIP_OPS_BIN"), "/opt/noclip-ops", "--ro-bind", exe, "/opt/probe",
 		"--chdir", "/tmp", "/opt/probe", "-test.run=^"+name+"$", "-test.v", "-test.timeout=90s")
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", insideViews + "=1"}
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "NOCLIP_BOX_BIN=/opt/noclip-box", "NOCLIP_OPS_BIN=/opt/noclip-ops", insideViews + "=1"}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+name+" ")) {

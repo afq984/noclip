@@ -13,6 +13,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
@@ -146,6 +147,78 @@ func TestOpsInBox(t *testing.T) {
 		if got := read(); len(got) == 0 { // so that a read would have been seen
 			t.Errorf("%s, of the host: no file was read", name)
 		}
+	}
+}
+
+// A session's file is read in the box, also where Host has one of the same session, and also through
+// a link that names one of Host's. Nothing else than a session's file can be asked for.
+func TestClaudeRangeInBox(t *testing.T) {
+	requireBwrap(t)
+	h := newHost(t)
+	program, err := os.ReadFile(filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), os.Getenv("NOCLIP_OPS_BIN")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := h.data + "/boxes/" + boxID + "/home"
+	b := h.startReal(t, boxID, nil).client(t, "")
+	write(t, h.programs+"/noclip-ops", string(program), 0700)
+	box := ops.Box(h.home, func(ctx context.Context, request []byte, most int32) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return b.Attach(ctx, client.Command{Args: []string{launch.ProgramsDir + "/noclip-ops"}, Dir: "/", Env: []string{}}, request, most)
+	})
+	const both, hosts = "10000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"
+	const linked, within = "30000000-0000-4000-8000-000000000003", "40000000-0000-4000-8000-000000000004"
+	const projects = "/.claude/projects/"
+	write(t, h.home+projects+"-w/"+both+".jsonl", "host's", 0600)
+	write(t, h.home+projects+"-w/"+hosts+".jsonl", "host's", 0600)
+	write(t, h.home+"/secret/key.jsonl", "host's", 0600)
+	write(t, inside+projects+"-w/"+both+".jsonl", "box's", 0600)
+	write(t, inside+"/elsewhere/"+within+".jsonl", "box's too", 0600)
+	link := func(to, at string) {
+		t.Helper()
+		if err := os.Symlink(to, inside+projects+at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("../../../secret/key.jsonl", "-w/"+linked+".jsonl")
+	link(h.home+"/elsewhere", "-linked")
+	read := watchReads(t, h.home, h.data)
+	ask := func(session string, off, n int64) (string, error) {
+		t.Helper()
+		r, err := claude.ReadRange(t.Context(), box, session, off, n)
+		if seen := read(); len(seen) != 0 {
+			t.Errorf("%q: the host's %q were read", session, seen)
+		}
+		return string(r.Data), err
+	}
+	for session, want := range map[string]string{both: "box's", within: "box's too", hosts: ""} {
+		if got, err := ask(session, 0, 100); got != want || err != nil {
+			t.Errorf("%s: %q, %v, want %q", session, got, err, want)
+		}
+	}
+	if got, err := ask(both, 2, 2); got != "x'" || err != nil {
+		t.Errorf("a part: %q, %v", got, err)
+	}
+	if got, err := ask(linked, 0, 100); got != "" || err == nil { // it names nothing there
+		t.Errorf("a link to the host's: %q, %v", got, err)
+	}
+	for _, session := range []string{"../" + both, "../../../secret/key", h.home + "/secret/key", "", "*"} {
+		if got, err := ask(session, 0, 100); got != "" || !errors.Is(err, claude.ErrStart) {
+			t.Errorf("%q: %q, %v", session, got, err)
+		}
+	}
+	for _, q := range [][2]int64{{-1, 1}, {0, 0}, {0, -1}, {0, claude.RangeBound + 1}} {
+		if got, err := ask(both, q[0], q[1]); got != "" || !errors.Is(err, claude.ErrStart) {
+			t.Errorf("%v: %q, %v", q, got, err)
+		}
+	}
+	link("gone", "-nowhere") // with that, one that isn't found may be there
+	if got, err := ask(hosts, 0, 100); got != "" || err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a folder that can't be looked at: %q, %v", got, err)
+	}
+	if r, err := claude.ReadRange(t.Context(), ops.Host(h.home), hosts, 0, 100); err != nil || string(r.Data) != "host's" || len(read()) == 0 {
+		t.Errorf("on the host: %q, %v", r.Data, err) // or its reads weren't seen
 	}
 }
 

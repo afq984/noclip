@@ -259,7 +259,7 @@ func (r *router) finishHelper(ctx context.Context, k child, recovery bool, box *
 	db := r.local.db.DB
 	const target = ` WHERE box=?1 AND instance=?2 AND process=?3`
 	var state string
-	var scanOrRead bool
+	var scanOrRead bool // "transcript" is an older hub's read of a session's file
 	err = db.QueryRowContext(ctx, `UPDATE box_processes SET input_state=CASE WHEN input_state='open' THEN 'closing' ELSE input_state END`+target+`
 		AND EXISTS (SELECT 1`+processBinding+` AND s.agent IS NULL AND s.kind<>'agent')
 		RETURNING forget_state,(SELECT source='hub' AND harness='claude' AND kind IN ('registry','transcript')

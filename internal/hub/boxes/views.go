@@ -19,6 +19,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -948,11 +949,9 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 
 // readSession reads a session's file in its box, if that's open.
 func (m *Manager) readSession(ctx context.Context, box, session string, off, n int64) (adapter.Range, error) {
-	m.mu.Lock()
-	r := m.routers[box]
-	m.mu.Unlock()
-	if r == nil || !m.open(box) {
+	r := m.opened(box)
+	if r == nil {
 		return adapter.Range{}, ErrAway
 	}
-	return readTranscript(ctx, r, session, off, n)
+	return claude.ReadRange(ctx, r.place(), session, off, n)
 }

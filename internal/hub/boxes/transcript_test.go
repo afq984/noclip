@@ -1,60 +1,46 @@
 package boxes
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 const fileSecret = "private-file-sentinel"
 
-// transcriptPeer is a box whose helpers run for real on a home here. rows
-// are from a session file the pinned CLI wrote.
-type transcriptPeer struct {
-	*outputPeer
-	h      *helperBox
-	rows   []string
-	file   string
-	change func(*helperRun) // what goes wrong with the next helper
+// transcripts is an open box with a session's file in its home. rows are from a file the pinned CLI
+// wrote.
+type transcripts struct {
+	*fleet
+	r    *router
+	rows []string
+	file string
 }
 
-func newTranscriptPeer(t *testing.T) *transcriptPeer {
+func newTranscripts(t *testing.T) *transcripts {
 	t.Helper()
-	p := &transcriptPeer{outputPeer: newOutputPeer(t)}
-	p.enableClaude(t)
+	p := &transcripts{fleet: newFleet(t, 1)}
+	check(t, p.m.SetRunning(t.Context(), p.ids[0], p.s, true))
+	p.r = p.opened(t, p.ids[0])
 	recorded, err := os.ReadFile("../../transcript/testdata/recorded/claude/stream-json.jsonl")
 	check(t, err)
 	p.rows = strings.SplitAfter(strings.ReplaceAll(string(recorded), `{"parentUuid"`, `{"note":"`+fileSecret+`","parentUuid"`), "\n")[5:9]
-	home := t.TempDir()
-	check(t, os.MkdirAll(home+"/.claude/projects/-w", 0700))
-	p.file = home + "/.claude/projects/-w/" + firstLine + ".jsonl"
-	agent := &helperRun{agent: true, first: map[string]int64{}}
-	p.h = &helperBox{runs: map[int]*helperRun{p.k.Process: agent}, script: func(cmd client.Command) *helperRun {
-		if cmd.Args[3] != "noclip-range" || cmd.Args[4] != p.b.Home || cmd.Args[5] != firstLine {
-			t.Errorf("helper %q", cmd.Args[3:])
-		}
-		run := exec.Command(cmd.Args[0], slices.Concat(cmd.Args[1:4], []string{home}, cmd.Args[5:])...)
-		run.Env, run.Dir = cmd.Env, cmd.Dir
-		out, err := run.Output()
-		check(t, err)
-		r := &helperRun{out: out, err: []byte(fileSecret), pieces: []int{40, 1}, exit: new(0)}
-		if p.change != nil {
-			p.change(r)
-		}
-		return r
-	}}
-	p.h.serve(t, p.l, p.b.Instance)
+	p.file = filepath.Join(p.s.Home, ".claude/projects/-w", firstLine+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(p.file), 0700))
 	return p
 }
 
-func (p *transcriptPeer) write(t *testing.T, data ...string) {
+func (p *transcripts) write(t *testing.T, data ...string) {
 	t.Helper()
 	check(t, os.WriteFile(p.file, []byte(strings.Join(data, "")), 0600))
 }
@@ -76,10 +62,10 @@ func viewTexts(v *claude.View) (out []string) {
 }
 
 func refreshView(ctx context.Context, r *router, session string, v *claude.View) (waiting, unfinished bool, err error) {
-	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) { return readTranscript(ctx, r, session, off, n) })
+	return v.Refresh(ctx, func(off, n int64) (claude.Range, error) { return claude.ReadRange(ctx, r.place(), session, off, n) })
 }
 
-func (p *transcriptPeer) read(t *testing.T, v *claude.View, unfinished bool, want ...string) {
+func (p *transcripts) read(t *testing.T, v *claude.View, unfinished bool, want ...string) {
 	t.Helper()
 	waiting, more, err := refreshView(t.Context(), p.r, firstLine, v)
 	check(t, err)
@@ -88,11 +74,10 @@ func (p *transcriptPeer) read(t *testing.T, v *claude.View, unfinished bool, wan
 	}
 }
 
-// A view follows the file as it's written, over a restart of the hub, in
-// a file longer than the window, and when it's emptied. It leaves nothing of
-// the file in the store.
+// A view follows the file as it's written, in a file longer than the window, and when it's emptied.
+// It leaves nothing of the file in the store, and no start.
 func TestRefreshView(t *testing.T) {
-	p, v := newTranscriptPeer(t), claude.NewView()
+	p, v := newTranscripts(t), claude.NewView()
 	if _, _, err := refreshView(t.Context(), p.r, firstLine, v); !errors.Is(err, claude.ErrNoFile) {
 		t.Fatalf("no file yet: %v", err)
 	}
@@ -101,8 +86,6 @@ func TestRefreshView(t *testing.T) {
 	p.write(t, p.rows[0], p.rows[1])
 	p.read(t, v, false, slowRow, slowText)
 
-	p.restart(t)
-	admit(p.r)
 	silent := `{"type":"api-request-blob","pad":"` + strings.Repeat("x", 3<<19) + `"}` + "\n"
 	p.write(t, p.rows[0], silent, p.rows[1], p.rows[2])
 	v = claude.NewView()
@@ -111,15 +94,32 @@ func TestRefreshView(t *testing.T) {
 	p.read(t, v, false, slowText, mergedRow, okMerge)
 	p.write(t)
 	p.read(t, v, false)
-	p.helperForgotten(t, p.b, p.h)
+	var starts int
+	check(t, p.db.DB.QueryRow("SELECT count(*) FROM box_starts").Scan(&starts))
+	if starts != 0 {
+		t.Errorf("%d starts", starts)
+	}
 	noSecret(t, p.fixture, []byte(fileSecret))
 }
 
-// A helper that fails, or reports what can't be used, changes nothing, and
-// its error holds nothing of the file. The next read catches up.
+// The longest range comes whole from a box, in the time and the bytes that it has.
+func TestLongestRange(t *testing.T) {
+	p := newTranscripts(t)
+	data := bytes.Repeat([]byte("\x00\"\\\n,[{:"), (claude.RangeBound+100)/8)
+	check(t, os.WriteFile(p.file, data, 0600))
+	begun := time.Now()
+	r, err := claude.ReadRange(t.Context(), p.r.place(), firstLine, 50, claude.RangeBound)
+	if err != nil || r.Size != int64(len(data)) || !bytes.Equal(r.Data, data[50:50+claude.RangeBound]) {
+		t.Fatalf("%d bytes of %d, %v", len(r.Data), r.Size, err)
+	}
+	t.Log(time.Since(begun))
+}
+
+// A read that fails, or an answer that can't be used, changes nothing, and its error holds nothing of
+// the file. The next read catches up.
 func TestRefreshViewFailure(t *testing.T) {
-	p := newTranscriptPeer(t)
-	p.write(t, p.rows[0])
+	p := newTranscripts(t)
+	program := opsProgram
 	// each failure gets a view of its own, which has read the first row
 	view := func() *claude.View {
 		p.write(t, p.rows[0])
@@ -129,52 +129,39 @@ func TestRefreshViewFailure(t *testing.T) {
 		return v
 	}
 	for name, c := range map[string]struct {
-		change func(*helperRun)
+		script string
 		want   error
 	}{
-		"a status":     {func(r *helperRun) { r.exit = new(1) }, errHelperFailed},
-		"no output":    {func(r *helperRun) { r.out = nil }, claude.ErrRange},
-		"a cut body":   {func(r *helperRun) { r.out = r.out[:200] }, claude.ErrRange},
-		"a byte short": {func(r *helperRun) { r.out = slices.Delete(r.out, 100, 101) }, claude.ErrRange},
-		"a byte more":  {func(r *helperRun) { r.out = slices.Insert(r.out, 100, 'x') }, claude.ErrRange},
+		"a status":      {"exit 1", ops.ErrAnswer},
+		"a cut answer":  {program + " | head -c 200", ops.ErrAnswer},
+		"a byte more":   {program + "; echo x", ops.ErrAnswer},
+		"another range": {"read -r asked; printf '%s\\n' \"$asked\" | sed 's/\"N\":[0-9]*/\"N\":9/' | " + program, claude.ErrRange},
+		"too much":      {"head -c 50000000 /dev/zero", client.ErrProtocol},
+		"no end":        {"exec sleep 60", context.DeadlineExceeded},
 	} {
 		v := view()
-		p.change = c.change
+		script := filepath.Join(t.TempDir(), "ops")
+		check(t, os.WriteFile(script, []byte("#!/bin/sh\n"+c.script+"\n"), 0700))
+		limit := opsTimeout
+		opsProgram = script
+		if c.want == context.DeadlineExceeded {
+			opsTimeout = 200 * time.Millisecond
+		}
 		_, _, err := refreshView(t.Context(), p.r, firstLine, v)
+		opsProgram, opsTimeout = program, limit
 		if !errors.Is(err, c.want) || strings.Contains(err.Error(), fileSecret) || !slices.Equal(viewTexts(v), []string{slowRow}) {
 			t.Fatalf("%s: %q %v, want %v", name, viewTexts(v), err, c.want)
 		}
-		p.change = nil
 		p.read(t, v, false, slowRow, slowText)
 	}
 	v := view()
-	late := &lateCancel{t.Context(), p.h, len(p.h.runs)}
-	if _, _, err := refreshView(late, p.r, firstLine, v); !errors.Is(err, context.Canceled) || !slices.Equal(viewTexts(v), []string{slowRow}) {
-		t.Fatalf("cancelled after the read: %q %v", viewTexts(v), err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := refreshView(ctx, p.r, firstLine, v); !errors.Is(err, context.Canceled) || !slices.Equal(viewTexts(v), []string{slowRow}) {
+		t.Fatalf("cancelled: %q %v", viewTexts(v), err)
 	}
-	p.change = func(r *helperRun) { r.out = make([]byte, 1<<20+claude.RangeFrame+1) }
-	if _, _, err := refreshView(t.Context(), p.r, firstLine, claude.NewView()); !errors.Is(err, errHelperFailed) {
-		t.Fatalf("more than the range asked for: %v", err)
-	}
-	starts := len(p.h.runs)
-	if _, _, err := refreshView(t.Context(), p.r, "../"+firstLine, v); !errors.Is(err, claude.ErrStart) || len(p.h.runs) != starts {
+	if _, _, err := refreshView(t.Context(), p.r, "../"+firstLine, v); !errors.Is(err, claude.ErrStart) {
 		t.Fatalf("a session that isn't a UUID: %v", err)
 	}
 	noSecret(t, p.fixture, []byte(fileSecret))
-}
-
-// lateCancel is a context that ends once a helper after the first n is done.
-type lateCancel struct {
-	context.Context
-	h *helperBox
-	n int
-}
-
-func (c *lateCancel) Err() error {
-	c.h.mu.Lock()
-	defer c.h.mu.Unlock()
-	if last := c.h.runs[4+len(c.h.runs)]; len(c.h.runs) > c.n && last != nil && last.forgotten {
-		return context.Canceled
-	}
-	return nil
 }
