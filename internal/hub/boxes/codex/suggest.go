@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -57,8 +58,11 @@ var WithoutSuggest = ops.Func[Suggest, Suggest]{Name: "codex.withoutSuggest",
 		// Not app-server with --help, which takes any name.
 		cmd := exec.CommandContext(ctx, command, "--disable", suggest, "features", "list")
 		cmd.Dir, cmd.Env = dir, []string{"HOME=" + dir, "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		// It stays in the group of noclip-ops, which a box ends as one, and goes with what asked it.
+		// Linux takes that to be the thread that started it.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 		err = cmd.Run()
 		if ctx.Err() != nil {
 			return Suggest{}, fmt.Errorf("codex: no list of its features: %w", ctx.Err())

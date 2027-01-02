@@ -202,9 +202,25 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 	})
 }
 
+const (
+	suggestWait = 6 * time.Second // for Codex's answer, its wait for a turn in a box included
+	suggestRoom = 3 * time.Second // a start with less time left doesn't ask
+)
+
 // withoutSuggest says whether a Codex agent starts with its suggestions off. Codex ends at once if it's
-// told to turn off what it doesn't know, so one that can't be asked starts as it always did.
+// told to turn off what it doesn't know, so one that can't be asked starts as it always did. Asking
+// takes at most half of the time that the start has left.
 func (r *router) withoutSuggest(ctx context.Context, at ops.Place) bool {
+	wait := suggestWait
+	if end, ok := ctx.Deadline(); ok {
+		left := time.Until(end)
+		if left < suggestRoom {
+			return false
+		}
+		wait = min(wait, left/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	last, _ := r.probed.Load(codex.WithoutSuggest.Name)
 	had, _ := last.(codex.Suggest)
 	now, err := codex.WithoutSuggest.At(ctx, at, had)

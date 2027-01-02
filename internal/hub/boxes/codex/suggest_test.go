@@ -94,7 +94,7 @@ func TestWithoutSuggestUntold(t *testing.T) {
 		}
 	}
 	fails("no Codex")
-	put("sleep 60 & sleep 60")
+	put("exec sleep 60")
 	fails("one that doesn't answer")
 	put("kill -9 $$")
 	fails("one that is killed")
