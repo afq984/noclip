@@ -1,4 +1,4 @@
-load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_run_binary", "js_test")
 load("//tools/web:defs.bzl", "web_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -34,4 +34,12 @@ js_run_binary(
 web_test(
     name = "unit_test",
     mode = "lit-unit",
+)
+
+js_test(
+    name = "dist_test",
+    size = "small",
+    args = ["$(rootpath :dist)"],
+    data = [":dist"],
+    entry_point = "check-dist.mjs",
 )

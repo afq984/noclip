@@ -23,6 +23,8 @@ const options = {
   format: "esm",
   target: "es2023",
   metafile: true,
+  // Keep Bazel output-base paths out of both [hash] and meta.json.
+  preserveSymlinks: true,
   loader: { ".css": "css", ".woff2": "file" },
 };
 // The simulated hub, which only `?mock=1` loads. It is built apart: esbuild's splitting would

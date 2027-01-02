@@ -38,6 +38,13 @@ npm.npm_translate_lock(
     data = ["//web:pnpm-workspace.yaml"],
     npmrc = "//web:.npmrc",
     pnpm_lock = "//web:pnpm-lock.yaml",
+    # esbuild preserves symlinks for stable input paths, so Lit resolves its
+    # runtime imports from web/node_modules instead of the pnpm store.
+    public_hoist_packages = {
+        "@lit/reactive-element": ["web"],
+        "lit-element": ["web"],
+        "lit-html": ["web"],
+    },
     run_lifecycle_hooks = False,
 )
 use_repo(npm, "npm")
