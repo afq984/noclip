@@ -60,12 +60,18 @@ func (t turnModel) save(ctx context.Context, c *sql.Conn, box, agent string, for
 // sessionUses saves what the harness said that the agent uses, in its answer to a start or a
 // Resume. What it says at a Resume and wasn't in use before is either what the user picked, which it
 // had taken although the hub never heard so, or was set elsewhere since, as in a terminal. Then
-// that is newer than a pick that waits. A harness that forgets with each process (setModel) is to
-// be told what the user picked last.
+// that is newer than a pick that waits. Only settings lost on restart need to be restored.
 func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payload []byte) error {
+	return codecs[harness].resumeModels(ctx, c, k, payload)
+}
+
+func (h codec) forgetsSettings() bool {
+	return h.forgetsModelOnRestart || h.forgetsEffortOnRestart
+}
+
+func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
 	var said modelUse
-	forgets := codecs[harness].setModel != nil
-	if json.Unmarshal(payload, &said); said.Model == "" && !forgets {
+	if json.Unmarshal(payload, &said); said.Model == "" && !h.forgetsModelOnRestart {
 		return nil
 	}
 	var agent, level string
@@ -79,28 +85,13 @@ func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payl
 	if err != nil {
 		return err
 	}
-	if forgets && t.next == nil {
-		var last modelUse
-		if last.Model, err = chosen(ctx, c, k.Box, agent, "model"); err != nil {
-			return err
-		}
-		if last.Effort, err = chosen(ctx, c, k.Box, agent, "effort"); err != nil {
-			return err
-		}
-		if last.Model != "" {
-			t.next = &last
-		}
-	}
 	had := t.next != nil && *t.next == said
 	switch {
-	case forgets:
-		if had {
-			t.next = nil
-			if err := tookBoth(ctx, c, k, request, said); err != nil {
-				return err
-			}
-		}
+	case h.forgetsSettings():
 		t.level = cmp.Or(t.level, level)
+		if err := h.restoreSettings(ctx, c, k, agent, request, &t, said); err != nil {
+			return err
+		}
 	case !found:
 		t.level = level
 	case t.now == said, t.now.Model == "" && !had: // nothing newer, as far as anyone can tell
@@ -115,6 +106,52 @@ func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payl
 	}
 	t.now = said
 	return t.save(ctx, c, k.Box, agent, true)
+}
+
+// restoreSettings keeps an outstanding pick ahead of the last accepted choice.
+// A change to a persistent setting supersedes that part of the pick alone.
+func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent string, request int64, t *turnModel, said modelUse) error {
+	if t.next == nil {
+		last := said
+		var err error
+		if h.forgetsModelOnRestart {
+			if last.Model, err = chosen(ctx, c, k.Box, agent, "model"); err != nil {
+				return err
+			}
+		}
+		if h.forgetsEffortOnRestart {
+			if last.Effort, err = chosen(ctx, c, k.Box, agent, "effort"); err != nil {
+				return err
+			}
+		}
+		if last.Model != "" && (h.forgetsModelOnRestart || last.Effort != "") {
+			t.next = &last
+		}
+	}
+	modelChanged := !h.forgetsModelOnRestart && t.now.Model != "" && t.now.Model != said.Model
+	effortChanged := !h.forgetsEffortOnRestart && t.now.Model != "" && t.now.Effort != said.Effort
+	if effortChanged {
+		t.level = said.Effort
+	}
+	if t.next != nil {
+		if modelChanged {
+			t.next.Model = said.Model
+		}
+		if effortChanged {
+			t.next.Effort = said.Effort
+		}
+		if *t.next == said {
+			t.next = nil
+			return tookBoth(ctx, c, k, request, said)
+		}
+	}
+	if modelChanged {
+		return taken(ctx, c, k, "model", request, said.Model)
+	}
+	if effortChanged {
+		return taken(ctx, c, k, "effort", request, said.Effort)
+	}
+	return nil
 }
 
 // tookBoth saves a model and its effort as the user's choice, together: an agent that this one
@@ -340,7 +377,7 @@ func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string
 		case inUse && t.named != nil: // what a message on its way named may be in use by now
 		case inUse:
 			t.next = nil
-			if codecs[harness].setModel != nil {
+			if codecs[harness].forgetsSettings() {
 				err = chooseUsed(ctx, c, q.Box, q.Agent, to)
 			}
 		case !ok, (levels || q.Effort != "") && !slices.Contains(m.Efforts, to.Effort):

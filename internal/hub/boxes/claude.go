@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,6 +44,10 @@ func claudeCodec() codec {
 		},
 		dispatch: func(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
 			return g.mayDispatch(ctx, c, *w, turn)
+		},
+		namedModel: namedModel, clears: claude.Clears,
+		modelLine: func(id, kind, to string) (inputLine, error) {
+			return claudeLine(claude.ModelLine(id, kind, to))
 		},
 		readAsked: claude.ReadAsked,
 		answerLine: func(a adapter.Asked, id, request string, with adapter.Answer) (inputLine, error) {
@@ -335,4 +340,14 @@ func stockText(s *start) string {
 		read = "Read it, then "
 	}
 	return stock + " To show the user a picture, " + read + "write ![what it shows](path)." + s.mounts
+}
+
+var modelMessage = regexp.MustCompile(`^/model\s+(\S+)\s*$`)
+
+// namedModel is the model that a message chooses, if it takes effect, or "".
+func namedModel(text string) string {
+	if m := modelMessage.FindStringSubmatch(text); m != nil && claude.Word(m[1]) {
+		return m[1]
+	}
+	return ""
 }

@@ -1,7 +1,7 @@
 package boxes
 
 // Which models an agent's harness offers, and which one and which effort the
-// agent uses. Claude Code says all of it: noclip has no list of its own.
+// agent uses. The harness supplies the list.
 
 import (
 	"cmp"
@@ -16,7 +16,6 @@ import (
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -43,7 +42,7 @@ func Choices(list []adapter.Model) []hub.ModelChoice {
 // ErrNoModels means that the agent's harness doesn't tell its models.
 var ErrNoModels = errors.New("the harness doesn't tell its models")
 
-// answerWait is how long a request of the app's waits for Claude Code's answers.
+// answerWait is how long a request of the app's waits for the harness's answers.
 // It gives them at once, also at work, unless it doesn't read its input.
 const answerWait = 5 * time.Second
 
@@ -55,7 +54,7 @@ func saveModels(ctx context.Context, c *sql.Conn, k child, kind string, id int64
 	var said struct {
 		Models  []adapter.Model
 		Model   string
-		Applied *claude.Applied
+		Applied *modelUse
 	}
 	json.Unmarshal(payload, &said) // what is damaged is as if it weren't said
 	switch {
@@ -77,7 +76,7 @@ func saveModels(ctx context.Context, c *sql.Conn, k child, kind string, id int64
 		return changeOne(ctx, c, `INSERT OR REPLACE INTO agent_models(box,agent,job,list,model,effort,since,due,message)
 			SELECT box,agent,job,?3,'','',?4,1,0 FROM box_starts WHERE box=?1 AND job=?2`, k.Box, k.Job, string(list), id)
 	case kind == "settings" && said.Applied != nil:
-		var was claude.Applied
+		var was modelUse
 		var message int64
 		err := c.QueryRowContext(ctx, "SELECT model,effort,message FROM agent_models"+ofRun+" AND since<=?3", k.Box, k.Job, id).
 			Scan(&was.Model, &was.Effort, &message)
@@ -122,7 +121,7 @@ func modelsDue(ctx context.Context, c *sql.Conn, k child, message int64) error {
 	return err
 }
 
-// commandDone looks at the result e of a turn. If Claude Code did there what a
+// commandDone looks at the result e of a turn. If the harness did what a
 // message said, as with /model, /effort or /config, it may use another model now.
 func commandDone(ctx context.Context, c *sql.Conn, k child, e event) error {
 	var said struct{ Command string }
@@ -130,7 +129,11 @@ func commandDone(ctx context.Context, c *sql.Conn, k child, e event) error {
 		return nil
 	}
 	var message int64
-	if claude.Clears("/" + said.Command) { // it may bring back the default, which the user hasn't chosen
+	codec, err := runCodec(ctx, c, k)
+	if err != nil {
+		return err
+	}
+	if codec.clears != nil && codec.clears("/"+said.Command) { // it may bring back the default, which the user hasn't chosen
 		return modelsDue(ctx, c, k, message)
 	}
 	if err := c.QueryRowContext(ctx, "SELECT coalesce(max(hub_id),0) FROM box_requests r WHERE box=? AND job=? AND line_id=? AND "+fromUser,
@@ -238,7 +241,7 @@ func (m *Manager) asks(ctx context.Context, box, agent string) (*router, child, 
 		return nil, child{}, "", ErrNoAgent
 	case err != nil:
 		return nil, child{}, "", fmt.Errorf("%w: %w", ErrNotOpen, err)
-	case a.Kind != "claude" && !report(a.Kind).ModelNextTurn:
+	case codecs[a.Kind].modelLine == nil && !report(a.Kind).ModelNextTurn:
 		return nil, child{}, "", ErrNoModels
 	case a.Driver.State != "live" || a.Driver.Reason != "":
 		return nil, child{}, "", AgentState(cmp.Or(a.Driver.Reason, a.Driver.State))
@@ -295,11 +298,27 @@ func awaited(ctx context.Context, there func() (bool, error)) error {
 	}
 }
 
+func runCodec(ctx context.Context, db rowReader, k child) (codec, error) {
+	var harness string
+	err := db.QueryRowContext(ctx, "SELECT harness FROM box_starts WHERE box=? AND job=?", k.Box, k.Job).Scan(&harness)
+	if errors.Is(err, sql.ErrNoRows) {
+		return codec{}, errStale
+	}
+	return codecs[harness], err
+}
+
 // ask sends an agent a request about its models or its context, to being the model or the effort
 // chosen, and returns once that is saved. An agent that doesn't read its input
 // could hold up the write for good.
 func (r *router) ask(k child, q request, to string) (input, error) {
-	line, err := claudeLine(claude.ModelLine(adapter.LineID(k.Box, q.Source, q.Key), q.Kind, to))
+	codec, err := runCodec(r.ctx, r.local.db.DB, k)
+	if err != nil {
+		return input{}, err
+	}
+	if codec.modelLine == nil {
+		return input{}, errStale
+	}
+	line, err := codec.modelLine(adapter.LineID(k.Box, q.Source, q.Key), q.Kind, to)
 	if err != nil {
 		return input{}, err
 	}

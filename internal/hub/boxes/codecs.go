@@ -68,9 +68,15 @@ type codec struct {
 	readAsked           func([]byte) adapter.Asked
 	answerLine          func(asked adapter.Asked, id, request string, with adapter.Answer) (inputLine, error)
 	singleCancelPerTurn bool // a second cancel could end the following turn
-	// setModel has a session use a model from its next turn on, on its own and only as long as its
-	// process runs (tellModel). nil: a prompt can name one, or the harness can't change it so.
-	setModel func(id, session string, use modelUse) (inputLine, error)
+	// Immediate model and context controls, and commands that affect model settings.
+	modelLine  func(id, kind, to string) (inputLine, error)
+	namedModel func(text string) string
+	clears     func(command string) bool
+
+	// setModel sends a separate request before the next prompt (tellModel).
+	// The restart policy applies independently of how a choice is delivered.
+	forgetsModelOnRestart, forgetsEffortOnRestart bool
+	setModel                                      func(id, session string, use modelUse) (inputLine, error)
 	// validModel reports whether an explicit model and effort choice can be encoded; nil: no extra check.
 	validModel func(model, effort string) bool
 	// loginRefused reads in the session's file whether a result means that its login was refused.

@@ -53,10 +53,6 @@ var allowedSharedImports = map[string][]string{
 	},
 	"views.go": {boxesImportPrefix + "claude"},
 
-	// A2.4: controls seam
-	"models.go": {boxesImportPrefix + "claude"},
-	"sends.go":  {boxesImportPrefix + "claude"},
-
 	// A3.1: driver delivery hooks
 	"inputs.go":  {boxesImportPrefix + "codex"},
 	"live.go":    {boxesImportPrefix + "claude"},
@@ -98,9 +94,6 @@ var permanentSharedLiterals = map[string]map[permanentLiteral]int{
 var debtSharedLiterals = map[string]map[string]int{
 	// A2.3b: history view seam
 	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
-
-	// A2.4: controls seam
-	"models.go": {"claude": 1},
 
 	// A3.1: driver delivery hooks
 	"inputs.go":  {"claude": 1, "codex": 1},

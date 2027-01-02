@@ -19,7 +19,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -221,9 +220,11 @@ func saveSend(ctx context.Context, c *sql.Conn, s boxSend, k child, reason strin
 				return out, err
 			}
 		}
-		if model := namedModel(s.Text); model != "" && line.LineVersion == claude.LineVersion {
-			if err := choose(ctx, c, w, "model", model); err != nil {
-				return out, err
+		if named := codecForLine(line.LineVersion).namedModel; named != nil {
+			if model := named(s.Text); model != "" {
+				if err := choose(ctx, c, w, "model", model); err != nil {
+					return out, err
+				}
 			}
 		}
 		held = w.HubID
@@ -544,15 +545,4 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 		return sendRecord{}, err
 	}
 	return out, nil
-}
-
-var modelMessage = regexp.MustCompile(`^/model\s+(\S+)\s*$`)
-
-// namedModel is the model that a message chooses, if it takes effect, or "". Claude
-// Code only tells the ID of the model in use, and "opusplan" is two.
-func namedModel(text string) string {
-	if m := modelMessage.FindStringSubmatch(text); m != nil && claude.Word(m[1]) {
-		return m[1]
-	}
-	return ""
 }

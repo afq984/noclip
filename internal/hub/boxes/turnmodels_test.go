@@ -411,3 +411,51 @@ func TestTurnModelResumed(t *testing.T) {
 	p.resumed(t, "odd", `"low"`)
 	p.shows(t, "Odd 1.0 low -> Wide 2.0 max")
 }
+
+// Sending a separate request says nothing about what a new process remembers.
+func TestRestartSettings(t *testing.T) {
+	before := modelUse{"1", "low"}
+	pending := &modelUse{"3", "medium"}
+	for _, tc := range []struct {
+		name                      string
+		forgetModel, forgetEffort bool
+		pick                      *modelUse
+		said                      modelUse
+		want                      *modelUse
+		inherited                 string
+	}{
+		{"both persist", false, false, nil, modelUse{"2", "high"}, nil, "2 high"},
+		{"effort persists", true, false, nil, modelUse{"2", "high"}, &modelUse{"1", "high"}, "1 high"},
+		{"model persists", false, true, nil, modelUse{"2", "high"}, &modelUse{"2", "low"}, "2 low"},
+		{"pending and unchanged effort", true, false, pending, modelUse{"2", "low"}, pending, "1 low"},
+		{"pending and newer effort", true, false, pending, modelUse{"2", "high"}, &modelUse{"3", "high"}, "1 high"},
+		{"pending already applied", true, false, pending, *pending, nil, "3 medium"},
+		{"both forgotten", true, true, nil, modelUse{}, &before, "1 low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newTurnPeer(t, "")
+			h := codec{forgetsModelOnRestart: tc.forgetModel, forgetsEffortOnRestart: tc.forgetEffort,
+				setModel: func(string, string, modelUse) (inputLine, error) { panic("unexpected delivery at resume") }}
+			ctx := t.Context()
+			payload, err := json.Marshal(tc.said)
+			check(t, err)
+			check(t, p.db.Tx(ctx, func(c *sql.Conn) error {
+				if err := chooseUsed(ctx, c, p.k.Box, "x", before); err != nil {
+					return err
+				}
+				was := turnModel{now: before, next: tc.pick}
+				return was.save(ctx, c, p.k.Box, "x", true)
+			}))
+			p.reopened(t)
+			check(t, p.db.Tx(ctx, func(c *sql.Conn) error {
+				return h.resumeModels(ctx, c, p.k, payload)
+			}))
+			got, found, err := readTurnModel(ctx, p.db.DB, p.k.Box, "x")
+			check(t, err)
+			if !found || got.now != tc.said || (got.next == nil) != (tc.want == nil) || got.next != nil && *got.next != *tc.want {
+				t.Errorf("now %+v next %+v, want %+v next %+v", got.now, got.next, tc.said, tc.want)
+			}
+			p.passesOn(t, tc.inherited)
+		})
+	}
+}
