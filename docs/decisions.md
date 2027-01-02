@@ -46,9 +46,9 @@ Every feature meets these.
   - **Logins, for now.** A new box gets a copy of each of its harnesses' login files from the hub's account, and the
     user can copy them again. Anything in the box can use those accounts. A copy may log out another copy when its token
     refreshes. Nothing else is copied: no SSH keys, git credentials or harness settings, and copies never go back.
-  - **Asking for the models.** So that New agent offers the models there are, noclip asks the harness itself, for every
-    harness. For that it makes a brief private copy of the harness's login file from the hub's account, and deletes it
-    once the harness has answered or was given up.
+  - **Asking for the models.** So that New agent offers the models there are, noclip asks the harness itself: Claude
+    Code, Codex and Antigravity. For that it makes a brief private copy of the harness's login file from the hub's
+    account, and deletes it once the harness has answered or was given up.
   - **Proposed: what that copy is.** It's in memory and readable only by the user. Claude Code's and Codex's copies
     can't renew the login. Antigravity's can, as its login lasts only an hour. Nothing goes back to the user's home.
 - **Agents.** Every agent in every box, showing which ones need the user, switching between them, and finding a
