@@ -207,8 +207,11 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		}
 		// The harness judges a model that the user picked and the list lacks: it may take it all
 		// the same. What an agent names goes there only while there's no list, as after an update.
+		// Harnesses that compose model and effort into one identifier (setModel, i.e. Antigravity)
+		// require a saved list to validate an explicit effort.
 		_, listed := listedModel(list, q.Model)
-		judges := h.Models && q.Model != "" && (q.asked == nil && !listed || q.asked != nil && len(list) == 0)
+		judges := h.Models && q.Model != "" && (codecs[q.Harness].setModel == nil || q.Effort == "") &&
+			(q.asked == nil && !listed || q.asked != nil && len(list) == 0)
 		if !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
 			return none, ErrNotOffered
 		}

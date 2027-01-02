@@ -65,8 +65,9 @@ of silently starting an agent without it. If an earlier `v: 2` attempt had an un
 - `effort` is one of the levels listed for the model (or for `default` when no model is named and the harness lists a
   `default` entry, as Claude Code does), or left out. An explicit `effort` requires `v: 2` and is validated even when
   `model` is omitted and inherited from the starter; without `effort`, Codex and Antigravity inherit the starter's
-  chosen effort along with its model. On Codex and Antigravity (`AsSet`), `"default"` is never accepted as a model name,
-  and Antigravity requires the combined `model-effort` identifier to fit within 128 bytes. When a harness has no saved
+  chosen effort along with its model. On Codex and Antigravity (`AsSet`), `"default"` is never accepted as a model name.
+  On Antigravity, an explicit `effort` always requires a saved model list offering that model and effort (and the
+  combined `model-effort` identifier must fit within 128 bytes). On Claude Code and Codex, when a harness has no saved
   list yet and a real model is named (explicitly or inherited from the starter), the harness judges both `model` and
   `effort`; an `effort` without a model is refused.
 - `ok` means the agent and its first message are saved, however the start then goes.

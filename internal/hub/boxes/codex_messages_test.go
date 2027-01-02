@@ -305,8 +305,8 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 		t.Errorf("codex inherited swift-3 with effort: %+v", bad)
 	}
 
-	// Antigravity: --effort without --model, --model default, and >128-byte combined model-effort
-	// are refused before a saved list exists.
+	// Antigravity: without a saved list, any explicit --effort is refused upfront
+	// (Antigravity composes model-effort into one identifier, so effort requires a saved list).
 	agyDir := func(sess string) string {
 		dir := t.TempDir()
 		check(t, os.WriteFile(dir+"/session", []byte(sess), 0600))
@@ -315,51 +315,40 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 	}
 	ad0 := agyDir(thread(20))
 	for name, tc := range map[string][2]string{
-		"effort without model": {"", "low"},
-		"default model+effort": {"default", "high"},
-		"129-byte combined id": {strings.Repeat("m", 124), "high"},
+		"effort without model":   {"", "low"},
+		"default model+effort":   {"default", "high"},
+		"plain-1+high no list":   {"plain-1", "high"},
+		"swift-3+medium no list": {"swift-3", "medium"},
+		"129-byte combined id":   {strings.Repeat("m", 124), "high"},
 	} {
 		if bad := ask(f.boss, "agy", ad0, tc[0], tc[1]); bad.Error != "bad_request" {
 			t.Errorf("agy no-list %s: %+v", name, bad)
 		}
 	}
-	// 128-byte combined model-effort is accepted and dispatched intact when no list exists.
-	adMax := agyDir(thread(22))
-	maxModel := strings.Repeat("m", 123)
-	if agMax := ask(f.boss, "agy", adMax, maxModel, "high"); !agMax.OK {
-		t.Fatalf("agy 128-byte combined model-effort: %+v", agMax)
-	}
-	until(t, "agy 128-byte model-effort dispatched", func() bool { return agySent(t, adMax) == "model:"+maxModel+"-high text" })
 
-	// With no saved list, requesting --model plain-1 --effort high must preserve "high" through
-	// dispatch even after session/new populates harness_lists with plain-1 having no efforts; when
-	// Antigravity rejects plain-1-high, the prompt is refused instead of running on plain-1 alone.
-	f.exec(t, "DELETE FROM harness_lists WHERE harness='agy'")
-	adPlain := agyDir(thread(23))
-	check(t, os.WriteFile(adPlain+"/fails-model", nil, 0600))
-	agPlain := ask(f.boss, "agy", adPlain, "plain-1", "high")
-	if !agPlain.OK {
-		t.Fatalf("agy no-list plain-1 high: %+v", agPlain)
-	}
-	until(t, "agy plain-1-high refused before prompt", func() bool {
-		var reason string
-		err := f.db.DB.QueryRow("SELECT coalesce(reason,'') FROM box_sends WHERE box=? AND agent=?", launch.HostID, agPlain.Agent).Scan(&reason)
-		return err == nil && reason == noModel
-	})
-	if got := agySent(t, adPlain); got != "model:plain-1-high" {
-		t.Errorf("agy plain-1 high sent %q, want %q", got, "model:plain-1-high")
-	}
-
-	f.exec(t, `INSERT OR REPLACE INTO harness_lists VALUES('agy','[{"value":"vast-3","name":"Vast 3","efforts":["high","low"],"usual":"high"},{"value":"swift-3","name":"Swift 3","efforts":["high","medium"],"usual":"high"},{"value":"plain-1","name":"Plain 1"}]',0)`)
+	// With a saved list, enforce the 128-byte combined model-effort boundary alongside offered checks.
+	maxModel, overModel := strings.Repeat("m", 123), strings.Repeat("m", 124)
+	f.exec(t, `INSERT OR REPLACE INTO harness_lists VALUES('agy','[`+
+		`{"value":"vast-3","name":"Vast 3","efforts":["high","low"],"usual":"high"},`+
+		`{"value":"swift-3","name":"Swift 3","efforts":["high","medium"],"usual":"high"},`+
+		`{"value":"plain-1","name":"Plain 1"},`+
+		`{"value":"`+maxModel+`","name":"Max","efforts":["high"],"usual":"high"},`+
+		`{"value":"`+overModel+`","name":"Over","efforts":["high"],"usual":"high"}]',0)`)
 	for name, tc := range map[string][2]string{
 		"effort without model":  {"", "low"},
 		"wrong effort":          {"swift-3", "low"},
 		"model without efforts": {"plain-1", "high"},
+		"129-byte combined id":  {overModel, "high"},
 	} {
 		if bad := ask(f.boss, "agy", ad0, tc[0], tc[1]); bad.Error != "bad_request" {
 			t.Errorf("agy %s: %+v", name, bad)
 		}
 	}
+	adMax := agyDir(thread(22))
+	if agMax := ask(f.boss, "agy", adMax, maxModel, "high"); !agMax.OK {
+		t.Fatalf("agy 128-byte combined model-effort: %+v", agMax)
+	}
+	until(t, "agy 128-byte model-effort dispatched", func() bool { return agySent(t, adMax) == "model:"+maxModel+"-high text" })
 	ag1 := ask(f.boss, "agy", ad0, "swift-3", "medium")
 	if !ag1.OK {
 		t.Fatalf("agy swift-3 medium: %+v", ag1)

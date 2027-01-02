@@ -497,7 +497,7 @@ func TestMixedVersionEffort(t *testing.T) {
 			return v1Reject
 		})
 		code, out, errs := command(hu.path, "task", quick, "start", "--name", "ui", "--effort", "high")
-		if code != unsure || out != "" || !strings.Contains(errs, "noclip-api list") {
+		if code != unsure || out != "" || !strings.Contains(errs, "the retry was refused") || !strings.Contains(errs, "noclip-api list") {
 			t.Errorf("%s: code=%d out=%q errs=%q", name, code, out, errs)
 		}
 		if got := hu.got(); len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) || got[0].V != msgwire.EffortVersion {

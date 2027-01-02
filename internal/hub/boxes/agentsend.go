@@ -297,8 +297,8 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 			if codecs[harness].setModel != nil && effort != "" {
 				if list, err := (records{m.store}).offered(ctx, harness); err != nil {
 					return "", err
-				} else if m, ok := listedModel(list, model); ok && len(m.Efforts) == 0 {
-					effort = ""
+				} else {
+					effort = offeredUse(list, modelUse{model, effort}).Effort
 				}
 			}
 		}

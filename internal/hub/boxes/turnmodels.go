@@ -91,14 +91,13 @@ func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payl
 			t.next = &last
 		}
 	}
-	if forgets && t.next != nil && t.next.Effort != "" {
+	if forgets && t.next != nil {
 		list, _, err := readOffered(ctx, c, harness)
 		if err != nil {
 			return err
 		}
-		if err := clearLegacyEffort(ctx, c, k.Box, agent, list, t.next); err != nil {
-			return err
-		}
+		norm := offeredUse(list, *t.next)
+		t.next = &norm
 	}
 	had := t.next != nil && *t.next == said
 	switch {
@@ -191,14 +190,14 @@ const noModel = "model_gone"
 // on its own. state is "" if the message can go, "tell" if the harness is to be told first, "told"
 // if it hasn't answered, "turn" if one runs, and "refused" if it said no since the message came.
 type pick struct {
-	use                     modelUse
-	state                   string
-	agent, harness, session string
-	request                 int64 // that told it last
+	use              modelUse
+	state            string
+	harness, session string
+	request          int64 // that told it last
 }
 
 // pickBefore finds that for ?3, a message to ?2 in the box ?1.
-const pickBefore = `SELECT s.agent,s.harness,coalesce(s.session,''),coalesce(t.next_model,''),coalesce(t.next_effort,''),
+const pickBefore = `SELECT s.harness,coalesce(s.session,''),coalesce(t.next_model,''),coalesce(t.next_effort,''),
 		(t.next_model,t.next_effort) IS (t.named_model,t.named_effort),t.request,t.request>?3,d.turn IS NOT NULL,
 		coalesce(i.outcome,'notWritten'),coalesce(e.kind,'')
 	FROM box_starts s JOIN box_drivers d USING(box,job) JOIN turn_models t ON t.box=s.box AND t.agent=s.agent
@@ -210,7 +209,7 @@ const pickBefore = `SELECT s.agent,s.harness,coalesce(s.session,''),coalesce(t.n
 func waitingPick(ctx context.Context, db rowReader, w input) (p pick, err error) {
 	var named, turn, newer bool
 	var written, answer string
-	err = db.QueryRowContext(ctx, pickBefore, w.Box, w.Job, w.HubID).Scan(&p.agent, &p.harness, &p.session, &p.use.Model, &p.use.Effort,
+	err = db.QueryRowContext(ctx, pickBefore, w.Box, w.Job, w.HubID).Scan(&p.harness, &p.session, &p.use.Model, &p.use.Effort,
 		&named, &p.request, &newer, &turn, &written, &answer)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -228,39 +227,14 @@ func waitingPick(ctx context.Context, db rowReader, w input) (p pick, err error)
 	return p, err
 }
 
-// explicitStartEffort reports whether use is the agent's unapplied initial start
-// choice (request=0 in agent_choices, with no newer choice taken).
-func explicitStartEffort(ctx context.Context, db rowReader, box, agent string, use modelUse) (bool, error) {
-	if use.Model == "" || use.Effort == "" {
-		return false, nil
+// offeredUse adjusts use to an effort that list offers for its model: empty for
+// an effort-less model, or the model's usual effort when use.Effort isn't offered.
+// Models not in list keep use unchanged.
+func offeredUse(list []claude.Model, use modelUse) modelUse {
+	if m, ok := listedModel(list, use.Model); ok && !slices.Contains(m.Efforts, use.Effort) {
+		use.Effort = m.Usual
 	}
-	var mReq, eReq int64
-	var mVal, eVal string
-	err := db.QueryRowContext(ctx, `SELECT
-		coalesce((SELECT request FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='model' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),-1),
-		coalesce((SELECT value FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='model' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),''),
-		coalesce((SELECT request FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='effort' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),-1),
-		coalesce((SELECT value FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='effort' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),'')`,
-		box, agent).Scan(&mReq, &mVal, &eReq, &eVal)
-	return mReq == 0 && eReq == 0 && mVal == use.Model && eVal == use.Effort, err
-}
-
-// clearLegacyEffort clears an effort that an earlier hub carried over onto an
-// effort-less model, while preserving an explicit unapplied start choice.
-func clearLegacyEffort(ctx context.Context, db rowReader, box, agent string, list []claude.Model, use *modelUse) error {
-	if use == nil || use.Effort == "" {
-		return nil
-	}
-	m, ok := listedModel(list, use.Model)
-	if !ok || len(m.Efforts) > 0 {
-		return nil
-	}
-	explicit, err := explicitStartEffort(ctx, db, box, agent, *use)
-	if err != nil || explicit {
-		return err
-	}
-	use.Effort = ""
-	return nil
+	return use
 }
 
 // tellModel tells the harness what the user picked before the held message w begins a turn, and
@@ -274,13 +248,7 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 	if err != nil {
 		return false, err
 	}
-	use := p.use
-	if err := clearLegacyEffort(ctx, r.local.db.DB, w.Box, p.agent, list, &use); err != nil {
-		return false, err
-	}
-	if m, ok := listedModel(list, use.Model); ok && use.Effort == "" {
-		use.Effort = m.Usual
-	}
+	use := offeredUse(list, p.use)
 	q := ofHub("model")
 	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
 	if err != nil {
@@ -292,13 +260,13 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		if err := begin(); err != nil {
 			return input{}, false, err
 		}
-		return db.saveTold(ctx, told, w, p)
+		return db.saveTold(ctx, told, w, p, use)
 	})
 	return false, err
 }
 
 // saveTold saves the request that tells it, unless another pass did or the user picked something else.
-func (r records) saveTold(ctx context.Context, told, w input, was pick) (input, bool, error) {
+func (r records) saveTold(ctx context.Context, told, w input, was pick, use modelUse) (input, bool, error) {
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		if now, err := waitingPick(ctx, c, w); err != nil || now != was {
@@ -306,6 +274,12 @@ func (r records) saveTold(ctx context.Context, told, w input, was pick) (input, 
 		}
 		if err := allocate(ctx, c, &told, &send, false, nil, nil); err != nil || !send {
 			return err
+		}
+		if use != was.use {
+			if err := changeOne(ctx, c, `UPDATE turn_models SET next_model=?3,next_effort=?4`+ofAgent+`
+				AND next_model=?5 AND next_effort=?6`, w.Box, w.Job, use.Model, use.Effort, was.use.Model, was.use.Effort); err != nil {
+				return err
+			}
 		}
 		_, err := forTurn(ctx, c, told)
 		return err
@@ -420,28 +394,21 @@ func (r records) turnModels(ctx context.Context, box, agent, harness string) (Ag
 	if err != nil {
 		return AgentModels{}, err
 	}
-	words := func(use modelUse, keepInvalid bool) (value string, said hub.ModelUse) {
+	words := func(use modelUse) (value string, said hub.ModelUse) {
 		switch m, ok := listedModel(list, use.Model); {
 		case !ok:
 			return "", hub.ModelUse(use)
 		case len(m.Efforts) == 0:
-			if keepInvalid && use.Effort != "" {
-				return "", hub.ModelUse{Model: m.Name, Effort: use.Effort}
-			}
 			return m.Value, hub.ModelUse{Model: m.Name}
 		default:
 			return m.Value, hub.ModelUse{Model: m.Name, Effort: cmp.Or(use.Effort, m.Usual)}
 		}
 	}
 	a := AgentModels{Models: list}
-	value, now := words(t.now, false)
+	value, now := words(t.now)
 	a.Value, a.Name, a.Effort = value, now.Model, now.Effort
 	if t.next != nil {
-		keep, err := explicitStartEffort(ctx, r.db.DB, box, agent, *t.next)
-		if err != nil {
-			return AgentModels{}, err
-		}
-		value, next := words(*t.next, keep)
+		value, next := words(*t.next)
 		a.Value, a.Next = value, &next
 	}
 	return a, nil
