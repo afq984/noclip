@@ -136,13 +136,26 @@ func sqlHarnesses(match func(codec) bool) string {
 	return b.String()
 }
 
+func validHarnessKind(kind string) bool {
+	if len(kind) == 0 || kind[0] < 'a' || kind[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(kind); i++ {
+		c := kind[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func register(all ...codec) {
 	codecs = make(map[string]codec, len(all))
 	harnesses = make([]Harness, 0, len(all))
 	for _, c := range all {
 		kind := c.harness.Kind
-		if kind == "" {
-			panic("boxes: harness registration with empty kind")
+		if !validHarnessKind(kind) {
+			panic("boxes: invalid harness kind " + kind)
 		}
 		if _, dup := codecs[kind]; dup {
 			panic("boxes: duplicate harness registration " + kind)

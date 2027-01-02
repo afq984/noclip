@@ -1,16 +1,18 @@
 package boxes
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 const (
@@ -22,12 +24,9 @@ const (
 // and harness-specific packages under internal/hub/boxes/ and internal/transcript/.
 var knownHarnesses = []string{"claude", "codex", "agy", "grok"}
 
-// harnessLiteralRE matches standalone harness names ("claude", "codex", "agy",
-// "grok", "antigravity") as well as embedded SQL literals ('codex'), SQL table
-// names (agy_prompts, codex_lists), dot-paths (.claude.json), JSON arrays
-// (["claude"]), and harness env vars (AGY_CLI_...), while avoiding false
-// positives on unrelated words containing these substrings (e.g. "pedagogy").
-var harnessLiteralRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(claude|codex|agy|grok|antigravity)(?:$|[^a-z0-9])`)
+// harnessLiteralNames are the lowercase harness tokens scanned inside non-import
+// Go string literals in shared files.
+var harnessLiteralNames = []string{"claude", "codex", "agy", "grok", "antigravity"}
 
 // allowedSiblingImports captures the exact pre-existing sibling harness imports
 // inside named harness glue files (<harness>*.go). Shrinking ratchet: any new
@@ -82,51 +81,61 @@ var allowedSharedImports = map[string][]string{
 	"unheard.go":   {boxesImportPrefix + "claude", transcriptImportPrefix + "claude"},
 }
 
-// permanentSharedLiterals are intentional, permanent harness-name string
-// literals in shared files required for host bootstrap or legacy wire JSON
-// compatibility. Values are exact matching literal counts.
-var permanentSharedLiterals = map[string]int{
-	"agents.go": 1, // legacy a.Session wire field
-	"host.go":   1, // host bootstrap initial harnesses JSON
-	"list.go":   1, // legacy v.Models wire field
+// permanentLiteral identifies an intentional, permanent harness-name literal
+// by its enclosing function name ("" for package-level) and exact unquoted
+// string value. Matched independently of temporary refactor debt.
+type permanentLiteral struct {
+	fn    string
+	value string
 }
 
-// debtSharedLiterals is the exact shrinking ratchet of temporary harness-name
-// string literals in shared files (in addition to permanentSharedLiterals).
-// Adding a literal fails; cleaning one fails until its count here is lowered or
-// its entry is removed.
-var debtSharedLiterals = map[string]int{
+// permanentSharedLiterals are intentional, permanent harness-name literals in
+// shared files required for host bootstrap or legacy wire JSON compatibility.
+var permanentSharedLiterals = map[string]map[permanentLiteral]int{
+	"agents.go": {{fn: "readAgent", value: "claude"}: 1},      // legacy a.Session wire field
+	"host.go":   {{fn: "RecordHost", value: `["claude"]`}: 1}, // host bootstrap initial harnesses JSON
+	"list.go":   {{fn: "view", value: "claude"}: 1},           // legacy v.Models wire field
+}
+
+// debtSharedLiterals is the exact shrinking ratchet of temporary harness token
+// multiplicities in shared files (excluding permanentSharedLiterals). Every
+// harness token occurrence inside each non-import string literal is counted,
+// so expanding a single SQL/JSON string with another harness name or swapping
+// one harness name for another fails immediately.
+var debtSharedLiterals = map[string]map[string]int{
 	// A2.2: discovery seam
-	"asking.go":   6,
-	"commands.go": 7,
+	"asking.go":   {"agy": 2, "claude": 2, "codex": 2},
+	"commands.go": {"codex": 7},
 
 	// A2.3b: history view seam
-	"agentresume.go": 3,
+	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
 
 	// A2.4: controls seam
-	"models.go": 1,
+	"models.go": {"claude": 1},
 
 	// A3.1: driver delivery hooks
-	"inputs.go":  2,
-	"live.go":    2,
-	"prompts.go": 3,
+	"inputs.go":  {"claude": 1, "codex": 1},
+	"live.go":    {"claude": 1, "codex": 1},
+	"prompts.go": {"agy": 3},
 
 	// A3.2: adapter-owned SQL boundary
-	"agents.go":      4, // turnOpened, keptThread, agy_questions, codex_commands
-	"records.go":     2, // codex_commands, codex_lists cleanup
-	"send_states.go": 2, // agy_prompts
+	"agents.go":      {"agy": 1, "codex": 3}, // turnOpened, keptThread, agy_questions, codex_commands
+	"records.go":     {"codex": 2},           // codex_commands, codex_lists cleanup
+	"send_states.go": {"agy": 2},             // agy_prompts
 
 	// A2.5: optional harness capabilities
-	"cleared.go":   1,
-	"elsewhere.go": 3,
-	"helper.go":    1,
-	"views.go":     1, // k.past harness literal
-	"writer.go":    1,
+	"cleared.go":   {"claude": 1},
+	"elsewhere.go": {"claude": 3},
+	"helper.go":    {"claude": 1},
+	"views.go":     {"claude": 1}, // k.past harness literal
+	"writer.go":    {"claude": 1},
 }
 
 type literalHit struct {
-	line    int
-	preview string
+	line   int
+	fn     string
+	value  string
+	tokens []string
 }
 
 type scannedFile struct {
@@ -167,6 +176,99 @@ func importHarness(imp string) string {
 	return ""
 }
 
+// harnessTokens splits s on non-alphanumeric boundaries and returns every
+// lowercase harness token occurrence in order. Because splitting never consumes
+// delimiters across adjacent tokens, multi-harness strings such as
+// "IN ('codex','grok')" or `["claude","grok"]` report every occurrence.
+func harnessTokens(s string) []string {
+	var out []string
+	for _, field := range strings.FieldsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		tok := strings.ToLower(field)
+		if slices.Contains(harnessLiteralNames, tok) {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func parseBoxesFile(fset *token.FileSet, name, path string, src any) (scannedFile, error) {
+	f, err := parser.ParseFile(fset, path, src, 0)
+	if err != nil {
+		return scannedFile{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	sf := scannedFile{name: name, owner: harnessOwner(name)}
+
+	impSet := map[string]bool{}
+	for _, spec := range f.Imports {
+		imp, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			return scannedFile{}, fmt.Errorf("%s: unquote import %s: %w", name, spec.Path.Value, err)
+		}
+		if importHarness(imp) != "" {
+			impSet[imp] = true
+		}
+	}
+	for imp := range impSet {
+		sf.harnessImports = append(sf.harnessImports, imp)
+	}
+	slices.Sort(sf.harnessImports)
+
+	var scanErr error
+	var walk func(n ast.Node, fn string)
+	walk = func(n ast.Node, fn string) {
+		if n == nil || scanErr != nil {
+			return
+		}
+		switch x := n.(type) {
+		case *ast.ImportSpec:
+			return
+		case *ast.FuncDecl:
+			if x.Recv != nil {
+				walk(x.Recv, x.Name.Name)
+			}
+			if x.Type != nil {
+				walk(x.Type, x.Name.Name)
+			}
+			if x.Body != nil {
+				walk(x.Body, x.Name.Name)
+			}
+			return
+		case *ast.BasicLit:
+			if x.Kind != token.STRING {
+				return
+			}
+			val, err := strconv.Unquote(x.Value)
+			if err != nil {
+				scanErr = fmt.Errorf("%s: unquote literal %s: %w", name, x.Value, err)
+				return
+			}
+			if toks := harnessTokens(val); len(toks) > 0 {
+				sf.literals = append(sf.literals, literalHit{
+					line:   fset.Position(x.Pos()).Line,
+					fn:     fn,
+					value:  val,
+					tokens: toks,
+				})
+			}
+			return
+		}
+		ast.Inspect(n, func(child ast.Node) bool {
+			if child == nil || child == n {
+				return true
+			}
+			walk(child, fn)
+			return false
+		})
+	}
+	walk(f, "")
+	if scanErr != nil {
+		return scannedFile{}, scanErr
+	}
+	return sf, nil
+}
+
 func scanBoxesProdFiles(t *testing.T) []scannedFile {
 	t.Helper()
 	dir := boxesDir(t)
@@ -192,60 +294,17 @@ func scanBoxesProdFiles(t *testing.T) []scannedFile {
 	fset := token.NewFileSet()
 	out := make([]scannedFile, 0, len(names))
 	for _, name := range names {
-		path := filepath.Join(dir, name)
-		f, err := parser.ParseFile(fset, path, nil, 0)
+		sf, err := parseBoxesFile(fset, name, filepath.Join(dir, name), nil)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			t.Fatal(err)
 		}
-		sf := scannedFile{name: name, owner: harnessOwner(name)}
-
-		impSet := map[string]bool{}
-		for _, spec := range f.Imports {
-			imp, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatalf("%s: unquote import %s: %v", name, spec.Path.Value, err)
-			}
-			if importHarness(imp) != "" {
-				impSet[imp] = true
-			}
-		}
-		for imp := range impSet {
-			sf.harnessImports = append(sf.harnessImports, imp)
-		}
-		slices.Sort(sf.harnessImports)
-
-		ast.Inspect(f, func(n ast.Node) bool {
-			if _, isImport := n.(*ast.ImportSpec); isImport {
-				return false
-			}
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			val, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				t.Fatalf("%s: unquote literal %s: %v", name, lit.Value, err)
-			}
-			if harnessLiteralRE.MatchString(val) {
-				pv := strings.ReplaceAll(val, "\n", `\n`)
-				if len(pv) > 80 {
-					pv = pv[:80] + "..."
-				}
-				sf.literals = append(sf.literals, literalHit{
-					line:    fset.Position(lit.Pos()).Line,
-					preview: pv,
-				})
-			}
-			return true
-		})
-
 		out = append(out, sf)
 	}
 	return out
 }
 
-func TestHarnessGlueSiblingImports(t *testing.T) {
-	files := scanBoxesProdFiles(t)
+func checkSiblingImports(files []scannedFile, allowed map[string][]string) []string {
+	var errs []string
 	seenGlue := map[string]bool{}
 	for _, f := range files {
 		if f.owner == "" {
@@ -258,100 +317,293 @@ func TestHarnessGlueSiblingImports(t *testing.T) {
 				siblings = append(siblings, imp)
 			}
 		}
-		want := slices.Clone(allowedSiblingImports[f.name])
+		want := slices.Clone(allowed[f.name])
 		slices.Sort(want)
 		if !slices.Equal(siblings, want) {
-			t.Errorf("%s (owner %q): sibling harness imports = %v, want %v (shrink allowedSiblingImports when fixed; never add new sibling leaks)",
-				f.name, f.owner, siblings, want)
+			errs = append(errs, fmt.Sprintf("%s (owner %q): sibling harness imports = %v, want %v (shrink allowedSiblingImports when fixed; never add new sibling leaks)",
+				f.name, f.owner, siblings, want))
 		}
 	}
-	for name, want := range allowedSiblingImports {
+	for _, name := range slices.Sorted(maps.Keys(allowed)) {
 		if !seenGlue[name] {
-			t.Errorf("allowedSiblingImports lists %q which is not a named harness glue file", name)
+			errs = append(errs, fmt.Sprintf("allowedSiblingImports lists %q which is not a named harness glue file", name))
 		}
-		if len(want) == 0 {
-			t.Errorf("allowedSiblingImports[%q] is empty; remove stale entry", name)
+		if len(allowed[name]) == 0 {
+			errs = append(errs, fmt.Sprintf("allowedSiblingImports[%q] is empty; remove stale entry", name))
 		}
+	}
+	return errs
+}
+
+func checkSharedImports(files []scannedFile, allowed map[string][]string) []string {
+	var errs []string
+	seenShared := map[string]bool{}
+	for _, f := range files {
+		if f.owner != "" {
+			continue
+		}
+		seenShared[f.name] = true
+		want := slices.Clone(allowed[f.name])
+		slices.Sort(want)
+		if !slices.Equal(f.harnessImports, want) {
+			errs = append(errs, fmt.Sprintf("%s: harness imports = %v, want %v (shrink allowedSharedImports when cleaned; never add new harness imports to shared files)",
+				f.name, f.harnessImports, want))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(allowed)) {
+		if !seenShared[name] {
+			errs = append(errs, fmt.Sprintf("allowedSharedImports lists %q which is not a shared production file", name))
+		}
+		if len(allowed[name]) == 0 {
+			errs = append(errs, fmt.Sprintf("allowedSharedImports[%q] is empty; remove stale entry", name))
+		}
+	}
+	return errs
+}
+
+func formatTokenCounts(m map[string]int) string {
+	if len(m) == 0 {
+		return "{}"
+	}
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		parts = append(parts, fmt.Sprintf("%s:%d", k, m[k]))
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+func checkSharedLiterals(files []scannedFile, permanent map[string]map[permanentLiteral]int, debt map[string]map[string]int) []string {
+	var errs []string
+	seenShared := map[string]bool{}
+	for _, f := range files {
+		if f.owner != "" {
+			continue
+		}
+		seenShared[f.name] = true
+
+		needPerm := maps.Clone(permanent[f.name])
+		debtGot := map[string]int{}
+		var debtHits []string
+		for _, h := range f.literals {
+			key := permanentLiteral{fn: h.fn, value: h.value}
+			if needPerm[key] > 0 {
+				needPerm[key]--
+				continue
+			}
+			for _, tok := range h.tokens {
+				debtGot[tok]++
+			}
+			pv := strings.ReplaceAll(h.value, "\n", `\n`)
+			if len(pv) > 80 {
+				pv = pv[:80] + "..."
+			}
+			debtHits = append(debtHits, fmt.Sprintf("L%d(%s):%q->%v", h.line, h.fn, pv, h.tokens))
+		}
+
+		for perm, rem := range needPerm {
+			if rem > 0 {
+				errs = append(errs, fmt.Sprintf("%s: missing %d permanent compatibility literal %q in func %q (update permanentSharedLiterals if intentionally removed)",
+					f.name, rem, perm.value, perm.fn))
+			}
+		}
+
+		wantDebt := debt[f.name]
+		if !maps.Equal(debtGot, wantDebt) {
+			errs = append(errs, fmt.Sprintf("%s: debt harness tokens = %s, want %s (hits: [%s])",
+				f.name, formatTokenCounts(debtGot), formatTokenCounts(wantDebt), strings.Join(debtHits, ", ")))
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(permanent)) {
+		if !seenShared[name] {
+			errs = append(errs, fmt.Sprintf("permanentSharedLiterals lists %q which is not a shared production file", name))
+		}
+		if len(permanent[name]) == 0 {
+			errs = append(errs, fmt.Sprintf("permanentSharedLiterals[%q] is empty; remove stale entry", name))
+		}
+		for perm, n := range permanent[name] {
+			if n <= 0 {
+				errs = append(errs, fmt.Sprintf("permanentSharedLiterals[%q][%q in %q] = %d; remove non-positive entry", name, perm.value, perm.fn, n))
+			}
+			if len(harnessTokens(perm.value)) == 0 {
+				errs = append(errs, fmt.Sprintf("permanentSharedLiterals[%q][%q] contains no harness token", name, perm.value))
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(debt)) {
+		if !seenShared[name] {
+			errs = append(errs, fmt.Sprintf("debtSharedLiterals lists %q which is not a shared production file", name))
+		}
+		if len(debt[name]) == 0 {
+			errs = append(errs, fmt.Sprintf("debtSharedLiterals[%q] is empty; remove stale entry", name))
+		}
+		for tok, n := range debt[name] {
+			if !slices.Contains(harnessLiteralNames, tok) {
+				errs = append(errs, fmt.Sprintf("debtSharedLiterals[%q] has unknown harness token %q", name, tok))
+			}
+			if n <= 0 {
+				errs = append(errs, fmt.Sprintf("debtSharedLiterals[%q][%q] = %d; remove non-positive entry", name, tok, n))
+			}
+		}
+	}
+	return errs
+}
+
+func TestHarnessGlueSiblingImports(t *testing.T) {
+	for _, err := range checkSiblingImports(scanBoxesProdFiles(t), allowedSiblingImports) {
+		t.Error(err)
 	}
 }
 
 func TestSharedFilesNoNewHarnessImports(t *testing.T) {
-	files := scanBoxesProdFiles(t)
-	seenShared := map[string]bool{}
-	for _, f := range files {
-		if f.owner != "" {
-			continue
-		}
-		seenShared[f.name] = true
-		want := slices.Clone(allowedSharedImports[f.name])
-		slices.Sort(want)
-		if !slices.Equal(f.harnessImports, want) {
-			t.Errorf("%s: harness imports = %v, want %v (shrink allowedSharedImports when cleaned; never add new harness imports to shared files)",
-				f.name, f.harnessImports, want)
-		}
-	}
-	for name, want := range allowedSharedImports {
-		if !seenShared[name] {
-			t.Errorf("allowedSharedImports lists %q which is not a shared production file", name)
-		}
-		if len(want) == 0 {
-			t.Errorf("allowedSharedImports[%q] is empty; remove stale entry", name)
-		}
+	for _, err := range checkSharedImports(scanBoxesProdFiles(t), allowedSharedImports) {
+		t.Error(err)
 	}
 }
 
 func TestSharedFilesNoNewHarnessLiterals(t *testing.T) {
-	files := scanBoxesProdFiles(t)
-	seenShared := map[string]bool{}
-	for _, f := range files {
-		if f.owner != "" {
-			continue
-		}
-		seenShared[f.name] = true
-		want := permanentSharedLiterals[f.name] + debtSharedLiterals[f.name]
-		if len(f.literals) != want {
-			var lines []string
-			for _, h := range f.literals {
-				lines = append(lines, strconv.Itoa(h.line)+":"+strconv.Quote(h.preview))
-			}
-			t.Errorf("%s: harness string literals count = %d (want %d = %d permanent + %d debt): [%s]",
-				f.name, len(f.literals), want, permanentSharedLiterals[f.name], debtSharedLiterals[f.name], strings.Join(lines, ", "))
-		}
+	for _, err := range checkSharedLiterals(scanBoxesProdFiles(t), permanentSharedLiterals, debtSharedLiterals) {
+		t.Error(err)
 	}
-	for name, n := range permanentSharedLiterals {
-		if !seenShared[name] {
-			t.Errorf("permanentSharedLiterals lists %q which is not a shared production file", name)
-		}
-		if n <= 0 {
-			t.Errorf("permanentSharedLiterals[%q] = %d; remove non-positive entry", name, n)
-		}
-	}
-	for name, n := range debtSharedLiterals {
-		if !seenShared[name] {
-			t.Errorf("debtSharedLiterals lists %q which is not a shared production file", name)
-		}
-		if n <= 0 {
-			t.Errorf("debtSharedLiterals[%q] = %d; remove non-positive entry", name, n)
+}
+
+func TestHarnessLiteralTokens(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"claude", []string{"claude"}},
+		{"codex", []string{"codex"}},
+		{"agy", []string{"agy"}},
+		{"grok", []string{"grok"}},
+		{"Antigravity", []string{"antigravity"}},
+		{`s.harness='codex'`, []string{"codex"}},
+		{`d.harness NOT IN ('codex','grok')`, []string{"codex", "grok"}},
+		{`IN ('claude','codex','agy')`, []string{"claude", "codex", "agy"}},
+		{`["claude","grok"]`, []string{"claude", "grok"}},
+		{`SELECT 1 FROM agy_prompts JOIN codex_lists`, []string{"agy", "codex"}},
+		{`.grok/auth.json`, []string{"grok"}},
+		{`AGY_CLI_DISABLE_AUTO_UPDATE=true`, []string{"agy"}},
+		{"claude_codex-agy/grok", []string{"claude", "codex", "agy", "grok"}},
+		{"", nil},
+		{"plain text", nil},
+		{"pedagogy", nil},
+		{"demagogy", nil},
+		{"grokking", nil},
+		{"strategy", nil},
+		{"agents", nil},
+		{"agent_starts", nil},
+	} {
+		if got := harnessTokens(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("harnessTokens(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
 }
 
-func TestHarnessLiteralMatcher(t *testing.T) {
-	for _, yes := range []string{
-		"claude", "codex", "agy", "grok", "antigravity", "Antigravity",
-		`s.harness='codex'`, `s.harness<>'claude'`, `IN ('claude','codex','agy')`,
-		`SELECT 1 FROM agy_prompts`, `codex_lists`, `.grok/auth.json`, `["claude"]`,
-		`AGY_CLI_DISABLE_AUTO_UPDATE=true`,
-	} {
-		if !harnessLiteralRE.MatchString(yes) {
-			t.Errorf("harnessLiteralRE did not match %q", yes)
+func TestRatchetGuardMutations(t *testing.T) {
+	parse := func(t *testing.T, name, src string) scannedFile {
+		t.Helper()
+		sf, err := parseBoxesFile(token.NewFileSet(), name, name, src)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return sf
 	}
-	for _, no := range []string{
-		"", "plain text", "pedagogy", "demagogy", "grokking", "strategy", "agents", "agent_starts",
-	} {
-		if harnessLiteralRE.MatchString(no) {
-			t.Errorf("harnessLiteralRE falsely matched %q", no)
+
+	t.Run("multi-harness SQL expansion in allowlisted string", func(t *testing.T) {
+		base := parse(t, "agents.go", `package boxes
+const keptThread = "(d.harness NOT IN ('codex','grok'))"
+func readAgent(harness string) { if harness == "claude" {} }
+`)
+		perm := map[string]map[permanentLiteral]int{"agents.go": {{fn: "readAgent", value: "claude"}: 1}}
+		debt := map[string]map[string]int{"agents.go": {"codex": 1}}
+		errs := checkSharedLiterals([]scannedFile{base}, perm, debt)
+		if len(errs) == 0 || !strings.Contains(errs[0], "grok:1") {
+			t.Fatalf("expected grok token failure, got %v", errs)
 		}
-	}
+	})
+
+	t.Run("permanent bootstrap JSON expanded with another harness", func(t *testing.T) {
+		f := parse(t, "host.go", "package boxes\nfunc RecordHost() { const harnesses = `[\"claude\",\"grok\"]`; _ = harnesses }\n")
+		perm := map[string]map[permanentLiteral]int{"host.go": {{fn: "RecordHost", value: `["claude"]`}: 1}}
+		errs := checkSharedLiterals([]scannedFile{f}, perm, nil)
+		joined := strings.Join(errs, "\n")
+		if !strings.Contains(joined, "missing 1 permanent compatibility literal") || !strings.Contains(joined, "grok:1") {
+			t.Fatalf("expected permanent mismatch + grok debt failure, got %v", errs)
+		}
+	})
+
+	t.Run("harness literal swapped in debt file", func(t *testing.T) {
+		f := parse(t, "helper.go", `package boxes
+func runHelper() string { return "grok" }
+`)
+		debt := map[string]map[string]int{"helper.go": {"claude": 1}}
+		errs := checkSharedLiterals([]scannedFile{f}, nil, debt)
+		if len(errs) == 0 || !strings.Contains(errs[0], "{grok:1}") || !strings.Contains(errs[0], "want {claude:1}") {
+			t.Fatalf("expected claude->grok swap failure, got %v", errs)
+		}
+	})
+
+	t.Run("permanent literal swapped for debt literal in same file", func(t *testing.T) {
+		f := parse(t, "agents.go", `package boxes
+const extra = "s.harness='claude'"
+func readAgent() {}
+`)
+		perm := map[string]map[permanentLiteral]int{"agents.go": {{fn: "readAgent", value: "claude"}: 1}}
+		errs := checkSharedLiterals([]scannedFile{f}, perm, nil)
+		joined := strings.Join(errs, "\n")
+		if !strings.Contains(joined, "missing 1 permanent compatibility literal") || !strings.Contains(joined, "debt harness tokens = {claude:1}") {
+			t.Fatalf("expected both permanent-missing and debt-unexpected errors, got %v", errs)
+		}
+	})
+
+	t.Run("permanent literal moved to another function", func(t *testing.T) {
+		f := parse(t, "agents.go", `package boxes
+func other() string { return "claude" }
+func readAgent() {}
+`)
+		perm := map[string]map[permanentLiteral]int{"agents.go": {{fn: "readAgent", value: "claude"}: 1}}
+		errs := checkSharedLiterals([]scannedFile{f}, perm, nil)
+		joined := strings.Join(errs, "\n")
+		if !strings.Contains(joined, "missing 1 permanent compatibility literal") || !strings.Contains(joined, "debt harness tokens = {claude:1}") {
+			t.Fatalf("expected enclosing-func mismatch failure, got %v", errs)
+		}
+	})
+
+	t.Run("clean shared file adding literal or import", func(t *testing.T) {
+		litFile := parse(t, "pick.go", `package boxes
+var x = "claude"
+`)
+		if errs := checkSharedLiterals([]scannedFile{litFile}, nil, nil); len(errs) == 0 {
+			t.Fatal("expected clean-file literal failure")
+		}
+		impFile := parse(t, "codecs.go", `package boxes
+import _ "github.com/afq984/noclip/internal/hub/boxes/claude"
+`)
+		if errs := checkSharedImports([]scannedFile{impFile}, nil); len(errs) == 0 {
+			t.Fatal("expected clean-file import failure")
+		}
+	})
+
+	t.Run("stale debt and sibling allowlist entries fail ratchet", func(t *testing.T) {
+		clean := parse(t, "helper.go", `package boxes
+func runHelper() {}
+`)
+		if errs := checkSharedLiterals([]scannedFile{clean}, nil, map[string]map[string]int{"helper.go": {"claude": 1}}); len(errs) == 0 {
+			t.Fatal("expected stale debt literal failure")
+		}
+		glue := parse(t, "agy.go", `package boxes
+import _ "github.com/afq984/noclip/internal/hub/boxes/claude"
+`)
+		if errs := checkSiblingImports([]scannedFile{glue}, nil); len(errs) == 0 {
+			t.Fatal("expected forbidden sibling import failure")
+		}
+		cleanGlue := parse(t, "codex.go", `package boxes
+import _ "github.com/afq984/noclip/internal/hub/boxes/codex"
+`)
+		if errs := checkSiblingImports([]scannedFile{cleanGlue}, map[string][]string{"codex.go": {boxesImportPrefix + "claude"}}); len(errs) == 0 {
+			t.Fatal("expected stale sibling allowlist failure")
+		}
+	})
 }

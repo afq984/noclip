@@ -152,6 +152,11 @@ func TestHarnessRegistryParity(t *testing.T) {
 		}
 
 		// Verify capability flags and unified codec metadata.
+		wantInheritsEffort := map[string]bool{
+			harness.ClaudeCode:  false,
+			harness.Codex:       true,
+			harness.Antigravity: true,
+		}
 		for _, id := range tableIDs {
 			c := codecs[id]
 			if c.harness.Kind != id {
@@ -162,8 +167,11 @@ func TestHarnessRegistryParity(t *testing.T) {
 				t.Errorf("codecs[%q] claude-legacy flags = (scan:%v legacyRow:%v init:%v), want all %v",
 					id, c.needsSessionScan, c.legacyStartRow, c.initOnAdmission, wantClaude)
 			}
-			if c.inheritsEffort != !wantClaude {
-				t.Errorf("codecs[%q].inheritsEffort = %v, want %v", id, c.inheritsEffort, !wantClaude)
+			wantInherit, listed := wantInheritsEffort[id]
+			if !listed {
+				t.Errorf("codecs[%q] missing explicit inheritsEffort expectation in parity table", id)
+			} else if c.inheritsEffort != wantInherit {
+				t.Errorf("codecs[%q].inheritsEffort = %v, want %v", id, c.inheritsEffort, wantInherit)
 			}
 			if (c.validModel != nil) != (id == harness.Antigravity) {
 				t.Errorf("codecs[%q].validModel set = %v, want %v", id, c.validModel != nil, id == harness.Antigravity)
@@ -172,6 +180,17 @@ func TestHarnessRegistryParity(t *testing.T) {
 				if c.commands == nil || len(c.commands()) == 0 {
 					t.Errorf("codecs[%q].commands returned no built-in commands", id)
 				}
+			}
+		}
+
+		for _, good := range []string{"claude", "codex", "agy", "grok", "a1-b2"} {
+			if !validHarnessKind(good) {
+				t.Errorf("validHarnessKind(%q) = false, want true", good)
+			}
+		}
+		for _, bad := range []string{"", "Claude", "1abc", "-abc", "a_b", "a b", "a'b", "a\x00b"} {
+			if validHarnessKind(bad) {
+				t.Errorf("validHarnessKind(%q) = true, want false", bad)
 			}
 		}
 
