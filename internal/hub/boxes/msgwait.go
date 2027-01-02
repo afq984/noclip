@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/afq984/noclip/internal/msgwire"
@@ -32,14 +33,17 @@ func (x *msgServer) wait(me asker, ids []string, late <-chan time.Time) msgwire.
 			return sayNo("bad_request", unreadable)
 		}
 		seen[id] = true
-		t, err := x.turnStatus(ctx, me, id)
+		t, err := x.turnStatus(ctx, agentSource+me.agent, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return sayNo("not_found", "No such receipt for this agent.")
 		}
 		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("box %s: reading turn status: %v", x.box, err)
+			}
 			return sayNo(msgwire.Busy, "noclip can't read its records right now")
 		}
-		t.Settled = t.State != "queued" && t.State != "running"
+		t.Settled = t.State != "queued" && t.State != "running" && t.State != "kept"
 		a.Turns = append(a.Turns, t)
 	}
 	return a
@@ -56,34 +60,45 @@ func receiptStatusSQL() string {
 	return `SELECT m.agent,coalesce(` + ShownName + `,''),r.job,m.accepted_at,coalesce(m.reason,''),
 	r.state,coalesce(i.outcome,''),` + sentReceipts + `,` + runGoing + `,
 	coalesce(i.instance,''),coalesce(i.process,0),coalesce(t.end_offset,0),t.payload,
-	e.turn IS NOT NULL OR ` + linkedPromptWritten + `
+	e.turn IS NOT NULL OR ` + linkedPromptWritten + `,
+	EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault'),
+	coalesce(d.disposition,''),coalesce(d.harness,''),d.resume_job IS NOT NULL AND EXISTS (
+	SELECT 1 FROM ` + starts + ` s WHERE s.box=d.box AND s.job=d.job AND ` + keptThread + `)
 	FROM box_sends m JOIN box_requests r USING(box,hub_id)
+	JOIN box_starts s ON s.box=r.box AND s.job=r.job
 	LEFT JOIN box_drivers d ON d.box=m.box AND d.agent=m.agent
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	LEFT JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.matched_hub_id=r.hub_id
 	AND e.decision='applied' AND e.turn IS NOT NULL AND (` + turnMessage + `)
 	LEFT JOIN box_events t INDEXED BY box_event_turn ON t.box=e.box AND t.instance=e.instance AND t.process=e.process
 	AND t.kind='result' AND t.turn=e.turn AND t.decision='applied'
-	WHERE m.box=? AND m.device_id=? AND r.source=m.device_id AND m.rid=? LIMIT 1`
+	WHERE m.box=? AND m.device_id=? AND r.source=m.device_id AND m.rid=?
+	ORDER BY e.end_offset,e.ordinal,t.end_offset,t.ordinal LIMIT 1`
 }
 
-func (x *msgServer) turnStatus(ctx context.Context, me asker, id string) (msgwire.Turn, error) {
+func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.Turn, error) {
 	t := msgwire.Turn{Receipt: id}
-	var state, input, instance string
+	var state, input, instance, disposition, harness string
 	var said, process int
-	var going, started bool
+	var going, started, fault, resumable bool
 	var offset int64
 	var payload []byte
 	db := x.m.store.DB
-	err := db.QueryRowContext(ctx, receiptStatus, x.box, agentSource+me.agent, id).Scan(
-		&t.Agent, &t.Name, &t.Run, &t.Since, &t.Detail, &state, &input, &said, &going, &instance, &process, &offset, &payload, &started)
+	err := db.QueryRowContext(ctx, receiptStatus, x.box, device, id).Scan(
+		&t.Agent, &t.Name, &t.Run, &t.Since, &t.Detail, &state, &input, &said, &going, &instance, &process, &offset, &payload, &started,
+		&fault, &disposition, &harness, &resumable)
 	if err != nil {
 		return t, err
 	}
-	for payload != nil {
+	if payload != nil {
 		var p turnResult
 		if err := json.Unmarshal(payload, &p); err != nil {
 			return t, err
+		}
+		if p.outcome() == "running" {
+			if err := x.follow(ctx, t, instance, process, &offset, &p, going && !fault); err != nil {
+				return t, err
+			}
 		}
 		t.State = p.outcome()
 		if t.State != "running" {
@@ -106,27 +121,103 @@ func (x *msgServer) turnStatus(ctx context.Context, me asker, id string) (msgwir
 			}
 			return t, err
 		}
-		err = db.QueryRowContext(ctx, `SELECT end_offset,payload FROM box_events
-	WHERE box=? AND instance=? AND process=? AND stream='stdout' AND end_offset>? AND kind='result' AND decision='applied'
-	ORDER BY end_offset,ordinal LIMIT 1`, x.box, instance, process, offset).Scan(&offset, &payload)
-		if errors.Is(err, sql.ErrNoRows) {
-			break
-		}
-		if err != nil {
-			return t, err
-		}
 	}
 	switch {
 	case expiredSend(t.Detail):
 		t.State = "expired"
 	case state == "discarded" || input == "notWritten" || said&saidStarted == 0 && said&(saidRefused|saidCancelled|saidDiscarded) != 0:
 		t.State = "discarded"
+		if t.Detail == "" {
+			switch {
+			case said&saidRefused != 0:
+				t.Detail = "refused"
+			case said&saidCancelled != 0:
+				t.Detail = "cancelled"
+			case input == "notWritten":
+				t.Detail = "not_written"
+			}
+		}
+	// keptSends moves a surviving hold only once its successor is ready.
+	case state == "held" && !going && (disposition == "starting" || disposition == "live"):
+		t.State = "queued"
+	case state == "held" && !going && resumable && startsIn(x.box, harness):
+		t.State, t.Detail = "kept", "Will deliver on resume. Do not resend."
+	case fault && going:
+		t.State, t.Detail = "error", "agent_suspended"
 	case !going:
 		t.State = "stopped"
 	case started || said&saidStarted != 0:
 		t.State = "running"
 	default:
 		t.State = "queued"
+		if input == "written" && said == 0 {
+			t.Detail = "awaiting_acknowledgement"
+		}
 	}
 	return t, nil
+}
+
+// Read the chain in one ordered range, stopping at the first settling result.
+const followingResults = `SELECT end_offset,payload FROM box_events
+	WHERE box=? AND instance=? AND process=? AND stream='stdout' AND end_offset>? AND kind='result' AND decision='applied'
+	ORDER BY end_offset,ordinal`
+
+type idleResult struct {
+	run    string
+	offset int64
+	since  time.Time
+}
+
+// A background list can empty just before the next turn opens. Require
+// two idle observations of the same result at least half a second apart.
+// After a hub restart the grace period starts again.
+func (x *msgServer) follow(ctx context.Context, t msgwire.Turn, instance string, process int, offset *int64, p *turnResult, live bool) error {
+	db := x.m.store.DB
+	rows, err := db.QueryContext(ctx, followingResults, x.box, instance, process, *offset)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(offset, &data); err != nil {
+			return err
+		}
+		*p = turnResult{}
+		if err := json.Unmarshal(data, p); err != nil {
+			return err
+		}
+		if p.outcome() != "running" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	idle := false
+	if live {
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM box_drivers d JOIN box_processes p ON p.box=d.box
+	WHERE d.box=? AND d.job=? AND p.instance=? AND p.process=? AND d.turn IS NULL AND d.disposition='live'
+	AND NOT EXISTS (SELECT 1 FROM box_events e WHERE (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
+	AND e.stream='stdout' AND e.end_offset>? AND e.kind='result' AND e.decision='applied')
+	AND coalesce(CAST(p.adapter_state AS TEXT)->>'$.background.agents',0)=0)`, x.box, t.Run, instance, process, *offset).Scan(&idle)
+		if err != nil {
+			return err
+		}
+	}
+	x.idleMu.Lock()
+	defer x.idleMu.Unlock()
+	last := x.idle[t.Agent]
+	switch {
+	case !idle:
+		delete(x.idle, t.Agent)
+	case last.run != t.Run || last.offset != *offset:
+		if x.idle == nil {
+			x.idle = map[string]idleResult{}
+		}
+		x.idle[t.Agent] = idleResult{t.Run, *offset, time.Now()}
+	case time.Since(last.since) >= 500*time.Millisecond:
+		p.Agents = 0
+	}
+	return nil
 }

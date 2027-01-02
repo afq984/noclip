@@ -92,6 +92,14 @@ func TestSendStates(t *testing.T) {
 			}
 			hear(w, kind, `{"`+key+`":"`+fact+`"}`)
 			reads(said[1])
+			if fact == "refused" || fact == "cancelled" {
+				x := msgServer{m: &Manager{store: f.db}, box: b.ID}
+				row, err := x.turnStatus(ctx, "device", testRID(n))
+				check(t, err)
+				if row.State != "discarded" || row.Detail != fact {
+					t.Fatal(row)
+				}
+			}
 		}
 		// Nothing goes after an unknown write. The next one needs an open agent.
 		f.exec(t, "UPDATE box_inputs SET outcome='written'; UPDATE box_processes SET input_state='open',exit_unknown=0")
@@ -181,14 +189,23 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 // join the other way round it walks all turns of the box.
 func TestQueriesStayBounded(t *testing.T) {
 	p := newOutputPeer(t)
-	for name, query := range map[string]string{"states": sendStates + "m.rid=?", "hitters": hitters,
+	for name, query := range map[string]string{"receipt": receiptStatus, "following": followingResults, "states": sendStates + "m.rid=?", "hitters": hitters,
 		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id",
 		"written since": writtenSince, "unsettled": unsettled, "next above": nextAbove} {
 		plan := queryPlan(t, p.db.DB, query)
+		if name == "following" {
+			if len(plan) != 1 || !strings.Contains(plan[0], "end_offset>?") {
+				t.Fatal(name, plan)
+			}
+			continue
+		}
 		if len(plan) < 5 {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
+			if name == "receipt" && (step == "SEARCH n USING PRIMARY KEY (box=? AND agent=?)" || step == "SEARCH a USING PRIMARY KEY (box=? AND job=?) LEFT-JOIN") {
+				continue
+			}
 			if !regexp.MustCompile(`hub_id=\?|hub_id>\?|SCAN json_each |^SCAN [dn]$|request_key=\?|rid=\?|turn=\?|end_offset<\?|input_id>\?|^SEARCH [ac] .*kind=\?|INDEX box_request_held |^SEARCH s USING INDEX sqlite_autoindex_box_starts|^SEARCH (p|q|d|b|f|boxes|devices|box_drivers|box_instances|box_processes|agent_models|agent_starts) |INDEX box_pending_input `).MatchString(step) &&
 				(name != "unsettled" || step != "SEARCH r USING INDEX box_request_job (box=? AND job=?)") { // the run that ends, once
 				t.Errorf("%s: %s", name, step)

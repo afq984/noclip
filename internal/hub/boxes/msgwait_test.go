@@ -127,3 +127,69 @@ func TestReceiptCommand(t *testing.T) {
 		t.Fatal(code, out, errs)
 	}
 }
+
+// Exercise the same indexed read against harness fixtures sent by a device.
+func (f *fleet) receiptState(t *testing.T, box, rid, want string) {
+	t.Helper()
+	x := msgServer{box: box, m: f.m}
+	until(t, "receipt "+want, func() bool {
+		row, err := x.turnStatus(t.Context(), "device", rid)
+		check(t, err)
+		return row.State == want
+	})
+}
+
+func TestWaitSuspended(t *testing.T) {
+	f := newPlayers(t)
+	f.play(t, "fault", opens, "wait fail", `{"type":"control_response","response":{}}`)
+	a := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: "fault", Name: "helper", Text: "@fault"})
+	if !a.OK {
+		t.Fatal(a)
+	}
+	kid := f.up(t, launch.HostID, a.Agent)
+	f.open(t, kid)
+	f.goOn(t, "fail")
+	until(t, "a stream fault", func() bool {
+		var suspended bool
+		check(t, f.db.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM box_stream_ranges f JOIN box_starts s USING(box,instance,process) WHERE s.job=? AND f.kind='fault' AND f.code='unmatched_reply')`, kid.Run).Scan(&suspended))
+		return suspended
+	})
+	got := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "wait", Receipts: []string{a.Receipt}})
+	if !got.OK || len(got.Turns) != 1 || got.Turns[0].State != "error" || got.Turns[0].Detail != "agent_suspended" || !got.Turns[0].Settled {
+		t.Fatal(got)
+	}
+}
+
+func TestWaitIdleAfterSubagents(t *testing.T) {
+	f := newPlayers(t)
+	f.play(t, "idle", opens, subagent, says("working"), "wait finish", noneLeft)
+	a := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: "idle", Name: "helper", Text: "@idle"})
+	if !a.OK {
+		t.Fatal(a)
+	}
+	kid := f.up(t, launch.HostID, a.Agent)
+	f.turns(t, kid, 1)
+	poll := func() msgwire.Turn {
+		got := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "wait", Receipts: []string{a.Receipt}})
+		if !got.OK || len(got.Turns) != 1 {
+			t.Fatal(got)
+		}
+		return got.Turns[0]
+	}
+	if row := poll(); row.Settled {
+		t.Fatal(row)
+	}
+	f.goOn(t, "finish")
+	until(t, "no more background agents", func() bool {
+		a, err := readAgent(t.Context(), f.db, launch.HostID, kid.Agent)
+		check(t, err)
+		return a.Background == nil
+	})
+	if row := poll(); row.Settled {
+		t.Fatal(row)
+	}
+	until(t, "idle settlement", func() bool { return poll().Settled })
+	if row := poll(); row.State != "completed" {
+		t.Fatal(row)
+	}
+}

@@ -511,8 +511,9 @@ func TestBoxStopKeepsAgentMessages(t *testing.T) {
 			quiet := []byte("#!/bin/sh\nexec /bin/cat >/dev/null\n")
 			check(t, os.WriteFile(cli, quiet, 0700))
 			kid = resume(kid, "quiet")
-			if a := f.request(t, box, boss, msgwire.Request{Op: "send", Key: "waits" + box, To: kid.Agent, Text: "waits for you"}); !a.OK {
-				t.Fatal(a)
+			sent := f.request(t, box, boss, msgwire.Request{Op: "send", Key: "waits" + box, To: kid.Agent, Text: "waits for you"})
+			if !sent.OK {
+				t.Fatal(sent)
 			}
 			q := Send{Device: "dev_phone", RID: randomRID(), Box: box, Agent: kid.Agent, Run: kid.Run, Kind: "text", Text: "the user's"}
 			s, err := f.m.Send(t.Context(), q, 1<<10, 8)
@@ -534,6 +535,21 @@ func TestBoxStopKeepsAgentMessages(t *testing.T) {
 			}
 			check(t, f.m.SetRunning(t.Context(), box, f.s, true))
 			f.opened(t, box)
+			check(t, os.WriteFile(cli, script, 0700))
+			boss = resume(f.current(t, box, boss.Agent), "receiver")
+			f.ready(t, box, boss.Agent)
+			status := func(want, run string) {
+				t.Helper()
+				a := f.request(t, box, boss, msgwire.Request{Op: "wait", Receipts: []string{sent.Receipt}})
+				if !a.OK || len(a.Turns) != 1 {
+					t.Fatal(a)
+				}
+				row := a.Turns[0]
+				if row.State != want || row.Run != run || row.Settled != (want == "completed") || want == "kept" && !strings.Contains(row.Detail, "Do not resend") {
+					t.Fatalf("want %s %s, got %+v", want, run, row)
+				}
+			}
+			status("kept", sent.Run)
 			// Neither a run that ends by itself nor one the user stops, both before
 			// it's ready, loses the message.
 			check(t, os.WriteFile(cli, []byte("#!/bin/sh\nexit 1\n"), 0700))
@@ -543,13 +559,19 @@ func TestBoxStopKeepsAgentMessages(t *testing.T) {
 				t.Fatal("after a run that exited:", held())
 			}
 			check(t, os.WriteFile(cli, quiet, 0700))
-			stop(resume(f.current(t, box, kid.Agent), "stopped"))
+			status("kept", sent.Run)
+			next := resume(f.current(t, box, kid.Agent), "stopped")
+			status("queued", sent.Run)
+			stop(next)
+			status("kept", sent.Run)
 			if held() != 1 {
 				t.Fatal("after a run that was stopped:", held())
 			}
 			check(t, os.WriteFile(cli, script, 0700))
 			kid = resume(f.current(t, box, kid.Agent), "again")
 			said := f.heard(t, kid, "waits for you")
+			f.turns(t, kid, 2)
+			status("completed", kid.Run)
 			if strings.Contains(said, "the user's") || held() != 0 {
 				t.Fatal(said, held())
 			}

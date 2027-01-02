@@ -267,9 +267,17 @@ func TestNotices(t *testing.T) {
 	program, err := os.ReadFile(cli)
 	check(t, err)
 	check(t, os.WriteFile(cli, []byte("#!/bin/sh\necho 'no such model' >&2\nexit 1\n"), 0700))
-	who := f.start(t, "broken", "hello")
+	failed := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Name: "broken", Key: "broken", Text: "hello"})
+	if !failed.OK {
+		t.Fatal(failed)
+	}
+	who := StartedAgent{Agent: failed.Agent}
 	if got := f.heard(t, f.boss, "didn't start: "+who.Agent); !strings.HasSuffix(got, `"broken". What it printed`+mark+"no such model") {
 		t.Errorf("%q", got)
+	}
+	status := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "wait", Receipts: []string{failed.Receipt}})
+	if !status.OK || len(status.Turns) != 1 || !status.Turns[0].Settled || status.Turns[0].State != "discarded" {
+		t.Fatal(status)
 	}
 	if got := f.notices(t, who); got != "failed" {
 		t.Error(got)

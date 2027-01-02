@@ -42,8 +42,9 @@ an uncertain attempt with a newer version or a prompt above the old 16 KiB cap g
 
 `start`, `send` and `present` have a `key`, generated once per invocation and reused on every automatic retry.
 For `start` and `send`, set `--key KEY` (1–64 ASCII letters, digits, underscores or hyphens) to retry across invocations.
-Use a fresh key for each new request. Repeating the key with identical input gives the original receipt and run,
-even after a hub restart or receiver resume. Changing the request under a saved key fails.
+Use a fresh key for each new request. Repeating the key with identical input gives the same receipt,
+even after a hub restart or receiver resume. The `run` field names the run holding or handling the message.
+When a retained message moves to a ready successor run, both retries and polls show that new run. Changing the request under a saved key fails.
 
 ### `start`
 
@@ -105,14 +106,22 @@ Each poll sends `op: "wait"` and `receipts`, a list of 1–64 distinct receipts,
 Only the sending agent in the same box may read a receipt. Unknown and foreign receipts give `not_found`
 for the whole poll. The command retries busy or lost connections with pauses from 0.5 to 2 seconds.
 
-The answer has a `turns` array in request order. Each row gives `receipt`, `agent`, `name` when available, original
+The answer has a `turns` array in request order. Each row gives `receipt`, `agent`, `name` when available,
 `run`, `since` (save time in Unix milliseconds), `state`, `settled` and optional `detail`.
-`queued` includes held messages and pending delivery. `running` includes turns waiting for subagents.
+`queued` includes pending delivery and a hold waiting for a run to become ready. A hold retained after a box
+or host stop reads `kept` while the receiver awaits resume. It will deliver on resume. Do not resend it.
+Both states remain unsettled. Use a timeout if the receiver may stay stopped.
+
+`running` includes turns waiting for subagents. If the last subagent ends without a follow-up turn,
+two observations at least half a second apart with no open turn and no active subagents settle the result.
+A hub restart resets that observation period. A stream fault that suspends a live agent settles unresolved
+work as `error` with detail `agent_suspended`.
 `completed`, `question`, `error`, `interrupted`, `stopped`, `discarded` and `expired` are settled.
 A question needs another message. A later turn leaves that question's receipt settled.
 
 The command exits 0 when any turn settles, or all with `--all`. It waits indefinitely by default.
-`--timeout SEC` takes whole seconds. Zero checks once. At a positive deadline the command allows up to 100 ms for a final snapshot. On timeout the command exits 124 and shows all
+`--timeout SEC` takes whole seconds. Zero checks once. At a positive deadline the command allows up to 100 ms for a final snapshot.
+On timeout the command exits 124 and shows all
 last observed states, using `unknown` if no poll succeeded. Waiting and timing out never cancel work.
 JSON output gives `turns` and `timedOut`.
 

@@ -141,7 +141,11 @@ func (w waitOptions) poll(socket string, line []byte, ids []string, out, errs io
 		}
 	} else {
 		for _, row := range last {
-			fmt.Fprintf(out, "%s  %s  %s  %s\n", row.Receipt, row.State, row.Agent, row.Name)
+			detail := ""
+			if row.Detail != "" {
+				detail = fmt.Sprintf("  %q", row.Detail)
+			}
+			fmt.Fprintf(out, "%s  %s  %s  %s%s\n", row.Receipt, row.State, row.Agent, row.Name, detail)
 		}
 	}
 	return code

@@ -73,6 +73,9 @@ type msgServer struct {
 	ctx   context.Context // ends when the box closes
 	saves chan struct{}   // one for each request that is being saved
 
+	idleMu sync.Mutex
+	idle   map[string]idleResult // last deferred result observed idle, by receiver
+
 	listed sync.Mutex // over the reading that list answers from
 	agents []hub.Agent
 	read   time.Time // when it was begun; zero: read again

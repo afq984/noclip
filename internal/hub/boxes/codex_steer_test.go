@@ -73,6 +73,7 @@ func TestCodexSteered(t *testing.T) {
 	gets(" turn/start")
 	a, b, c := sends("A"), sends("B"), sends("C")
 	gets("")
+	f.receiptState(t, id, a, "queued")
 	reads(a, "queued ") // while the model writes, though Codex wouldn't have read it yet
 	goes("prompt")
 	gets(" turn/steer")
@@ -83,10 +84,15 @@ func TestCodexSteered(t *testing.T) {
 	reads(a, "done delivered")
 	reads(b, "queued ")
 	reads(c, "queued ")
+	f.receiptState(t, id, a, "running")
+	f.receiptState(t, id, b, "queued")
 	goes("steer2")
 	gets(" turn/start turn/steer")
 	reads(b, "done delivered")
 	reads(c, "done delivered")
+	for _, rid := range []string{a, b, c} {
+		f.receiptState(t, id, rid, "completed")
+	}
 	if got := codexHeard(t, dir); !slices.Equal(got, []string{"Go.", "A", "B", "B", "C"}) {
 		t.Errorf("heard %q", got)
 	}

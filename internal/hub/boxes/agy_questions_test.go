@@ -136,6 +136,8 @@ func TestAgyQuestionLive(t *testing.T) {
 		})
 	}
 	status("blocked")
+	f.receiptState(t, id, first, "question")
+	f.receiptState(t, id, second, "queued")
 	f.hub(t)
 	f.opened(t, id)
 	f.ready(t, id, a.Agent)
@@ -155,6 +157,8 @@ func TestAgyQuestionLive(t *testing.T) {
 		t.Errorf("heard %q", got)
 	}
 	status("idle")
+	f.receiptState(t, id, first, "question")
+	f.receiptState(t, id, second, "completed")
 	says := f.appSays(t, "device")
 	if says[answer].PromptUID != "" || says[answer].Outcome != "delivered" || says[first].PromptUID == "" || says[second].PromptUID == "" {
 		t.Errorf("the app hears %+v", says)
