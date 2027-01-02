@@ -195,7 +195,7 @@ func (r record) decode(running bool) step {
 		if text == "" {
 			return bad("damaged-row")
 		}
-		add(notice("system", t.OneLine(t.Head(text, 1024))))
+		add(notice("system", text))
 	case 132:
 		asked := unpack(m.at(4))
 		call := call(asked.text(1), asked.text(2), asked.at(3))

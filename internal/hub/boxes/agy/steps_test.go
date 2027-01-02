@@ -2,6 +2,7 @@ package agy
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"strings"
@@ -293,5 +294,25 @@ func TestStartingTool(t *testing.T) {
 	got := r.decode(true)
 	if !got.active || len(got.Events) != 1 || got.Events[0].Call == nil {
 		t.Fatal(got)
+	}
+}
+
+func TestSystemNoticeKeepsFullText(t *testing.T) {
+	s, _ := database(t, "schema", "steps")
+	r := readStep(t, s, 11)
+	msg := "Task id \"11111111-1111-4111-8111-111111111111/task-10\" was canceled with result:\n" +
+		"Tool execution was canceled\n" +
+		"Log: file:///home/user/.gemini/antigravity-cli/brain/11111111-1111-4111-8111-111111111111/.system_generated/tasks/task-10.log\n" +
+		strings.Repeat("x", 1200)
+	wireBytes := func(field uint64, data []byte) []byte {
+		b := binary.AppendUvarint(nil, field<<3|2)
+		b = binary.AppendUvarint(b, uint64(len(data)))
+		return append(b, data...)
+	}
+	body := append([]byte{8, 101, 32, 3}, wireBytes(114, wireBytes(4, wireBytes(4, []byte(msg))))...)
+	r.Kind, r.Status, r.Body = 101, 3, body
+	got := r.decode(true).Events
+	if len(got) != 1 || got[0].Notice == nil || got[0].Notice.Code != "system" || got[0].Notice.Text != msg {
+		t.Fatalf("got %+v, want full %d-byte system notice", got, len(msg))
 	}
 }
