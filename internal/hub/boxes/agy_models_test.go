@@ -267,7 +267,7 @@ func TestAgyWaitingPick(t *testing.T) {
 		q := ofHub("model")
 		line, err := agyLine(agy.ModelLine(adapter.LineID(p.k.Box, q.Source, q.Key), now.session, now.use.Model, now.use.Effort))
 		check(t, err)
-		told, sends, err := p.saveTold(t.Context(), input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), digest: make([]byte, 32)}, w, now, now.use)
+		told, sends, err := p.saveTold(t.Context(), input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), digest: make([]byte, 32)}, w, now)
 		if err != nil || sends != send {
 			t.Fatalf("sends it: %v (%v)", sends, err)
 		}
@@ -316,108 +316,4 @@ func TestAgyWaitingPick(t *testing.T) {
 	p.reads(t, p.k, thread1, "", "")
 	p.writes(t, p.k, acpReply("session/new", told.LineID, `{"sessionId":"`+thread1+`"}`)) // no answer to this
 	p.reads(t, p.k, thread1, "", "unmatched_reply")
-}
-
-// Upgrading from an earlier hub whose pickForTurn carried a previous model's
-// effort onto an effort-less model (plain-1) clears the stale effort for
-// already-applied choices, pending choices (live and resumed), and pre-upgrade
-// children whose inherited effort was saved with request=0 — and persists the
-// cleaned effort in both turn_models and agent_choices.
-func TestAgyLegacyEffortUpgrade(t *testing.T) {
-	const id = launch.HostID
-	f := agyFleet(t)
-	dir := t.TempDir()
-	for name, data := range map[string]string{"session": thread1, "models": agyModels} {
-		check(t, os.WriteFile(dir+"/"+name, []byte(data), 0600))
-	}
-	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{
-		Device: "device", Key: "base", Box: id, Harness: "agy", Folder: dir,
-		Message: StartMessage{RID: randomRID(), Text: "One."},
-	})
-	check(t, err)
-	sent := func(want string) {
-		t.Helper()
-		until(t, want, func() bool { return agySent(t, dir) == want })
-	}
-	sent("text")
-
-	resume := func(key string) {
-		t.Helper()
-		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: "stop-" + key, Box: id, Agent: a.Agent, Run: a.Run}))
-		f.ended(t, id, a.Agent)
-		check(t, os.Remove(dir+"/in"))
-		a.Run, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "device", Key: key, Box: id, Agent: a.Agent, Run: a.Run})
-		check(t, err)
-		f.ready(t, id, a.Agent)
-	}
-	checkClean := func(what, agent string) {
-		t.Helper()
-		if eff, err := chosen(t.Context(), f.db.DB, id, agent, "effort"); err != nil || eff != "" {
-			t.Errorf("%s: chosen effort = %q (%v), want empty", what, eff, err)
-		}
-		var tmEff string
-		check(t, f.db.DB.QueryRow("SELECT effort FROM turn_models WHERE box=? AND agent=?", id, agent).Scan(&tmEff))
-		if tmEff != "" {
-			t.Errorf("%s: turn_models.effort = %q, want empty", what, tmEff)
-		}
-	}
-
-	// 1. Legacy already-applied choice (plain-1 + high saved with request > 0 on pre-upgrade hub).
-	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
-	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',7,'plain-1',1),(?1,?2,'effort',7,'high',2)", id, a.Agent)
-	f.exec(t, "UPDATE turn_models SET model='plain-1',effort='high',next_model=NULL,next_effort=NULL,named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
-	resume("applied")
-	f.sendsAgy(t, a, "Two.")
-	sent("model:plain-1 text")
-	checkClean("legacy already-applied resume", a.Agent)
-
-	// When Antigravity's own default is plain-1, legacy already-applied (plain-1, high) matches without set_model.
-	plainDefault := strings.Replace(agyModels, `"currentModelId":"vast-3-high"`, `"currentModelId":"plain-1"`, 1)
-	check(t, os.WriteFile(dir+"/models", []byte(plainDefault), 0600))
-	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
-	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',8,'plain-1',1),(?1,?2,'effort',8,'high',2)", id, a.Agent)
-	f.exec(t, "UPDATE turn_models SET model='plain-1',effort='high',next_model=NULL,next_effort=NULL,named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
-	resume("applied-default")
-	f.sendsAgy(t, a, "Three.")
-	sent("text")
-	checkClean("legacy already-applied matching default", a.Agent)
-	check(t, os.WriteFile(dir+"/models", []byte(agyModels), 0600))
-
-	// 2a. Legacy pending choice saved before upgrade, dispatched live without resuming.
-	// saveTold must persist the cleaned effort so turnBegan writes "" into both tables.
-	resume("live-pending")
-	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
-	f.exec(t, "UPDATE turn_models SET model='vast-3',effort='high',next_model='plain-1',next_effort='high',named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
-	if got, err := f.m.AgentModels(t.Context(), id, a.Agent); err != nil || got.Value != "plain-1" || got.Next == nil || *got.Next != (hub.ModelUse{Model: "Plain 1"}) {
-		t.Errorf("legacy pending AgentModels: %+v (%v)", got, err)
-	}
-	f.sendsAgy(t, a, "Four.")
-	sent("model:plain-1 text")
-	checkClean("legacy pending live dispatch", a.Agent)
-
-	// 2b. Legacy pending choice saved before upgrade, dispatched after a resume.
-	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
-	f.exec(t, "UPDATE turn_models SET model='vast-3',effort='high',next_model='plain-1',next_effort='high',named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
-	resume("resumed-pending")
-	f.sendsAgy(t, a, "Five.")
-	sent("model:plain-1 text")
-	checkClean("legacy pending resumed dispatch", a.Agent)
-
-	// 3. Pre-upgrade child created on 309daecc46eb that inherited stale (plain-1, high)
-	// with request=0 and upgraded before its first model dispatch.
-	dir2 := t.TempDir()
-	for name, data := range map[string]string{"session": thread2, "models": agyModels, "wait-session": ""} {
-		check(t, os.WriteFile(dir2+"/"+name, []byte(data), 0600))
-	}
-	child, err := f.m.StartAgent(t.Context(), f.s, AgentStart{
-		Device: "device", Key: "pre-upgrade-child", Box: id, Harness: "agy", Folder: dir2,
-		Message: StartMessage{RID: randomRID(), Text: "Child task."},
-	})
-	check(t, err)
-	// Simulate the pre-upgrade chooseFirst rows (request=0, took=0) for inherited (plain-1, high)
-	// before session/new completes and before first model dispatch.
-	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',0,'plain-1',0),(?1,?2,'effort',0,'high',0)", id, child.Agent)
-	check(t, os.Remove(dir2+"/wait-session"))
-	until(t, "pre-upgrade child sends plain-1 cleanly", func() bool { return agySent(t, dir2) == "model:plain-1 text" })
-	checkClean("pre-upgrade child with request=0 stale effort", child.Agent)
 }

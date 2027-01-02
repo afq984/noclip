@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
@@ -367,13 +368,52 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 	}
 	until(t, "agy set_model swift-3-high", func() bool { return agySent(t, ad1) == "model:swift-3-high text" })
 
-	// A legacy upgraded Antigravity parent with (plain-1, high) does not pass stale effort onto a child.
-	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", launch.HostID, agyStarter.Agent)
-	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',9,'plain-1',1),(?1,?2,'effort',9,'high',2)", launch.HostID, agyStarter.Agent)
-	adLegacy := agyDir(thread(24))
-	ag3 := ask(agyStarter, "", adLegacy, "", "")
-	if !ag3.OK {
-		t.Fatalf("agy child of legacy plain-1+high parent: %+v", ag3)
+	// If a list refresh removes "medium" from swift-3 while "high" remains, resuming ag1 or
+	// starting a same-harness child still requests swift-3-medium and refuses with model_gone
+	// rather than silently substituting swift-3-high.
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "agy", []claude.Model{
+			{Value: "vast-3", Name: "Vast 3", Efforts: []string{"high", "low"}, Usual: "high"},
+			{Value: "swift-3", Name: "Swift 3", Efforts: []string{"high"}, Usual: "high"},
+			{Value: "plain-1", Name: "Plain 1"},
+		}, true)
+	}))
+	noMedium := strings.Replace(agyModels, `,{"modelId":"swift-3-medium","name":"Swift 3 (Medium)"}`, "", 1)
+	check(t, os.WriteFile(ad0+"/models", []byte(noMedium), 0600))
+	check(t, os.WriteFile(ad0+"/fails-model", nil, 0600))
+	f.paired(t, "device")
+	check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: "stop-ag1", Box: launch.HostID, Agent: ag1.Agent, Run: agyStarter.Run}))
+	f.ended(t, launch.HostID, ag1.Agent)
+	check(t, os.Remove(ad0+"/in"))
+	resumedRun, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "device", Key: "resume-ag1", Box: launch.HostID, Agent: ag1.Agent, Run: agyStarter.Run})
+	check(t, err)
+	f.ready(t, launch.HostID, ag1.Agent)
+	if count(t, f.db, "harness_lists WHERE harness='agy' AND list LIKE '%swift-3%' AND list NOT LIKE '%medium%'") != 1 {
+		t.Fatal("harness_lists did not drop medium from swift-3")
 	}
-	until(t, "agy child sends plain-1 without stale effort", func() bool { return agySent(t, adLegacy) == "model:plain-1 text" })
+	if bad := ask(f.boss, "agy", ad0, "swift-3", "medium"); bad.Error != "bad_request" {
+		t.Errorf("explicit swift-3 medium after list refresh: %+v", bad)
+	}
+	rid := f.sendsAgy(t, StartedAgent{Agent: ag1.Agent, Run: resumedRun}, "Again.")
+	until(t, "resumed ag1 refused with model_gone", func() bool {
+		s := f.appSays(t, "device")[rid]
+		return s.State == "done" && s.Outcome == "refused" && s.Reason == noModel
+	})
+	if got := agySent(t, ad0); got != "model:swift-3-medium" {
+		t.Errorf("resumed ag1 after list refresh sent %q, want model:swift-3-medium", got)
+	}
+
+	adGone := agyDir(thread(24))
+	check(t, os.WriteFile(adGone+"/models", []byte(noMedium), 0600))
+	check(t, os.WriteFile(adGone+"/fails-model", nil, 0600))
+	ag3 := ask(StartedAgent{Agent: ag1.Agent, Run: resumedRun}, "", adGone, "", "")
+	if !ag3.OK {
+		t.Fatalf("agy child inheriting swift-3+medium after list refresh: %+v", ag3)
+	}
+	until(t, "agy child refused with model_gone", func() bool {
+		return count(t, f.db, "box_sends m JOIN box_requests r USING(box,hub_id) WHERE m.agent='"+ag3.Agent+"' AND r.state='discarded' AND m.reason='"+noModel+"'") == 1
+	})
+	if got := agySent(t, adGone); got != "model:swift-3-medium" {
+		t.Errorf("agy child after list refresh sent %q, want model:swift-3-medium", got)
+	}
 }

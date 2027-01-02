@@ -91,14 +91,6 @@ func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payl
 			t.next = &last
 		}
 	}
-	if forgets && t.next != nil {
-		list, _, err := readOffered(ctx, c, harness)
-		if err != nil {
-			return err
-		}
-		norm := offeredUse(list, *t.next)
-		t.next = &norm
-	}
 	had := t.next != nil && *t.next == said
 	switch {
 	case forgets:
@@ -227,16 +219,6 @@ func waitingPick(ctx context.Context, db rowReader, w input) (p pick, err error)
 	return p, err
 }
 
-// offeredUse adjusts use to an effort that list offers for its model: empty for
-// an effort-less model, or the model's usual effort when use.Effort isn't offered.
-// Models not in list keep use unchanged.
-func offeredUse(list []claude.Model, use modelUse) modelUse {
-	if m, ok := listedModel(list, use.Model); ok && !slices.Contains(m.Efforts, use.Effort) {
-		use.Effort = m.Usual
-	}
-	return use
-}
-
 // tellModel tells the harness what the user picked before the held message w begins a turn, and
 // says whether w can go now. The harness's answer wakes the loop, which looks at w again.
 func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error) {
@@ -248,7 +230,12 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 	if err != nil {
 		return false, err
 	}
-	use := offeredUse(list, p.use)
+	use := p.use
+	if m, ok := listedModel(list, use.Model); ok && len(m.Efforts) == 0 {
+		use.Effort = ""
+	} else {
+		use.Effort = cmp.Or(use.Effort, m.Usual)
+	}
 	q := ofHub("model")
 	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
 	if err != nil {
@@ -260,13 +247,13 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		if err := begin(); err != nil {
 			return input{}, false, err
 		}
-		return db.saveTold(ctx, told, w, p, use)
+		return db.saveTold(ctx, told, w, p)
 	})
 	return false, err
 }
 
 // saveTold saves the request that tells it, unless another pass did or the user picked something else.
-func (r records) saveTold(ctx context.Context, told, w input, was pick, use modelUse) (input, bool, error) {
+func (r records) saveTold(ctx context.Context, told, w input, was pick) (input, bool, error) {
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		if now, err := waitingPick(ctx, c, w); err != nil || now != was {
@@ -274,12 +261,6 @@ func (r records) saveTold(ctx context.Context, told, w input, was pick, use mode
 		}
 		if err := allocate(ctx, c, &told, &send, false, nil, nil); err != nil || !send {
 			return err
-		}
-		if use != was.use {
-			if err := changeOne(ctx, c, `UPDATE turn_models SET next_model=?3,next_effort=?4`+ofAgent+`
-				AND next_model=?5 AND next_effort=?6`, w.Box, w.Job, use.Model, use.Effort, was.use.Model, was.use.Effort); err != nil {
-				return err
-			}
 		}
 		_, err := forTurn(ctx, c, told)
 		return err
@@ -350,8 +331,6 @@ func (m *Manager) pickForTurn(ctx context.Context, q AgentChoice, harness string
 		case levels:
 			was, _ := listedModel(list, from.Model)
 			to.Effort = goesWith(m, t.level, cmp.Or(from.Effort, was.Usual))
-		case codecs[harness].setModel != nil:
-			to.Effort = ""
 		default: // the harness keeps the one it has
 			to.Effort = from.Effort
 		}
