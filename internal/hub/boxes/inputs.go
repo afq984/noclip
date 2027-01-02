@@ -75,6 +75,7 @@ type input struct {
 	Outcome        client.Outcome
 	digest         []byte
 	steer          string // harness of a saved steer still awaiting settlement
+	opening        string // harness whose write may need its turn undone
 }
 
 // Check a linked send against the original job even after a Resume.
@@ -108,6 +109,9 @@ func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	}
 	// A new encoder version can still settle an earlier write of the same harness.
 	if w.State == "dispatched" && w.Body != nil {
+		if w.Kind == "message" && codecs[harness].undoOpening != nil {
+			w.opening = harness
+		}
 		if steers := codecs[harness].steers; steers != nil && steers(w.Body) {
 			w.steer = harness
 		}
@@ -674,7 +678,7 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 		}
 		if outcome == client.NotWritten && saved.Kind == "message" && saved.LineID != "" {
 			ok := true
-			if undo := codecForLine(saved.LineVersion).undoOpening; undo != nil {
+			if undo := codecs[saved.opening].undoOpening; undo != nil {
 				if ok, err = undo(ctx, c, saved); err != nil {
 					return err
 				}

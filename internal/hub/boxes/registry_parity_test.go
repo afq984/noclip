@@ -385,3 +385,22 @@ func TestHarnessRegistryParity(t *testing.T) {
 		}
 	})
 }
+
+func TestRegisterDeliveryHooks(t *testing.T) {
+	for name, omit := range map[string]func(*codec){
+		"endedTurns":  func(c *codec) { c.endedTurns = nil },
+		"rehold":      func(c *codec) { c.rehold = nil },
+		"settleSteer": func(c *codec) { c.settleSteer = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := codexCodec()
+			omit(&h)
+			defer func() {
+				if recover() == nil {
+					t.Error("accepted incomplete delivery hooks")
+				}
+			}()
+			register(h)
+		})
+	}
+}

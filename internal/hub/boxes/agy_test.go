@@ -424,3 +424,15 @@ func TestAgyStartIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestAgySettlementEarlierVersion(t *testing.T) {
+	p, w := openAgy(t)
+	p.exec(t, "UPDATE box_requests SET line_version='earlier' WHERE hub_id=?", w.HubID)
+	check(t, p.settleInput(t.Context(), w, client.NotWritten))
+	p.reads(t, p.k, thread1, "", "")
+	got, err := loadInput(t.Context(), p.db.DB, p.k, w.request)
+	check(t, err)
+	if got.State != "held" || count(t, p.db, "agy_prompts") != 0 {
+		t.Fatal("failed to undo earlier prompt", got)
+	}
+}

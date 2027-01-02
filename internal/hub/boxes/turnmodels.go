@@ -82,9 +82,6 @@ func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload [
 		k.Box, k.Job).Scan(&create, &agent, &level, &request); err != nil {
 		return err
 	}
-	if !create && !h.forgetsSettings() && said == (modelUse{}) {
-		return nil
-	}
 	t, found, err := readTurnModel(ctx, c, k.Box, agent)
 	if err != nil {
 		return err

@@ -595,3 +595,27 @@ func TestRegisterLineVersions(t *testing.T) {
 		}()
 	}
 }
+
+// An empty resume must release a pick that was sent but never acknowledged.
+func TestRestartUnansweredSetting(t *testing.T) {
+	p := newTurnPeer(t, "")
+	p.resumed(t, "vast", "null")
+	ctx := t.Context()
+	check(t, p.pick(t, "wide", "max"))
+	w := p.sends(t, "wide max")
+	check(t, p.settleInput(ctx, w, client.Written))
+	before, err := waitingPick(ctx, p.db.DB, w)
+	check(t, err)
+	if before.state != "told" || before.request != int64(w.HubID) {
+		t.Fatalf("before resume: %+v", before)
+	}
+	h := codec{setModel: func(string, string, modelUse) (inputLine, error) { panic("unexpected delivery at resume") }}
+	check(t, p.db.Tx(ctx, func(c *sql.Conn) error { return h.resumeModels(ctx, c, p.k, []byte(`{}`)) }))
+	got, _, err := readTurnModel(ctx, p.db.DB, p.b.ID, "x")
+	check(t, err)
+	after, err := waitingPick(ctx, p.db.DB, w)
+	check(t, err)
+	if got.named != nil || got.next == nil || *got.next != before.use || after.state != "tell" {
+		t.Errorf("after resume: named %+v next %+v state %q", got.named, got.next, after.state)
+	}
+}

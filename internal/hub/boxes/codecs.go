@@ -217,6 +217,12 @@ func register(all ...codec) {
 		if c.line == "" || lines[c.line] {
 			panic("boxes: empty or duplicate line version for " + c.harness.Kind)
 		}
+		if c.receipt != nil && c.endedTurns == nil {
+			panic("boxes: missing receipt history for " + c.harness.Kind)
+		}
+		if c.steers != nil && (c.rehold == nil || c.settleSteer == nil) {
+			panic("boxes: incomplete steering hooks for " + c.harness.Kind)
+		}
 		lines[c.line] = true
 	}
 	codecs = make(map[string]codec, len(all))
