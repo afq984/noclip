@@ -188,7 +188,7 @@ func marshalWire(v any) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-const unreadable = "noclip can't read this request. Nothing was sent."
+const unreadable = msgwire.Unreadable
 
 func sayNo(code, message string) msgwire.Answer { return msgwire.Answer{Error: code, Message: message} }
 

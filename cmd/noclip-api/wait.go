@@ -18,6 +18,8 @@ Get receipts from start --json or send --json. Wait for any of up to 64
 turns to settle, or every turn with --all. The default has no timeout.
 Use --timeout 0 to check once. A timeout prints the last observations and
 exits 124. Waiting never cancels work.
+A kept message waits for the receiver to resume. Do not resend it.
+Use --timeout if the receiver may stay stopped.
 `
 
 type waitOptions struct {

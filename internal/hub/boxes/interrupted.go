@@ -25,10 +25,10 @@ const runBefore = `SELECT coalesce(s.origin_job,''),s.origin_turn IS NOT NULL,
 // interrupt of its own, and Claude Code can still abort the turn as its input closes. Claude Code's result then has a
 // terminal reason, Codex's a status. A turn that completed as the Stop came isn't
 // one, and Codex mostly exits before it says anything, which leaves the turn open.
-var stoppedTurn = `SELECT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=?1 AND r.job=?2 AND r.kind='stop')
+var stoppedTurn = `SELECT EXISTS (SELECT 1 FROM box_requests r INDEXED BY box_request_job WHERE r.box=?1 AND r.job=?2 AND r.kind='stop')
 	AND coalesce((SELECT CASE WHEN json_valid(CAST(e.payload AS TEXT))
 			THEN coalesce(CAST(e.payload AS TEXT)->>'terminal','') GLOB 'aborted*' OR CAST(e.payload AS TEXT)->>'status' IS 'interrupted' ELSE 0 END
-			AND NOT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
+			AND NOT EXISTS (SELECT 1 FROM box_requests r INDEXED BY box_request_job WHERE r.box=s.box AND r.job=s.job AND r.kind='interrupt'
 				AND CASE WHEN ` + tookLate + ` THEN ` + hitTurn + `=e.turn ELSE r.turn=e.turn END)
 		FROM box_starts s CROSS JOIN box_events e ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.stream='stdout'
 		WHERE s.box=?1 AND s.job=?2 AND e.kind='result' AND e.decision='applied'

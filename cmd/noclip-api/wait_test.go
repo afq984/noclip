@@ -93,7 +93,9 @@ func TestPollDeadline(t *testing.T) {
 
 func TestExplicitKeyUncertainty(t *testing.T) {
 	for name, answer := range map[string]string{
-		"absent": "", "lost": "", "busy": `{"error":"busy"}`, "token": `{"error":"token","message":"expired"}`, "rollback": `{"error":"bad_request","message":"bad version"}`, "size": `{"error":"bad_request","message":"too long"}`,
+		"absent": "", "lost": "", "busy": `{"error":"busy"}`, "token": `{"error":"token","message":"expired"}`,
+		"rollback": `{"error":"bad_request","message":"` + msgwire.Unreadable + `"}`,
+		"size":     `{"error":"bad_request","message":"` + msgwire.InvalidMessage + `"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "s")
@@ -137,5 +139,21 @@ func TestLastPoll(t *testing.T) {
 	code, out, _ := command(h.path, "", timing{time.Minute, time.Second, 2 * time.Second}, "wait", "a", "--timeout", "1")
 	if code != done || !strings.Contains(out, "completed") || len(h.got()) != 2 {
 		t.Fatal(code, out)
+	}
+}
+
+func TestKeyedStartRefusal(t *testing.T) {
+	const answer = `{"ok":false,"error":"bad_request","message":"That name, harness, model or effort can't be used. Nothing was started."}` + "\n"
+	for _, lost := range []bool{false, true} {
+		h := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
+			if lost && i == 0 {
+				return ""
+			}
+			return answer
+		})
+		code, out, errs := command(h.path, "task", quick, "start", "--name", "helper", "--key", "k", "--json", "--model", "typo")
+		if code != refused || out != answer || strings.Contains(errs, "Retry") {
+			t.Fatal(code, out, errs)
+		}
 	}
 }

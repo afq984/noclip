@@ -129,6 +129,14 @@ func TestSendStates(t *testing.T) {
 	quiet := send()
 	check(t, f.settleInput(ctx, quiet, client.Written))
 	reads("sending")
+	f.exec(t, "UPDATE box_processes SET exit_unknown=1")
+	x := msgServer{m: &Manager{store: f.db}, box: b.ID}
+	row, err := x.turnStatus(ctx, "device", testRID(n))
+	check(t, err)
+	if row.State != "error" || row.Detail != "exit_unknown" {
+		t.Fatal(row)
+	}
+	f.exec(t, "UPDATE box_processes SET exit_unknown=0")
 	before := version
 	n++
 	s = prompt(b, k)
@@ -176,7 +184,7 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 		var id, parent, unused int
 		var detail string
 		check(t, rows.Scan(&id, &parent, &unused, &detail))
-		if (strings.HasPrefix(detail, "SEARCH ") || strings.HasPrefix(detail, "SCAN ")) && !strings.Contains(detail, "subquery") { // SEARCH or SCAN
+		if (strings.HasPrefix(detail, "SEARCH ") || strings.HasPrefix(detail, "SCAN ")) && detail != "SCAN CONSTANT ROW" && !strings.Contains(detail, "subquery") { // SEARCH or SCAN
 			plan = append(plan, detail)
 		}
 	}
@@ -189,7 +197,7 @@ func queryPlan(t *testing.T, db *sql.DB, query string) (plan []string) {
 // join the other way round it walks all turns of the box.
 func TestQueriesStayBounded(t *testing.T) {
 	p := newOutputPeer(t)
-	for name, query := range map[string]string{"receipt": receiptStatus, "following": followingResults, "states": sendStates + "m.rid=?", "hitters": hitters,
+	for name, query := range map[string]string{"idle": idleCheck, "interrupted": interruptCheck, "receipt": receiptStatus, "following": followingResults, "states": sendStates + "m.rid=?", "hitters": hitters,
 		"old holds": selectInput + whereOld + " ORDER BY r.hub_id", "heads": selectInput + whereHead + " ORDER BY r.hub_id",
 		"written since": writtenSince, "unsettled": unsettled, "next above": nextAbove} {
 		plan := queryPlan(t, p.db.DB, query)
@@ -199,10 +207,18 @@ func TestQueriesStayBounded(t *testing.T) {
 			}
 			continue
 		}
-		if len(plan) < 5 {
+		if len(plan) < 5 && (name != "idle" || len(plan) != 3) {
 			t.Fatal(name, plan)
 		}
 		for _, step := range plan {
+			if name == "idle" && strings.Contains(step, "end_offset>?") {
+				continue
+			}
+			if name == "interrupted" && (strings.Contains(step, "INDEX box_request_job (box=? AND job=?)") ||
+				strings.Contains(step, "PRIMARY KEY (box=? AND instance=? AND process=? AND stream=?)")) {
+				// Only this job's stop/interrupt controls and the tail of this process's output.
+				continue
+			}
 			if name == "receipt" && (step == "SEARCH n USING PRIMARY KEY (box=? AND agent=?)" || step == "SEARCH a USING PRIMARY KEY (box=? AND job=?) LEFT-JOIN") {
 				continue
 			}

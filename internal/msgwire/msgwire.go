@@ -43,6 +43,12 @@ const (
 // KeyConflict is also the wording older hubs use for a definitive key conflict.
 const KeyConflict = "This key was used for another request. Nothing was sent."
 
+// Older hubs use these exact bad_request messages before key lookup.
+const (
+	Unreadable     = "noclip can't read this request. Nothing was sent."
+	InvalidMessage = "The key or the message is empty or too long. Nothing was sent."
+)
+
 // BadToken refuses who asks, so it says nothing about an earlier attempt.
 const BadToken = "token"
 

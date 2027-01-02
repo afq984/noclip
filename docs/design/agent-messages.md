@@ -114,7 +114,9 @@ Both states remain unsettled. Use a timeout if the receiver may stay stopped.
 
 `running` includes turns waiting for subagents. If the last subagent ends without a follow-up turn,
 two observations at least half a second apart with no open turn and no active subagents settle the result.
-A hub restart resets that observation period. A stream fault that suspends a live agent settles unresolved
+A hub restart resets that observation period. The idle fallback is provisional. If another turn opens later,
+the earlier receipt can read `running` again and then take that turn’s outcome. An unknown process exit
+settles unresolved work as `error` with detail `exit_unknown`. A stream fault that suspends a live agent settles unresolved
 work as `error` with detail `agent_suspended`.
 `completed`, `question`, `error`, `interrupted`, `stopped`, `discarded` and `expired` are settled.
 A question needs another message. A later turn leaves that question's receipt settled.

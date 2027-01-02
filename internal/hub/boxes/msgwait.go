@@ -62,6 +62,7 @@ func receiptStatusSQL() string {
 	coalesce(i.instance,''),coalesce(i.process,0),coalesce(t.end_offset,0),t.payload,
 	e.turn IS NOT NULL OR ` + linkedPromptWritten + `,
 	EXISTS (SELECT 1 FROM box_stream_ranges f WHERE (f.box,f.instance,f.process)=(s.box,s.instance,s.process) AND f.kind='fault'),
+	EXISTS (SELECT 1 FROM box_processes p WHERE (p.box,p.instance,p.process)=(s.box,s.instance,s.process) AND p.exit_unknown=1),
 	coalesce(d.disposition,''),coalesce(d.harness,''),d.resume_job IS NOT NULL AND EXISTS (
 	SELECT 1 FROM ` + starts + ` s WHERE s.box=d.box AND s.job=d.job AND ` + keptThread + `)
 	FROM box_sends m JOIN box_requests r USING(box,hub_id)
@@ -80,13 +81,13 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 	t := msgwire.Turn{Receipt: id}
 	var state, input, instance, disposition, harness string
 	var said, process int
-	var going, started, fault, resumable bool
+	var going, started, fault, exitUnknown, resumable bool
 	var offset int64
 	var payload []byte
 	db := x.m.store.DB
 	err := db.QueryRowContext(ctx, receiptStatus, x.box, device, id).Scan(
 		&t.Agent, &t.Name, &t.Run, &t.Since, &t.Detail, &state, &input, &said, &going, &instance, &process, &offset, &payload, &started,
-		&fault, &disposition, &harness, &resumable)
+		&fault, &exitUnknown, &disposition, &harness, &resumable)
 	if err != nil {
 		return t, err
 	}
@@ -96,7 +97,7 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 			return t, err
 		}
 		if p.outcome() == "running" {
-			if err := x.follow(ctx, t, instance, process, &offset, &p, going && !fault); err != nil {
+			if err := x.follow(ctx, t, instance, process, &offset, &p, going && !fault && !exitUnknown); err != nil {
 				return t, err
 			}
 		}
@@ -110,10 +111,7 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 			// A later Stop must not reclassify an interruption already reported.
 			if t.State == "interrupted" {
 				var stopped bool
-				err = db.QueryRowContext(ctx, `SELECT (`+stoppedTurn+`)
-	AND NOT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?6 AND request_key='`+noticeKey+`interrupted/'||?2||'/'||?3)
-	AND ?3=(SELECT max(end_offset) FROM box_events
-	WHERE box=?1 AND instance=?4 AND process=?5 AND stream='stdout' AND kind='result' AND decision='applied')`,
+				err = db.QueryRowContext(ctx, interruptCheck,
 					x.box, t.Run, offset, instance, process, noclipSource+t.Agent).Scan(&stopped)
 				if stopped {
 					t.State = "stopped"
@@ -142,6 +140,8 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 		t.State = "queued"
 	case state == "held" && !going && resumable && startsIn(x.box, harness):
 		t.State, t.Detail = "kept", "Will deliver on resume. Do not resend."
+	case exitUnknown && going:
+		t.State, t.Detail = "error", "exit_unknown"
 	case fault && going:
 		t.State, t.Detail = "error", "agent_suspended"
 	case !going:
@@ -161,6 +161,17 @@ func (x *msgServer) turnStatus(ctx context.Context, device, id string) (msgwire.
 const followingResults = `SELECT end_offset,payload FROM box_events
 	WHERE box=? AND instance=? AND process=? AND stream='stdout' AND end_offset>? AND kind='result' AND decision='applied'
 	ORDER BY end_offset,ordinal`
+
+const idleCheck = `SELECT EXISTS(SELECT 1 FROM box_drivers d JOIN box_processes p ON p.box=d.box
+	WHERE d.box=? AND d.job=? AND p.instance=? AND p.process=? AND d.turn IS NULL AND d.disposition='live'
+	AND NOT EXISTS (SELECT 1 FROM box_events e WHERE (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
+	AND e.stream='stdout' AND e.end_offset>? AND e.kind='result' AND e.decision='applied')
+	AND coalesce(CAST(p.adapter_state AS TEXT)->>'$.background.agents',0)=0)`
+
+var interruptCheck = `SELECT (` + stoppedTurn + `)
+	AND NOT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND source=?6 AND request_key='` + noticeKey + `interrupted/'||?2||'/'||?3)
+	AND ?3=(SELECT max(end_offset) FROM box_events
+	WHERE box=?1 AND instance=?4 AND process=?5 AND stream='stdout' AND kind='result' AND decision='applied')`
 
 type idleResult struct {
 	run    string
@@ -196,11 +207,7 @@ func (x *msgServer) follow(ctx context.Context, t msgwire.Turn, instance string,
 	}
 	idle := false
 	if live {
-		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM box_drivers d JOIN box_processes p ON p.box=d.box
-	WHERE d.box=? AND d.job=? AND p.instance=? AND p.process=? AND d.turn IS NULL AND d.disposition='live'
-	AND NOT EXISTS (SELECT 1 FROM box_events e WHERE (e.box,e.instance,e.process)=(p.box,p.instance,p.process)
-	AND e.stream='stdout' AND e.end_offset>? AND e.kind='result' AND e.decision='applied')
-	AND coalesce(CAST(p.adapter_state AS TEXT)->>'$.background.agents',0)=0)`, x.box, t.Run, instance, process, *offset).Scan(&idle)
+		err = db.QueryRowContext(ctx, idleCheck, x.box, t.Run, instance, process, *offset).Scan(&idle)
 		if err != nil {
 			return err
 		}
@@ -210,7 +217,9 @@ func (x *msgServer) follow(ctx context.Context, t msgwire.Turn, instance string,
 	last := x.idle[t.Agent]
 	switch {
 	case !idle:
-		delete(x.idle, t.Agent)
+		if last.run == t.Run {
+			delete(x.idle, t.Agent)
+		}
 	case last.run != t.Run || last.offset != *offset:
 		if x.idle == nil {
 			x.idle = map[string]idleResult{}

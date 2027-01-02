@@ -26,7 +26,7 @@ func (x *msgServer) ask(me asker, q msgwire.Request, late <-chan time.Time) msgw
 	allow, counted := x.mayStart, ""
 	switch {
 	case !msgKey.MatchString(q.Key) || len(q.Text) > msgwire.MaxText || strings.TrimSpace(q.Text) == "":
-		return sayNo("bad_request", "The key or the message is empty or too long. Nothing was sent.")
+		return sayNo("bad_request", msgwire.InvalidMessage)
 	case q.Op == "send":
 		allow, r.To = x.mayWrite, q.To
 		if r.To == "starter" {

@@ -193,3 +193,24 @@ func TestWaitIdleAfterSubagents(t *testing.T) {
 		t.Fatal(row)
 	}
 }
+
+func TestWaitAllAcrossResume(t *testing.T) {
+	f := newPlayers(t)
+	f.play(t, "old", opens, subagent, says("working"), "exit")
+	old := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "start", Key: "old", Name: "helper", Text: "@old"})
+	if !old.OK {
+		t.Fatal(old)
+	}
+	f.ended(t, launch.HostID, old.Agent)
+	f.resume(t, StartedAgent{Agent: old.Agent, Run: old.Run})
+	f.play(t, "next", opens, subagent, says("working"), noneLeft)
+	next := f.request(t, launch.HostID, f.boss, msgwire.Request{Op: "send", To: old.Agent, Key: "next", Text: "@next"})
+	if !next.OK || next.Run == old.Run {
+		t.Fatal(old, next)
+	}
+	code, out, errs := f.command(t, f.boss, "", "wait", "--all", "--timeout", "5", old.Receipt, next.Receipt, "--json")
+	var got msgwire.Answer
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || len(got.Turns) != 2 || got.Turns[0].State != "stopped" || got.Turns[1].State != "completed" {
+		t.Fatal(code, out, errs)
+	}
+}
