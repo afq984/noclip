@@ -7,10 +7,29 @@ import (
 	"os"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	threads "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
+
+var threadView = viewHooks{
+	newView: func(c *convs, k viewKey, user, session, _ string) view {
+		thread := codex.NewView(c.place(k.box, user), session)
+		thread.Now = c.clock.Now
+		return &codexView{thread, func(ctx context.Context) (codex.Said, error) {
+			return c.m.saidOf(ctx, k)
+		}}
+	},
+	find: threads.FindSession,
+	bind: true,
+	frame: func(l adapter.Live) frameAction {
+		return frameAction{
+			added: l.Type == "item/completed",
+			read:  l.Type == "item/started" || l.Type == "item/completed",
+			over:  l.Type == "turn/completed",
+		}
+	},
+}
 
 // codexView is a Codex agent's conversation.
 type codexView struct {
@@ -23,7 +42,7 @@ func (v *codexView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfini
 	if err == nil {
 		waiting, unfinished, err = v.View.Refresh(ctx, said)
 	}
-	return waiting, unfinished, viewError(err)
+	return waiting, unfinished, codexViewError(err)
 }
 
 // saidOf is what a Codex agent said to noclip that its conversation shows.
@@ -63,20 +82,20 @@ func (m *Manager) askedOf(ctx context.Context, k viewKey) (all []codex.Asked, er
 
 func (v *codexView) Older(ctx context.Context, gen string, id int64, _ rangeReader) ([]conv.Entry, bool, error) {
 	out, fromStart, err := v.View.Older(ctx, gen, id)
-	return out, fromStart, viewError(err)
+	return out, fromStart, codexViewError(err)
 }
 
 func (v *codexView) OlderEntry(ctx context.Context, gen string, id int64, _ rangeReader) (conv.Entry, error) {
 	e, err := v.View.OlderEntry(ctx, gen, id)
-	return e, viewError(err)
+	return e, codexViewError(err)
 }
 
-// viewError maps harness-specific view errors to the shared adapter errors readers know.
-func viewError(err error) error {
+// codexViewError is err as the shared adapter errors that readers know.
+func codexViewError(err error) error {
 	switch {
-	case errors.Is(err, os.ErrNotExist), errors.Is(err, agy.ErrNotReady):
+	case errors.Is(err, os.ErrNotExist):
 		return adapter.ErrNoFile
-	case errors.Is(err, codex.ErrGone), errors.Is(err, agy.ErrReplaced):
+	case errors.Is(err, codex.ErrGone):
 		return adapter.ErrReplaced
 	case errors.Is(err, codex.ErrReplaced):
 		return adapter.ErrOtherFile

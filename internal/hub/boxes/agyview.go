@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -19,6 +21,28 @@ import (
 
 // keepSteps is about how many bytes of steps a view keeps. Older ones are read again.
 const keepSteps = 4 << 20
+
+var stepView = viewHooks{
+	newView: func(c *convs, k viewKey, user, session, run string) view {
+		v := newAgyView(c.place(k.box, user), session, run)
+		v.known = func(ctx context.Context, r *agy.Reader) (err error) {
+			if r.Links, r.Sent, err = c.m.agyLinks(ctx, k, session); err == nil {
+				r.Refused, err = c.m.agyRefused(ctx, k)
+			}
+			return err
+		}
+		return v
+	},
+	bind:      true,
+	fileFirst: true,
+	frame: func(l adapter.Live) frameAction {
+		switch l.Type {
+		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			return frameAction{read: true}
+		}
+		return frameAction{read: l.Unrecognized}
+	},
+}
 
 // agyView is an Antigravity agent's conversation, for one of its runs. An
 // agy.Reader is for one goroutine, and tells each change once. So frames wait here for the
@@ -117,7 +141,7 @@ func (v *agyView) Refresh(ctx context.Context, _ rangeReader) (waiting, unfinish
 	if err == nil {
 		v.merge(u)
 	}
-	return false, false, viewError(err)
+	return false, false, agyViewError(err)
 }
 
 // follow is due after each use of the reader. The caller holds both locks.
@@ -219,7 +243,7 @@ func (v *agyView) use(f func() error) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.follow()
-	return viewError(err)
+	return agyViewError(err)
 }
 
 func (v *agyView) Older(ctx context.Context, gen string, id int64, _ rangeReader) (out []conv.Entry, fromStart bool, err error) {
@@ -243,4 +267,15 @@ func (v *agyView) OlderEntry(ctx context.Context, gen string, id int64, _ rangeR
 		return err
 	})
 	return e, err
+}
+
+// agyViewError is err as the shared adapter errors that readers know.
+func agyViewError(err error) error {
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, agy.ErrNotReady):
+		return adapter.ErrNoFile
+	case errors.Is(err, agy.ErrReplaced):
+		return adapter.ErrReplaced
+	}
+	return err
 }

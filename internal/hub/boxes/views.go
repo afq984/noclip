@@ -20,6 +20,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -75,7 +76,9 @@ type convs struct {
 	read   readFile
 	turn   readTurn
 	mark   func(viewKey, []conv.Entry, map[string]promptRecord) // says which messages aren't the user's
-	viewSources
+	// What the views of a harness are made with.
+	m     *Manager
+	place func(box, home string) ops.Place
 	// name completes the steps of a session that don't say which subagent they started.
 	name func(box, session string, entries []conv.Entry)
 

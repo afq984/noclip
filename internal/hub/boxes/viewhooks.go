@@ -1,17 +1,6 @@
 package boxes
 
-import (
-	"bytes"
-	"context"
-
-	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	"github.com/afq984/noclip/internal/hub/boxes/ops"
-	rows "github.com/afq984/noclip/internal/transcript/claude"
-	threads "github.com/afq984/noclip/internal/transcript/codex"
-)
+import "github.com/afq984/noclip/internal/hub/boxes/adapter"
 
 // A view may need the session ID before it can take even its first live frame.
 // Until then the unbound view holds frames for harnesses that can move sessions.
@@ -28,66 +17,4 @@ type viewHooks struct {
 
 type frameAction struct {
 	added, read, prompt, over, moved bool
-}
-
-type viewSources struct {
-	links   func(ctx context.Context, k viewKey, session string) (map[int64]agy.Link, []agy.Sent, error)
-	refused func(context.Context, viewKey) (map[string]agy.Refused, error)
-	said    func(context.Context, viewKey) (codex.Said, error)
-	place   func(box, home string) ops.Place
-}
-
-var unbound = viewHooks{
-	newView:       func(*convs, viewKey, string, string, string) view { return claude.NewView() },
-	find:          rows.Find,
-	nameSubagents: true,
-	frame: func(l adapter.Live) frameAction {
-		return frameAction{
-			added:  l.Type == "user" || l.Type == "assistant",
-			prompt: l.Type == "user" && !bytes.Contains(l.Frame, []byte(`"type":"tool_result"`)),
-			over:   l.Type == "result",
-			moved:  l.Type == claude.NowIn,
-		}
-	},
-}
-
-var threadView = viewHooks{
-	newView: func(c *convs, k viewKey, user, session, _ string) view {
-		thread := codex.NewView(c.place(k.box, user), session)
-		thread.Now = c.clock.Now
-		return &codexView{thread, func(ctx context.Context) (codex.Said, error) {
-			return c.said(ctx, k)
-		}}
-	},
-	find: threads.FindSession,
-	bind: true,
-	frame: func(l adapter.Live) frameAction {
-		return frameAction{
-			added: l.Type == "item/completed",
-			read:  l.Type == "item/started" || l.Type == "item/completed",
-			over:  l.Type == "turn/completed",
-		}
-	},
-}
-
-var stepView = viewHooks{
-	newView: func(c *convs, k viewKey, user, session, run string) view {
-		v := newAgyView(c.place(k.box, user), session, run)
-		v.known = func(ctx context.Context, r *agy.Reader) (err error) {
-			if r.Links, r.Sent, err = c.links(ctx, k, session); err == nil {
-				r.Refused, err = c.refused(ctx, k)
-			}
-			return err
-		}
-		return v
-	},
-	bind:      true,
-	fileFirst: true,
-	frame: func(l adapter.Live) frameAction {
-		switch l.Type {
-		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
-			return frameAction{read: true}
-		}
-		return frameAction{read: l.Unrecognized}
-	},
 }

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
+	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -89,6 +91,15 @@ func newWorld(t *testing.T) *world {
 	w.m.convs.clock = w.clock
 	t.Cleanup(w.close)
 	return w
+}
+
+// onHost has the views read files themselves, beside a store that knows of nothing.
+func (w *world) onHost() {
+	db, err := store.OpenWithBoxes(filepath.Join(w.t.TempDir(), "state"))
+	check(w.t, err)
+	w.t.Cleanup(func() { w.close(); db.Close() })
+	w.m.store = db
+	w.m.convs.m, w.m.convs.place = w.m, func(_, home string) ops.Place { return ops.Host(home) }
 }
 
 // close ends the views as Manager.Close does, and must return.

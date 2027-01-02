@@ -2,7 +2,6 @@ package boxes
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,8 +13,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -269,8 +266,7 @@ func TestCodexLeftOut(t *testing.T) {
 func TestViewsCodexBegins(t *testing.T) {
 	for exited, want := range map[bool]string{false: "text:All do", true: "text:All do|notice"} {
 		w := newWorld(t)
-		w.m.convs.said = func(context.Context, viewKey) (codex.Said, error) { return codex.Said{}, nil }
-		w.m.convs.place = func(_, home string) ops.Place { return ops.Host(home) }
+		w.onHost()
 		a := w.agent("b", "x")
 		k := viewKey{box: "b", agent: "x"}
 		is := func(got viewRecord) {

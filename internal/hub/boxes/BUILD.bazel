@@ -21,6 +21,7 @@ go_library(
         "cards.go",
         "changed.go",
         "claude.go",
+        "claudeview.go",
         "cleared.go",
         "codecs.go",
         "codex.go",

@@ -147,7 +147,7 @@ func (a remembered) last(ctx context.Context, place ops.Place) (adapter.Activity
 			events = append(events, e.Events...)
 		}
 		what, at, calls := adapter.Last(events, a.folder)
-		return what, at, calls, viewError(err)
+		return what, at, calls, agyViewError(codexViewError(err))
 	}
 	return claude.Last(ctx, a.folder, func(off, n int64) (adapter.Range, error) {
 		return claude.ReadRange(ctx, place, a.session, off, n)
