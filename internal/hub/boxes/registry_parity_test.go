@@ -179,14 +179,14 @@ func TestHarnessRegistryParity(t *testing.T) {
 			"folder":            {"folder.list"},
 			harness.Antigravity: {"agy.copy", "agy.end", "agy.filed", "agy.loggedOut", "agy.recent"},
 			harness.ClaudeCode:  {"claude.range"},
-			harness.Codex:       {"codex.earlier", "codex.filed", "codex.loggedOut", "codex.project", "codex.since", "codex.took"},
+			harness.Codex:       {"codex.earlier", "codex.filed", "codex.installed", "codex.loggedOut", "codex.project", "codex.since", "codex.took"},
 		}
 		// Every exported ops.Func invoked directly by hub callers must be listed above
 		// and registered in its package's Ops slice.
 		hubCalled := map[string][]string{
 			"folder":            {folder.List.Name},
 			harness.Antigravity: {agy.LoggedOut.Name, agy.Filed.Name, agy.Recent.Name},
-			harness.Codex:       {codex.Project.Name, codex.LoggedOut.Name, codex.Took.Name, codex.Filed.Name},
+			harness.Codex:       {codex.Project.Name, codex.LoggedOut.Name, codex.Installed.Name, codex.Took.Name, codex.Filed.Name},
 		}
 
 		for kind, list := range harnessOps {
