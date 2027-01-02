@@ -14,7 +14,10 @@ import (
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
-const maxOffered = 24 << 10 // a list as it's saved: a box tells those of three harnesses, and Claude Code's twice
+// maxOffered caps a harness's saved model list in harness_lists so four harnesses
+// (plus the legacy duplicate of Claude Code's list on hub.Box) still fit within
+// the 128 KiB agents.snapshot/delta frame budget and 256 KiB msgwire.MaxAnswer.
+const maxOffered = 24 << 10
 
 // offered is a harness's list. A damaged one offers nothing, and the log says so: agents start
 // without one.
@@ -85,16 +88,50 @@ func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []adapte
 	return writeOffered(ctx, c, harness, joined(told, had), server)
 }
 
-// joined is the first list and after it what only the other one has, as far as there's room.
+// joined is the first list and after it what only the other one has, bounded to maxOffered.
+// When the deduplicated list exceeds maxOffered, descriptions are dropped from the end
+// before any model is omitted.
 func joined(first, other []adapter.Model) (list []adapter.Model) {
+	seen := make(map[string]bool, len(first)+len(other))
 	for _, m := range slices.Concat(first, other) {
-		if _, ok := listedModel(list, m.Value); ok {
+		if seen[m.Value] {
 			continue
 		}
-		if b, err := json.Marshal(append(list, m)); err != nil || len(b) > maxOffered {
-			break
-		}
+		seen[m.Value] = true
 		list = append(list, m)
+	}
+	return cutOffered(list)
+}
+
+func cutOffered(list []adapter.Model) []adapter.Model {
+	if len(list) == 0 {
+		return list
+	}
+	size := func(m adapter.Model) int {
+		b, err := json.Marshal(m)
+		if err != nil {
+			return maxOffered + 1
+		}
+		return len(b) + 1 // entry plus comma or closing bracket
+	}
+	total := 1 // opening bracket
+	sizes := make([]int, len(list))
+	for i, m := range list {
+		sizes[i] = size(m)
+		total += sizes[i]
+	}
+	for i := len(list) - 1; i >= 0 && total > maxOffered; i-- {
+		if list[i].Description == "" {
+			continue
+		}
+		list[i].Description = ""
+		next := size(list[i])
+		total += next - sizes[i]
+		sizes[i] = next
+	}
+	for len(list) > 0 && total > maxOffered {
+		total -= sizes[len(list)-1]
+		list = list[:len(list)-1]
 	}
 	return list
 }

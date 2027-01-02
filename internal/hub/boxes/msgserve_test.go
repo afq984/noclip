@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -551,4 +552,68 @@ func TestMessageModels(t *testing.T) {
 	if !a.OK || len(a.Harnesses) != 0 {
 		t.Fatalf("restricted agyAsks caller models: %+v", a)
 	}
+}
+
+// Verify noclip-api models --json serves 60 realistic models with efforts and labels
+// cleanly over the message socket and stays well inside msgwire.MaxAnswer (256 KiB),
+// including when four harnesses each fill the 24 KiB harness_lists budget.
+func TestMessageModelsSixtyBudget(t *testing.T) {
+	withCodex(t)
+	f := newTalkers(t)
+	host := f.owner(t, launch.HostID, "host")
+
+	sixty := syntheticModels(60, 80)
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return errors.Join(
+			saveOffered(t.Context(), c, "claude", syntheticModels(6, 60), true),
+			saveOffered(t.Context(), c, "codex", syntheticModels(15, 60), true),
+			saveOffered(t.Context(), c, "agy", sixty, true),
+		)
+	}))
+
+	a := f.request(t, launch.HostID, host, msgwire.Request{Op: "models"})
+	if !a.OK || len(a.Harnesses) != 3 {
+		t.Fatalf("host models: %+v", a)
+	}
+	got := a.Harnesses[2]
+	if got.Harness != "agy" || len(got.Models) != 60 {
+		t.Fatalf("agy models: harness=%q len=%d, want 60", got.Harness, len(got.Models))
+	}
+	for i, m := range got.Models {
+		if m.Value != sixty[i].Value || m.Name != sixty[i].Name || m.Description != sixty[i].Description ||
+			len(m.Efforts) != 4 || m.DefaultEffort != "high" {
+			t.Fatalf("model %d mismatch: %+v", i, m)
+		}
+	}
+	wireBytes, err := marshalWire(a)
+	check(t, err)
+	if len(wireBytes) > msgwire.MaxAnswer {
+		t.Fatalf("noclip-api models response is %d bytes, exceeds msgwire.MaxAnswer %d", len(wireBytes), msgwire.MaxAnswer)
+	}
+
+	// Worst-case 4 harnesses all filled to maxOffered (24 KiB each) in a single models reply.
+	heavy := joined(syntheticModels(60, 256), nil)
+	var wireModels []msgwire.Model
+	for _, m := range heavy {
+		wireModels = append(wireModels, msgwire.Model{
+			Value: m.Value, Name: m.Name, Description: m.Description,
+			Efforts: m.Efforts, DefaultEffort: m.Usual,
+		})
+	}
+	worst := msgwire.Answer{
+		OK: true,
+		Harnesses: []msgwire.Harness{
+			{Harness: "claude", Name: "Claude Code", Models: wireModels},
+			{Harness: "codex", Name: "Codex", Models: wireModels},
+			{Harness: "agy", Name: "Antigravity", Models: wireModels},
+			{Harness: "extra", Name: "Extra", Models: wireModels},
+		},
+	}
+	worstWire, err := marshalWire(worst)
+	check(t, err)
+	if len(worstWire) > msgwire.MaxAnswer {
+		t.Fatalf("worst-case 4-harness models response is %d bytes, exceeds msgwire.MaxAnswer %d", len(worstWire), msgwire.MaxAnswer)
+	}
+	t.Logf("noclip-api models wire size: 3-harness(60 on agy)=%dB, worst-case 4x24KiB=%dB (limit=%dB)",
+		len(wireBytes), len(worstWire), msgwire.MaxAnswer)
 }

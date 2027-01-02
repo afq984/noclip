@@ -12,7 +12,7 @@ import (
 func TestModels(t *testing.T) {
 	const alone = `"configOptions":[{"id":"mode","options":[{"value":"vast-3-low","name":"Low"}]},{"id":"model","options":[{"value":"vast-3","name":"Vast 3"},{"value":"vast-3-mini","name":"Vast 3 Mini"}]}]`
 	entry := func(id string) string { return fmt.Sprintf(`{"modelId":%q,"name":"Name of %s"}`, id, id) }
-	many := make([]string, 60)
+	many := make([]string, adapter.MaxModels+10)
 	for i := range many {
 		many[i] = entry(fmt.Sprint("m", i))
 	}
@@ -30,6 +30,9 @@ func TestModels(t *testing.T) {
 		if got := fmt.Sprint(list); got != tc.want || string(payload(uses)) != tc.uses {
 			t.Errorf("%s: %s, uses %s", tc.name, got, payload(uses))
 		}
+	}
+	if list, _ := models(json.RawMessage(`{"models":{"availableModels":[` + strings.Join(many[:60], ",") + `]}}`)); len(list) != 60 {
+		t.Errorf("60 models decoded as %d, want 60", len(list))
 	}
 	if list, _ := models(json.RawMessage(`{"models":{"availableModels":[` + strings.Join(many, ",") + `]}}`)); len(list) != adapter.MaxModels {
 		t.Error("lists", len(list))

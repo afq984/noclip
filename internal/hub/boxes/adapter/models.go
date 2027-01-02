@@ -20,7 +20,9 @@ func (m Model) Is(id string) bool {
 	return id != "" && (m.Resolved == id || m.Resolved == "" && m.Value == id)
 }
 
-const MaxModels = 50 // of the most room that an entry can take, some 32 KiB
+// MaxModels caps how many models a decoder keeps from one harness list.
+// Saved per-harness lists are further byte-bounded by maxOffered (24 KiB).
+const MaxModels = 100
 
 // Word says whether s can name a model or an effort in a request.
 func Word(s string) bool {
