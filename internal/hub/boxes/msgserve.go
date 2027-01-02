@@ -5,6 +5,7 @@ package boxes
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -163,8 +164,11 @@ func (x *msgServer) serve(c net.Conn) {
 	if err == nil && json.Unmarshal(line, &q) == nil && q.V == msgwire.Version {
 		a = x.answer(q, line, late)
 	}
-	if out, err := json.Marshal(a); err == nil {
-		c.Write(append(out, '\n'))
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(a) == nil {
+		c.Write(out.Bytes())
 	}
 }
 
@@ -196,6 +200,8 @@ func (x *msgServer) answer(q msgwire.Request, line []byte, late <-chan time.Time
 		return x.present(me, q, line)
 	case "list":
 		return x.list(me)
+	case "models":
+		return x.models(me)
 	case "start", "send":
 		return x.ask(me, q, late)
 	case "rename":
@@ -247,9 +253,68 @@ func (x *msgServer) list(me asker) msgwire.Answer {
 			a.More++
 			continue
 		}
-		a.Agents = append(a.Agents, msgwire.Agent{Agent: g.Term, Name: g.Name, State: listedState(g), Since: g.Since})
+		a.Agents = append(a.Agents, msgwire.Agent{
+			Agent: g.Term, Name: g.Name, Harness: g.Kind,
+			State: listedState(g), Model: g.Model, Effort: g.Effort, Since: g.Since,
+		})
 	}
 	return a
+}
+
+// models lists the harnesses the asking agent can start in this box, with each
+// harness's saved models, efforts and default effort (the same lists New agent uses).
+func (x *msgServer) models(me asker) msgwire.Answer {
+	var callerHarness, callerMode string
+	err := x.m.store.DB.QueryRowContext(x.ctx, `SELECT harness,mode FROM `+starts+` WHERE box=? AND job=? AND agent=?`,
+		x.box, me.run, me.agent).Scan(&callerHarness, &callerMode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sayNo(msgwire.BadToken, "noclip doesn't know this run, or it is over. Nothing was sent.")
+	} else if err != nil {
+		log.Printf("box %s: models request of agent %s: %v", x.box, me.agent, err)
+		return sayNo(msgwire.Busy, "noclip can't read its records right now")
+	}
+	r := records{x.m.store}
+	b, err := r.load(x.ctx, x.box)
+	if err != nil {
+		log.Printf("box %s: models request of agent %s: %v", x.box, me.agent, err)
+		return sayNo(msgwire.Busy, "noclip can't read its records right now")
+	}
+	settings, err := r.settings(x.ctx, b.ID, b.Launch)
+	if err != nil {
+		log.Printf("box %s: models request of agent %s: %v", x.box, me.agent, err)
+		return sayNo(msgwire.Busy, "noclip can't read its records right now")
+	}
+	canOwn := keepsTo(callerHarness, callerMode)
+	canOther := canOwn && codecs[callerHarness].offered && callerMode != "" && callerMode == codecs[callerHarness].noAsk
+	harnesses := []msgwire.Harness{}
+	for _, h := range Harnesses() {
+		if !h.allows(b.ID) || !slices.Contains(settings.Harnesses, h.Kind) {
+			continue
+		}
+		if h.Kind == callerHarness {
+			if !canOwn || len(h.Modes) > 0 && !slices.Contains(h.Modes, callerMode) {
+				continue
+			}
+		} else if !canOther {
+			continue
+		}
+		models := []msgwire.Model{}
+		if h.Models {
+			offers, err := r.offered(x.ctx, h.Kind)
+			if err != nil {
+				log.Printf("box %s: models request of agent %s: %v", x.box, me.agent, err)
+				return sayNo(msgwire.Busy, "noclip can't read its records right now")
+			}
+			for _, m := range offers {
+				models = append(models, msgwire.Model{
+					Value: m.Value, Name: m.Name, Description: m.Description,
+					Efforts: m.Efforts, DefaultEffort: m.Usual,
+				})
+			}
+		}
+		harnesses = append(harnesses, msgwire.Harness{Harness: h.Kind, Name: h.Name, Models: models})
+	}
+	return msgwire.Answer{OK: true, Harnesses: harnesses}
 }
 
 func listedState(g hub.Agent) string {

@@ -203,7 +203,8 @@ func TestMessageListSize(t *testing.T) {
 	const n = msgListed + 7
 	x.s.Shown = func(string) (all []hub.Agent) {
 		for i := range n {
-			all = append(all, hub.Agent{Term: fmt.Sprintf("a-%012x-00000000", i), Name: strings.Repeat("<", msgwire.MaxName), StartedBy: "a-boss",
+			all = append(all, hub.Agent{Term: fmt.Sprintf("a-%012x-00000000", i), Name: strings.Repeat("<", msgwire.MaxName),
+				Kind: "claude", Model: "Big 1.0", Effort: "high", StartedBy: "a-boss",
 				Since: 1 << 52, Status: "blocked", Driver: &hub.Driver{State: "live"}},
 				hub.Agent{Term: fmt.Sprintf("a-%012x-11111111", i), Driver: &hub.Driver{State: "live"}})
 		}
@@ -212,7 +213,8 @@ func TestMessageListSize(t *testing.T) {
 	a := x.list(asker{agent: "a-boss"})
 	out, err := json.Marshal(a)
 	check(t, err)
-	if len(a.Agents) != msgListed || a.More != 7 || a.Agents[0].Agent != fmt.Sprintf("a-%012x-00000000", n-1) || len(out) >= msgwire.MaxAnswer {
+	if len(a.Agents) != msgListed || a.More != 7 || a.Agents[0].Agent != fmt.Sprintf("a-%012x-00000000", n-1) ||
+		a.Agents[0].Harness != "claude" || a.Agents[0].Model != "Big 1.0" || a.Agents[0].Effort != "high" || len(out) >= msgwire.MaxAnswer {
 		t.Fatal(len(a.Agents), a.More, a.Agents[0], len(out))
 	}
 	for want, g := range map[string]hub.Agent{
@@ -415,5 +417,47 @@ func TestMessageListReading(t *testing.T) {
 	x.list(asker{})
 	if reads != 3 {
 		t.Fatal("an old reading answered")
+	}
+}
+
+// models returns the harnesses available to the asking agent in its box and their
+// saved model lists, efforts and default effort from harness_lists.
+func TestMessageModels(t *testing.T) {
+	withCodex(t)
+	f := newTalkers(t)
+	host, boxed := f.owner(t, launch.HostID, "host"), f.owner(t, f.made, "boxed")
+	f.exec(t, `INSERT INTO harness_lists VALUES
+		('claude','[{"value":"default","name":"Default","description":"Recommended","efforts":["low","high"]},{"value":"small","name":"Small"}]',1),
+		('codex','[{"value":"vast-3","name":"Vast 3.0","description":"Hard work","efforts":["low","high"],"usual":"low"}]',1)`)
+
+	// Host offers claude, codex and agy; agy has no saved list yet and gets models: [].
+	a := f.request(t, launch.HostID, host, msgwire.Request{Op: "models"})
+	if !a.OK || len(a.Harnesses) != 3 {
+		t.Fatalf("host models: %+v", a)
+	}
+	if h := a.Harnesses[0]; h.Harness != "claude" || h.Name != "Claude Code" || len(h.Models) != 2 ||
+		h.Models[0].Value != "default" || h.Models[0].Name != "Default" || h.Models[0].Description != "Recommended" ||
+		len(h.Models[0].Efforts) != 2 || h.Models[0].DefaultEffort != "" {
+		t.Errorf("claude harness: %+v", h)
+	}
+	if h := a.Harnesses[1]; h.Harness != "codex" || h.Name != "Codex" || len(h.Models) != 1 ||
+		h.Models[0].Value != "vast-3" || h.Models[0].DefaultEffort != "low" {
+		t.Errorf("codex harness: %+v", h)
+	}
+	if h := a.Harnesses[2]; h.Harness != "agy" || h.Name != "Antigravity" || h.Models == nil || len(h.Models) != 0 {
+		t.Errorf("agy harness: %+v", h)
+	}
+
+	// A container box with only claude enabled only reports claude, even though codex has a saved list.
+	a = f.request(t, f.made, boxed, msgwire.Request{Op: "models"})
+	if !a.OK || len(a.Harnesses) != 1 || a.Harnesses[0].Harness != "claude" || len(a.Harnesses[0].Models) != 2 {
+		t.Fatalf("box models: %+v", a)
+	}
+
+	// A caller whose mode is unknown to this hub can start no harness.
+	f.exec(t, "UPDATE box_starts SET mode='stricter' WHERE agent=?", boxed.Agent)
+	a = f.request(t, f.made, boxed, msgwire.Request{Op: "models"})
+	if !a.OK || len(a.Harnesses) != 0 {
+		t.Fatalf("restricted caller models: %+v", a)
 	}
 }

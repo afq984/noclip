@@ -124,12 +124,32 @@ The agents the caller started, and no others. No `key`: it changes nothing.
 ```
 
 ```json
-{"ok":true,"agents":[{"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","state":"working","since":1766500000000}],"more":0}
+{"ok":true,"agents":[{"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","harness":"claude","state":"working","model":"Big 1.0","effort":"high","since":1766500000000}],"more":0}
 ```
 
+- `harness` is the agent's harness (`claude`, `codex` or `agy`).
 - `state` is printed as it is: `starting`, `working`, `blocked`, `idle`, `stopping`, `exited`, `failed` or `unknown`.
+- `model` and `effort` are included when known (the harness's words, as the app shows them).
 - `since` is when it got into that state, in Unix milliseconds, or 0 where the hub doesn't know.
 - The hub leaves out the oldest to stay within the answer's limit and counts them in `more`.
+- `noclip-api list --json` prints `{"agents":[...],"more"?}` with each agent's fields plus `duration` and `durationMs`
+  when `since` is known.
+
+### `models`
+
+The harnesses the caller can start in this box, with each harness's saved models, efforts and `defaultEffort` from
+`harness_lists` (the same source as New agent). No `key`: it changes nothing.
+
+```json
+{"v":1,"op":"models","token":"j-4f1c.9Qm"}
+```
+
+```json
+{"ok":true,"harnesses":[{"harness":"codex","name":"Codex","models":[{"value":"vast-3","name":"Vast 3.0","description":"For hard work","efforts":["low","high"],"defaultEffort":"low"}]}]}
+```
+
+- A harness available in the box whose list hasn't been saved yet appears with an empty `models` array.
+- `noclip-api models` prints a human-readable summary; `noclip-api models --json` prints `{"harnesses":[...]}`.
 
 ### `rename`
 
@@ -190,6 +210,8 @@ repeat with the same key gets the saved answer.
 - **`list`** has what the app shows, from a reading less than a second old: reading takes the lock of the app's own list,
   which an agent that asks without pause would otherwise hold. A start or a rename through the command shows at once.
   It holds the newest 400.
+- **`models`** returns the harnesses the caller can start in its box (from the box's active launch settings and the
+  caller's mode) together with the hub's saved `harness_lists`.
 - **A resumed agent has a new token.** The old run's is refused.
 
 **The loop bound:** 30 messages an hour between two agents, both directions together, and 30 starts an hour for all that

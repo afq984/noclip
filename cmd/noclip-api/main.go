@@ -28,7 +28,8 @@ const usage = `Start agents, send messages and show changes to the user.
   noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL]
   noclip-api send AGENT-ID|starter
   noclip-api rename --name NAME [AGENT-ID]
-  noclip-api list
+  noclip-api list [--json]
+  noclip-api models [--json]
   noclip-api present --title TITLE [--jj REV | OLD NEW]
   noclip-api present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
@@ -43,6 +44,7 @@ const startHelp = `Start a new agent with its first message from standard input.
 Omitted options inherit from you where allowed (the same harness, folder and
 chosen model; for Codex and Antigravity, the chosen effort too). When picking
 another harness, its own default model applies unless --model is given.
+Run noclip-api models to see offered harnesses, models and efforts.
 `
 
 const presentHelp = `Show a change to the user under Changes.
@@ -95,7 +97,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprint(stdout, presentHelp)
 		return done
 	}
-	q, input, err := parse(args)
+	q, input, asJSON, err := parse(args)
 	if err != nil {
 		return fail(misused, "%v\n%s", err, usage)
 	}
@@ -124,6 +126,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return fail(misused, "the request is too long. Nothing was sent.")
 	}
 
+	readOnly := q.Op == "list" || q.Op == "models"
 	var maybe bool // an attempt may have been saved
 	var last error
 	for deadline := time.Now().Add(t.patience); ; {
@@ -134,13 +137,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		case err != nil:
 			last, maybe = err, maybe || sent
 		case a.OK:
-			report(stdout, q, a)
+			report(stdout, q, a, asJSON)
 			return done
 		case a.Error == msgwire.Busy:
 			last = errors.New(a.Message)
 		case a.Error == msgwire.Unknown:
 			last, maybe = errors.New(a.Message), true
-		case maybe && a.Error == msgwire.BadToken:
+		case maybe && a.Error == msgwire.BadToken && !readOnly:
 			// Who asks is checked before the key, so this doesn't say
 			// what became of the earlier attempt.
 			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q))
@@ -152,7 +155,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		}
 		time.Sleep(t.pause)
 	}
-	if maybe && q.Op != "list" {
+	if maybe && !readOnly {
 		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q))
 	}
 	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
@@ -178,20 +181,21 @@ func mayBeSaved(q msgwire.Request) string {
 }
 
 // parse reads the arguments into a request. Only present has a choice of input.
-func parse(args []string) (q msgwire.Request, input presentation, err error) {
+func parse(args []string) (q msgwire.Request, input presentation, asJSON bool, err error) {
 	if len(args) == 0 {
-		return q, input, errors.New("no command")
+		return q, input, false, errors.New("no command")
 	}
 	q.Op, args = args[0], args[1:]
 	if q.Op == "present" {
 		err = input.parse(&q, args)
-		return q, input, err
+		return q, input, false, err
 	}
-	q, err = parseMessage(q, args)
-	return q, input, err
+	q, asJSON, err = parseMessage(q, args)
+	return q, input, asJSON, err
 }
 
-func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {
+func parseMessage(q msgwire.Request, args []string) (msgwire.Request, bool, error) {
+	var asJSON bool
 	switch q.Op {
 	case "start":
 		f := flag.NewFlagSet("start", flag.ContinueOnError)
@@ -202,18 +206,18 @@ func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {
 		f.StringVar(&q.Model, "model", "", "")
 		f.StringVar(&q.Effort, "effort", "", "")
 		if err := f.Parse(args); err != nil {
-			return q, err
+			return q, false, err
 		}
 		if f.NArg() != 0 {
-			return q, fmt.Errorf("unexpected %q: the message goes on standard input", f.Arg(0))
+			return q, false, fmt.Errorf("unexpected %q: the message goes on standard input", f.Arg(0))
 		}
 		if !validName(q.Name) {
-			return q, fmt.Errorf("start needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
+			return q, false, fmt.Errorf("start needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
 		}
 		if q.Folder != "" {
 			folder, err := filepath.Abs(q.Folder)
 			if err != nil {
-				return q, err
+				return q, false, err
 			}
 			q.Folder = folder
 		}
@@ -222,28 +226,34 @@ func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {
 		f.SetOutput(io.Discard)
 		f.StringVar(&q.Name, "name", "", "")
 		if err := f.Parse(args); err != nil {
-			return q, err
+			return q, false, err
 		}
 		if f.NArg() > 1 || f.NArg() == 1 && (f.Arg(0) == "" || f.Arg(0)[0] == '-') {
-			return q, errors.New("rename takes --name, then an agent's ID if it isn't you")
+			return q, false, errors.New("rename takes --name, then an agent's ID if it isn't you")
 		}
 		q.To = f.Arg(0)
 		if !validName(q.Name) {
-			return q, fmt.Errorf("rename needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
+			return q, false, fmt.Errorf("rename needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
 		}
 	case "send":
 		if len(args) != 1 || args[0] == "" || args[0][0] == '-' {
-			return q, errors.New("send takes one agent's ID or `starter`; the message goes on standard input")
+			return q, false, errors.New("send takes one agent's ID or `starter`; the message goes on standard input")
 		}
 		q.To = args[0]
-	case "list":
-		if len(args) != 0 {
-			return q, errors.New("list takes no arguments")
+	case "list", "models":
+		f := flag.NewFlagSet(q.Op, flag.ContinueOnError)
+		f.SetOutput(io.Discard)
+		f.BoolVar(&asJSON, "json", false, "")
+		if err := f.Parse(args); err != nil {
+			return q, false, err
+		}
+		if f.NArg() != 0 {
+			return q, false, fmt.Errorf("%s takes no arguments", q.Op)
 		}
 	default:
-		return q, fmt.Errorf("unknown command %q", q.Op)
+		return q, false, fmt.Errorf("unknown command %q", q.Op)
 	}
-	return q, nil
+	return q, asJSON, nil
 }
 
 // validName is what the command refuses itself; the hub checks the rest.
@@ -302,7 +312,7 @@ func exchange(socket string, line []byte, until time.Time) (a msgwire.Answer, se
 	return a, true, nil
 }
 
-func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
+func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) {
 	name := a.Name
 	switch q.Op {
 	case "present":
@@ -323,7 +333,17 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 			who = q.To + " is"
 		}
 		fmt.Fprintf(w, "%s now called %s.\n", who, name)
+	case "models":
+		if asJSON {
+			reportModelsJSON(w, a)
+		} else {
+			reportModels(w, a)
+		}
 	default:
+		if asJSON {
+			reportListJSON(w, a)
+			return
+		}
 		if len(a.Agents) == 0 && a.More == 0 {
 			fmt.Fprintln(w, "You haven't started any agent.")
 		}
@@ -338,4 +358,103 @@ func report(w io.Writer, q msgwire.Request, a msgwire.Answer) {
 			fmt.Fprintf(w, "%d older ones aren't shown.\n", a.More)
 		}
 	}
+}
+
+type listJSON struct {
+	Agents []listAgentJSON `json:"agents"`
+	More   int             `json:"more,omitempty"`
+}
+
+type listAgentJSON struct {
+	Agent      string `json:"agent"`
+	Name       string `json:"name"`
+	Harness    string `json:"harness,omitempty"`
+	State      string `json:"state"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	Since      int64  `json:"since,omitempty"`
+	Duration   string `json:"duration,omitempty"`
+	DurationMs *int64 `json:"durationMs,omitempty"`
+}
+
+func reportListJSON(w io.Writer, a msgwire.Answer) {
+	now := time.Now()
+	out := listJSON{Agents: make([]listAgentJSON, 0, len(a.Agents)), More: a.More}
+	for _, g := range a.Agents {
+		row := listAgentJSON{
+			Agent:   g.Agent,
+			Name:    g.Name,
+			Harness: g.Harness,
+			State:   g.State,
+			Model:   g.Model,
+			Effort:  g.Effort,
+		}
+		if g.Since > 0 {
+			d := max(now.Sub(time.UnixMilli(g.Since)), 0)
+			ms := d.Milliseconds()
+			row.Since = g.Since
+			row.Duration = d.Round(time.Second).String()
+			row.DurationMs = &ms
+		}
+		out.Agents = append(out.Agents, row)
+	}
+	writeJSON(w, out)
+}
+
+func reportModelsJSON(w io.Writer, a msgwire.Answer) {
+	harnesses := make([]msgwire.Harness, len(a.Harnesses))
+	for i, h := range a.Harnesses {
+		if h.Models == nil {
+			h.Models = []msgwire.Model{}
+		}
+		harnesses[i] = h
+	}
+	writeJSON(w, struct {
+		Harnesses []msgwire.Harness `json:"harnesses"`
+	}{Harnesses: harnesses})
+}
+
+func reportModels(w io.Writer, a msgwire.Answer) {
+	if len(a.Harnesses) == 0 {
+		fmt.Fprintln(w, "No harnesses are offered here.")
+		return
+	}
+	for i, h := range a.Harnesses {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		if h.Name != "" && h.Name != h.Harness {
+			fmt.Fprintf(w, "%s (%s)\n", h.Harness, h.Name)
+		} else {
+			fmt.Fprintf(w, "%s\n", h.Harness)
+		}
+		if len(h.Models) == 0 {
+			fmt.Fprintln(w, "  (no saved model list)")
+			continue
+		}
+		for _, m := range h.Models {
+			fmt.Fprintf(w, "  %s", m.Value)
+			if m.Name != "" && m.Name != m.Value {
+				fmt.Fprintf(w, "  %s", m.Name)
+			}
+			if len(m.Efforts) > 0 {
+				efforts := make([]string, len(m.Efforts))
+				for j, e := range m.Efforts {
+					if e == m.DefaultEffort {
+						efforts[j] = e + " (default)"
+					} else {
+						efforts[j] = e
+					}
+				}
+				fmt.Fprintf(w, "  efforts: %s", strings.Join(efforts, ", "))
+			}
+			fmt.Fprintln(w)
+		}
+	}
+}
+
+func writeJSON(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.Encode(v)
 }

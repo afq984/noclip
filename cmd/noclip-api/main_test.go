@@ -123,7 +123,8 @@ func TestRequests(t *testing.T) {
 func TestList(t *testing.T) {
 	since := time.Now().Add(-90 * time.Second).UnixMilli()
 	b, _ := json.Marshal(msgwire.Answer{OK: true, More: 2, Agents: []msgwire.Agent{
-		{Agent: "a-2", Name: "ui", State: "working", Since: since}, {Agent: "a-3", Name: "db", State: "idle"}}})
+		{Agent: "a-2", Name: "ui", Harness: "claude", State: "working", Model: "Big 1.0", Effort: "high", Since: since},
+		{Agent: "a-3", Name: "db", Harness: "codex", State: "idle"}}})
 	h := listen(t, filepath.Join(t.TempDir(), "s"), always(string(b)+"\n"))
 	// The message isn't read: list has none.
 	code, out, errs := command(h.path, "", quick, "list")
@@ -134,9 +135,92 @@ func TestList(t *testing.T) {
 	if q := h.got()[0]; !reflect.DeepEqual(q, msgwire.Request{V: 1, Op: "list", Token: "j-1.mac"}) {
 		t.Errorf("%+v", q)
 	}
+
+	// Structured JSON output includes harness, model/effort if known, and duration.
+	code, out, errs = command(h.path, "", quick, "list", "--json")
+	if code != done || errs != "" {
+		t.Fatalf("list --json: %d %q %q", code, out, errs)
+	}
+	var got listJSON
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("list --json unmarshal: %v (%q)", err, out)
+	}
+	if got.More != 2 || len(got.Agents) != 2 {
+		t.Fatalf("list --json: %+v", got)
+	}
+	a0, a1 := got.Agents[0], got.Agents[1]
+	if a0.Agent != "a-2" || a0.Name != "ui" || a0.Harness != "claude" || a0.State != "working" ||
+		a0.Model != "Big 1.0" || a0.Effort != "high" || a0.Since != since ||
+		!strings.HasPrefix(a0.Duration, "1m3") || a0.DurationMs == nil || *a0.DurationMs < 89000 || *a0.DurationMs > 95000 {
+		t.Errorf("list --json agent 0: %+v", a0)
+	}
+	if a1.Agent != "a-3" || a1.Name != "db" || a1.Harness != "codex" || a1.State != "idle" ||
+		a1.Model != "" || a1.Effort != "" || a1.Since != 0 || a1.Duration != "" || a1.DurationMs != nil {
+		t.Errorf("list --json agent 1: %+v", a1)
+	}
+
 	h = listen(t, filepath.Join(t.TempDir(), "s"), always(`{"ok":true}`+"\n"))
 	if _, out, _ := command(h.path, "", quick, "list"); out != "You haven't started any agent.\n" {
 		t.Errorf("%q", out)
+	}
+	if code, out, errs := command(h.path, "", quick, "list", "--json"); code != done || errs != "" || out != "{\"agents\":[]}\n" {
+		t.Errorf("empty list --json: %d %q %q", code, out, errs)
+	}
+}
+
+func TestModels(t *testing.T) {
+	ans := msgwire.Answer{
+		OK: true,
+		Harnesses: []msgwire.Harness{
+			{Harness: "claude", Name: "Claude Code", Models: []msgwire.Model{
+				{Value: "default", Name: "Default", Description: "Fast & smart", Efforts: []string{"low", "medium", "high"}},
+				{Value: "small", Name: "Small"},
+			}},
+			{Harness: "codex", Name: "Codex", Models: []msgwire.Model{
+				{Value: "vast-3", Name: "Vast 3.0", Description: "For hard work", Efforts: []string{"low", "high"}, DefaultEffort: "low"},
+				{Value: "swift-3", Name: "swift-3"},
+			}},
+			{Harness: "agy", Name: "Antigravity", Models: []msgwire.Model{}},
+		},
+	}
+	b, _ := json.Marshal(ans)
+	h := listen(t, filepath.Join(t.TempDir(), "s"), always(string(b)+"\n"))
+	code, out, errs := command(h.path, "", quick, "models")
+	wantText := "claude (Claude Code)\n" +
+		"  default  Default  efforts: low, medium, high\n" +
+		"  small  Small\n\n" +
+		"codex (Codex)\n" +
+		"  vast-3  Vast 3.0  efforts: low (default), high\n" +
+		"  swift-3\n\n" +
+		"agy (Antigravity)\n" +
+		"  (no saved model list)\n"
+	if code != done || errs != "" || out != wantText {
+		t.Fatalf("models text: %d %q %q\nwant:\n%q", code, out, errs, wantText)
+	}
+	if q := h.got()[0]; !reflect.DeepEqual(q, msgwire.Request{V: 1, Op: "models", Token: "j-1.mac"}) {
+		t.Errorf("%+v", q)
+	}
+
+	code, out, errs = command(h.path, "", quick, "models", "--json")
+	if code != done || errs != "" || strings.Contains(out, `\u0026`) {
+		t.Fatalf("models --json: %d %q %q", code, out, errs)
+	}
+	var got struct {
+		Harnesses []msgwire.Harness `json:"harnesses"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("models --json unmarshal: %v (%q)", err, out)
+	}
+	if !reflect.DeepEqual(got.Harnesses, ans.Harnesses) {
+		t.Errorf("models --json got %+v\nwant %+v", got.Harnesses, ans.Harnesses)
+	}
+
+	h = listen(t, filepath.Join(t.TempDir(), "s"), always(`{"ok":true}`+"\n"))
+	if _, out, _ := command(h.path, "", quick, "models"); out != "No harnesses are offered here.\n" {
+		t.Errorf("empty models: %q", out)
+	}
+	if code, out, errs := command(h.path, "", quick, "models", "--json"); code != done || errs != "" || out != "{\"harnesses\":[]}\n" {
+		t.Errorf("empty models --json: %d %q %q", code, out, errs)
 	}
 }
 
@@ -182,7 +266,10 @@ func TestBadInput(t *testing.T) {
 		"name not UTF-8":    {"x", []string{"start", "--name", "\xff"}},
 		"unknown flag":      {"x", []string{"start", "--name", "a", "--mode", "plan"}},
 		"start with a word": {"x", []string{"start", "--name", "a", "word"}},
-		"list with a word":  {"", []string{"list", "all"}},
+		"list with a word":    {"", []string{"list", "all"}},
+		"list unknown flag":   {"", []string{"list", "--all"}},
+		"models with a word":  {"", []string{"models", "claude"}},
+		"models unknown flag": {"", []string{"models", "--all"}},
 		"no text":           {"", []string{"send", "a-2"}},
 		"only white space":  {" \n\t\n", []string{"send", "a-2"}},
 		"text not UTF-8":    {"a\xffb", []string{"send", "a-2"}},
@@ -316,7 +403,9 @@ func TestEnds(t *testing.T) {
 		"refused after silence":     {[]string{"", refusal("not_running")}, []string{"send", "a-2"}, refused, "why not"},
 		"never answers":             {[]string{"hold"}, []string{"send", "a-2"}, unsure, "may come twice"},
 		"never answers a start":     {[]string{""}, []string{"start", "--name", "a"}, unsure, "noclip-api list"},
-		"never answers a list":      {[]string{""}, []string{"list"}, unreached, "didn't answer"},
+		"never answers a list":       {[]string{""}, []string{"list"}, unreached, "didn't answer"},
+		"never answers models":       {[]string{""}, []string{"models"}, unreached, "didn't answer"},
+		"silence then bad token list": {[]string{"", refusal("token")}, []string{"models"}, refused, "why not"},
 		"busy to the end":           {[]string{refusal("busy")}, []string{"send", "a-2"}, unreached, "Nothing was saved"},
 		"silence, then busy":        {[]string{"", refusal("busy")}, []string{"send", "a-2"}, unsure, "may have been saved"},
 		"silence, then a bad token": {[]string{"", refusal("token")}, []string{"send", "a-2"}, unsure, "may have been saved"},
@@ -340,8 +429,8 @@ func TestEnds(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	for _, tc := range []struct{ args, words []string }{
-		{[]string{"--help"}, []string{"start --name", "--effort LEVEL", "send AGENT-ID", "rename --name", "list", "start --help", "present --help", "standard input"}},
-		{[]string{"start", "--help"}, []string{"--name NAME", "--harness", "--folder DIR", "--model MODEL", "--effort LEVEL", "standard input"}},
+		{[]string{"--help"}, []string{"start --name", "--effort LEVEL", "send AGENT-ID", "rename --name", "list [--json]", "models [--json]", "start --help", "present --help", "standard input"}},
+		{[]string{"start", "--help"}, []string{"--name NAME", "--harness", "--folder DIR", "--model MODEL", "--effort LEVEL", "noclip-api models", "standard input"}},
 		{[]string{"present", "--help"}, []string{"--jj REV", "OLD NEW", "standard input", "--jj @", "old.toml new.toml", "git diff | noclip-api present", "--change ID to add a revision", "--change c7"}},
 	} {
 		var out, errs strings.Builder

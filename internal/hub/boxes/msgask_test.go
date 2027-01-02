@@ -2,6 +2,7 @@ package boxes
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -57,7 +58,7 @@ func TestMessagesBetweenAgents(t *testing.T) {
 		if code != want || !strings.Contains(out+errs, in) {
 			t.Fatalf("%q: exit %d, %q, %q", args, code, out, errs)
 		}
-		if after := f.saved(t); (after != before) != (code == 0 && args[0] != "list") {
+		if after := f.saved(t); (after != before) != (code == 0 && args[0] != "list" && args[0] != "models") {
 			t.Fatalf("%q: %s saved, and %s before", args, after, before)
 		}
 		return out
@@ -83,7 +84,16 @@ func TestMessagesBetweenAgents(t *testing.T) {
 		run(boss, 1, "You can write to agents you started", "news", "send", to)
 	}
 	run(inner, 1, "You can write to agents you started", "news", "send", boss.Agent)
-	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big","efforts":["low","high"]}]',0)`)
+	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big","name":"Big 1.0","efforts":["low","high"]}]',0),('codex','[{"value":"vast-3","name":"Vast 3.0","efforts":["low","high"],"usual":"low"}]',0)`)
+	run(boss, 0, "claude (Claude Code)\n  big  Big 1.0  efforts: low, high\n", "", "models")
+	modelsOut := run(boss, 0, `"defaultEffort":"low"`, "", "models", "--json")
+	var modelsGot struct {
+		Harnesses []msgwire.Harness `json:"harnesses"`
+	}
+	check(t, json.Unmarshal([]byte(modelsOut), &modelsGot))
+	if len(modelsGot.Harnesses) == 0 || modelsGot.Harnesses[0].Harness != "claude" || modelsGot.Harnesses[0].Models[0].Value != "big" {
+		t.Fatalf("models --json: %+v", modelsGot)
+	}
 	run(boss, 1, "can't be used", "news", "start", "--name", "x", "--model", "none")
 	run(boss, 1, "can't be used", "news", "start", "--name", "x", "--model", "big", "--effort", "bogus")
 	out := run(boss, 0, "Started focused (", "Look at it.", "start", "--name", "focused", "--model", "big", "--effort", "high")
@@ -95,10 +105,23 @@ func TestMessagesBetweenAgents(t *testing.T) {
 		t.Fatalf("saved effort %q, want high", savedEffort)
 	}
 	focused := f.up(t, launch.HostID, focusedID)
+	f.exec(t, `INSERT OR REPLACE INTO agent_models(box,agent,job,list,model,effort,since,due,message) VALUES(?,?,?,'[{"value":"big","name":"Big 1.0","efforts":["low","high"]}]','big','high',1,0,0)`,
+		launch.HostID, focused.Agent, focused.Run)
 
 	second := start(boss, "second")
 	if got, want := run(boss, 0, "", "", "list"), fmt.Sprintf("%s  second  idle\n%s  focused  idle\n%s  helper  idle\n", second.Agent, focused.Agent, helper.Agent); got != want {
 		t.Fatalf("%q, want %q", got, want)
+	}
+	listOut := run(boss, 0, `"harness":"claude"`, "", "list", "--json")
+	var listGot struct {
+		Agents []struct {
+			Agent, Name, Harness, State, Model, Effort string
+		} `json:"agents"`
+	}
+	check(t, json.Unmarshal([]byte(listOut), &listGot))
+	if len(listGot.Agents) != 3 || listGot.Agents[1].Agent != focused.Agent || listGot.Agents[1].Harness != "claude" ||
+		listGot.Agents[1].State != "idle" || listGot.Agents[1].Model != "Big 1.0" || listGot.Agents[1].Effort != "high" {
+		t.Fatalf("list --json: %+v", listGot)
 	}
 	f.stop(t, second)
 	run(boss, 0, second.Agent+"  second  exited\n", "", "list")

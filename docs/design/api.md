@@ -532,7 +532,7 @@ resolver, so private names may be visible.
   with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
   harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
   `agent.configure`, with the request 0. Agents starting other agents choose models and efforts from the same saved
-  `harness_lists` (`noclip-api start --model --effort`; [agent-messages.md](agent-messages.md)).
+  `harness_lists` (`noclip-api models`, `noclip-api start --model --effort`; [agent-messages.md](agent-messages.md)).
 - **Asking a harness for its models** (`internal/hub/boxes/asking.go`). With `welcome.boxes.askModels`, the app sends
   `models.ask{harness}` when somebody is about to pick one, and waits for nothing: the list comes with the boxes. The hub
   starts the host's program as for an agent there, in a new folder below `$XDG_RUNTIME_DIR/noclip/models`, which is the

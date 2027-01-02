@@ -38,7 +38,7 @@ const BadToken = "token"
 // Request is one line to the hub.
 type Request struct {
 	V     int    `json:"v"`
-	Op    string `json:"op"` // start, send, rename, list or present
+	Op    string `json:"op"` // start, send, rename, list, models or present
 	Token string `json:"token"`
 	Key   string `json:"key,omitempty"`
 	To    string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
@@ -62,10 +62,11 @@ type Request struct {
 type Answer struct {
 	OK bool `json:"ok"`
 	// Agent and Name are the new agent, or the message's receiver.
-	Agent  string  `json:"agent,omitempty"`
-	Name   string  `json:"name,omitempty"`
-	Agents []Agent `json:"agents,omitempty"` // list
-	More   int     `json:"more,omitempty"`   // list: how many were left out
+	Agent     string    `json:"agent,omitempty"`
+	Name      string    `json:"name,omitempty"`
+	Agents    []Agent   `json:"agents,omitempty"`    // list
+	More      int       `json:"more,omitempty"`      // list: how many were left out
+	Harnesses []Harness `json:"harnesses,omitempty"` // models
 	// What present made.
 	Change   string `json:"change,omitempty"`
 	Revision int    `json:"revision,omitempty"`
@@ -80,10 +81,31 @@ type Answer struct {
 
 // Agent is one the caller started.
 type Agent struct {
-	Agent string `json:"agent"`
-	Name  string `json:"name"`
-	State string `json:"state"`
-	Since int64  `json:"since"` // Unix milliseconds, 0 if unknown
+	Agent   string `json:"agent"`
+	Name    string `json:"name"`
+	Harness string `json:"harness,omitempty"`
+	State   string `json:"state"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Since   int64  `json:"since"` // Unix milliseconds, 0 if unknown
+}
+
+// Harness is one harness available to start agents in this box, with its
+// saved models.
+type Harness struct {
+	Harness string  `json:"harness"`
+	Name    string  `json:"name"`
+	Models  []Model `json:"models"`
+}
+
+// Model is one model a harness offers, from the hub's saved lists. Value is
+// what --model takes, and Efforts are what --effort takes.
+type Model struct {
+	Value         string   `json:"value"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	Efforts       []string `json:"efforts,omitempty"`
+	DefaultEffort string   `json:"defaultEffort,omitempty"`
 }
 
 // JJ identifies the commit the caller diffed. These are labels supplied
