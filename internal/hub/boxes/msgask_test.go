@@ -407,3 +407,18 @@ func TestMessageStartFails(t *testing.T) {
 		t.Fatal(a, told)
 	}
 }
+
+// An agent that starts Codex in a box that has it only after a restart is told so at once. Asked to
+// wait, it would try again for what only the user can change.
+func TestMessageStartNeedsRestart(t *testing.T) {
+	withCodex(t)
+	f := newTalkers(t)
+	check(t, os.Remove(filepath.Join(f.s.Home, ".local/bin/codex")))
+	boss := f.owner(t, f.made, "boss")
+	f.exec(t, `UPDATE box_settings SET harnesses='["claude","codex"]' WHERE box=?`, f.made)
+	before := f.saved(t)
+	a := f.request(t, f.made, boss, msgwire.Request{Op: "start", Key: "k", Name: "x", Harness: "codex", Text: "hello"})
+	if a.OK || a.Error != "bad_request" || a.Message != "Restart box work to use Codex. Nothing was started." || f.saved(t) != before {
+		t.Fatal(a, f.saved(t), before)
+	}
+}

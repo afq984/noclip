@@ -120,6 +120,9 @@ func (x *msgServer) fault(me asker, err error) msgwire.Answer {
 	if f, ok := errors.AsType[*FolderError](err); ok && folderSays[f.Why] != "" {
 		return sayNo("bad_request", fmt.Sprintf(folderSays[f.Why], f.Folder)+" Nothing was started.")
 	}
+	if old, ok := errors.AsType[NeedsRestart](err); ok { // before refusals: it comes as ErrNotOpen, which is asked again
+		return sayNo("bad_request", old.Error()+" Nothing was started.")
+	}
 	for _, r := range refusals {
 		if errors.Is(err, r.err) {
 			return sayNo(r.code, r.message)
