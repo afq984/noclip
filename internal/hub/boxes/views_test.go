@@ -1241,16 +1241,23 @@ func TestViewsBeforeSession(t *testing.T) {
 	e := w.open(a)
 	w.sees(e, "unread")
 	w.starts(a, "m1", "first words")
-	settle()
+	w.sees(e, "text:first words")
+	if e.of != "" {
+		t.Errorf("of the session %q, which nobody knows yet", e.of)
+	}
+	wipes := e.wipes
 	known.Store(true)
 	w.m.convs.changed(a)
-	w.sees(e, "text:first words")
 	w.add(a, answerLine(1, "m1", "first words, and the last"))
 	w.frame(a, "assistant", answerLine(1, "m1", "first words, and the last"))
 	w.frame(a, "result", `{"type":"result"}`)
-	w.sees(e, "text:first words, and the last")
-	if e.of != "s-ba" {
-		t.Errorf("of the session %q", e.of)
+	// The words can come live, before the read that tells the session.
+	until(t, "the session's words", func() bool {
+		w.clock.move(500 * time.Millisecond)
+		return e.look() == "text:first words, and the last" && e.of == "s-ba"
+	})
+	if e.wipes == wipes {
+		t.Error("what came before the session was known wasn't sent again")
 	}
 }
 
