@@ -309,7 +309,10 @@ func TestHarnessRegistryParity(t *testing.T) {
 			}
 		}
 		for kind, c := range codecs {
-			usesOps := c.recent != nil || c.loginRefused != nil || (c.view != nil && c.view.bind)
+			if c.view == nil || c.view.newView == nil || (c.view.find == nil && !c.view.fileFirst) || c.view.frame == nil || c.view.hasRecord == nil || c.view.last == nil {
+				t.Errorf("codec %q has incomplete view hooks: %+v", kind, c.view)
+			}
+			usesOps := c.loginRefused != nil || (c.view != nil && (c.view.bind || c.view.hasRecord != nil || c.view.last != nil))
 			if usesOps && len(harnessOps[kind]) == 0 {
 				t.Errorf("codec %q uses ops.Place but has no registered Ops slice in parity table", kind)
 			}

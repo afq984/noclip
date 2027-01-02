@@ -32,26 +32,12 @@ var harnessLiteralNames = []string{"claude", "codex", "agy", "grok", "antigravit
 // inside named harness glue files (<harness>*.go). Shrinking ratchet: any new
 // sibling import fails, and removing a pre-existing leak fails until its entry
 // here is removed.
-var allowedSiblingImports = map[string][]string{
-	"codexview.go": {boxesImportPrefix + "agy"}, // A2.3b: viewError
-}
+var allowedSiblingImports = map[string][]string{}
 
 // allowedSharedImports is the exact shrinking ratchet of temporary harness
 // package imports in shared internal/hub/boxes/*.go files. No shared file needs
 // a permanent harness import; every entry belongs to a scheduled cleanup slice.
 var allowedSharedImports = map[string][]string{
-	// A2.3b: history view seam
-	"agentresume.go": {boxesImportPrefix + "agy", boxesImportPrefix + "codex"},
-	"recall.go":      {boxesImportPrefix + "claude"},
-	"viewhooks.go": {
-		boxesImportPrefix + "agy",
-		boxesImportPrefix + "claude",
-		boxesImportPrefix + "codex",
-		transcriptImportPrefix + "claude",
-		transcriptImportPrefix + "codex",
-	},
-	"views.go": {boxesImportPrefix + "claude"},
-
 	// A2.5: optional harness capabilities
 	"cleared.go":   {boxesImportPrefix + "claude"},
 	"elsewhere.go": {boxesImportPrefix + "claude", transcriptImportPrefix + "claude"},
@@ -96,9 +82,6 @@ var permanentSharedLiterals = map[string]map[permanentLiteral]int{
 // so expanding a single SQL/JSON string with another harness name or swapping
 // one harness name for another fails immediately.
 var debtSharedLiterals = map[string]map[string]int{
-	// A2.3b: history view seam
-	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
-
 	// A2.5: optional harness capabilities
 	"cleared.go":   {"claude": 1},
 	"elsewhere.go": {"claude": 3},
