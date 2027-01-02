@@ -128,6 +128,33 @@ func testReached(t *testing.T, root string) {
 	}
 }
 
+// A Codex that the launcher refuses is not mounted, and neither is the folder
+// it is in: that of the hub's binary, which would keep the hub from its boxes.
+func TestReachedOtherCodex(t *testing.T) {
+	for name, install := range map[string]func(t *testing.T, bin string){
+		"a file":              func(t *testing.T, bin string) { mkfile(t, bin+"/codex", 0700) },
+		"a link to a file":    func(t *testing.T, bin string) { mkfile(t, bin+"/mine", 0700); mustLink(t, "mine", bin+"/codex") },
+		"a link to nothing":   func(t *testing.T, bin string) { mustLink(t, "mine", bin+"/codex") },
+		"nothing at the path": func(*testing.T, string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := layout(t)
+			bin := c.Home + "/.local/bin"
+			mkfile(t, bin+"/noclip", 0700)
+			if err := os.Remove(bin + "/codex"); err != nil {
+				t.Fatal(err)
+			}
+			install(t, bin)
+			if got, err := Reached(c, []string{bin + "/noclip"}); err != nil || len(got) != 0 {
+				t.Errorf("Reached = %q, %v", got, err)
+			}
+			if err := CheckHarness(c.Home, "codex"); err == nil {
+				t.Error("the launcher takes it")
+			}
+		})
+	}
+}
+
 // Reached keeps its own list of what boxes mount. It must hold every host
 // folder and file that the launcher binds.
 func TestReachedCoversLauncher(t *testing.T) {
@@ -162,8 +189,9 @@ func TestReachedCoversLauncher(t *testing.T) {
 	got, err := Reached(c, bound)
 	slices.Sort(got)
 	slices.Sort(bound)
-	// /usr, /etc, the programs, two commands, one versions folder, two own.
-	if err != nil || len(bound) < 8 || !slices.Equal(got, slices.Compact(bound)) {
+	// /usr, /etc, the programs, two commands, one versions folder, the bin
+	// folder of a release, two own.
+	if err != nil || len(bound) < 9 || !slices.Equal(got, slices.Compact(bound)) {
 		t.Fatal(got, bound, err)
 	}
 }

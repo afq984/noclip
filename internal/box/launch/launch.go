@@ -386,7 +386,10 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 			if err != nil {
 				return nil, nil, fmt.Errorf("harness %s: %w", name, err)
 			}
-			if err := s.exported(dir, filepath.Dir(obj.path), c.Home); err != nil {
+			if dir.path != filepath.Dir(obj.path) {
+				return nil, nil, fmt.Errorf("harness %s: %s changed while it was checked", name, filepath.Dir(obj.path))
+			}
+			if err := s.exported(dir, dir.path, c.Home); err != nil {
 				return nil, nil, err
 			}
 			bin := filepath.Join(c.Home, in.Bin)
@@ -544,9 +547,7 @@ func checkCommand(in harness.Entry, home, command string, obj object) error {
 	case in.Versions != "":
 		ok = filepath.Dir(obj.path) == filepath.Join(home, in.Versions)
 	case in.Releases != "":
-		bin := filepath.Dir(obj.path)
-		ok = filepath.Base(obj.path) == filepath.Base(in.Command) && filepath.Base(bin) == "bin" &&
-			filepath.Dir(filepath.Dir(bin)) == filepath.Join(home, in.Releases)
+		ok = released(in, home, obj.path)
 	default:
 		ok = obj.path == filepath.Join(home, in.Command)
 	}
@@ -554,6 +555,14 @@ func checkCommand(in harness.Entry, home, command string, obj object) error {
 		return fmt.Errorf("harness %s: %s leads to %s, not where its installation does", in.Name, command, obj.path)
 	}
 	return nil
+}
+
+// released says whether target is the command in the bin folder of one of the
+// harness's releases. home is the user's resolved home.
+func released(in harness.Entry, home, target string) bool {
+	bin := filepath.Dir(target)
+	return filepath.Base(target) == filepath.Base(in.Command) && filepath.Base(bin) == "bin" &&
+		filepath.Dir(filepath.Dir(bin)) == filepath.Join(home, in.Releases)
 }
 
 // ownFolder is one of the box's own folders: under root, a trusted folder

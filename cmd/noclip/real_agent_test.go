@@ -88,6 +88,9 @@ func realAgentNamespace(t *testing.T) bool {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if filepath.Base(filepath.Dir(bin)) != "bin" {
+			t.Fatalf("%s isn't in the bin folder of a release", bin)
+		}
 		current := stdioHome + "/.codex/packages/standalone/current"
 		args = append(args, "--ro-bind", filepath.Dir(filepath.Dir(bin)), current,
 			"--symlink", current+"/bin/codex", stdioHome+"/.local/bin/codex")

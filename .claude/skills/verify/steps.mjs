@@ -3,6 +3,7 @@
 // It gets what these get, `send`, `until` and `continueHere` among it.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const composer = (page) => page.getByTestId("composer-input");
@@ -176,9 +177,10 @@ async function toFirst(page) {
   return numbers;
 }
 
-/** Whether the hub finds a Codex to start. */
-const codexHere = ["/usr/local/bin", "/usr/bin", "/bin"].some((folder) => fs.existsSync(`${folder}/codex`));
-if (!codexHere) console.log("skip  the Codex step: there's no codex in /usr/local/bin, /usr/bin or /bin");
+/** The Codex that the run installs for the hub: the one it's given, or the user's own. */
+const codexFrom = process.env.NOCLIP_CODEX ?? path.join(os.homedir(), ".local/bin/codex");
+const codexHere = fs.existsSync(codexFrom);
+if (!codexHere) console.log(`skip  the Codex step: there's no ${codexFrom}`);
 
 export const steps = [
   ["pair", async ({ page, url, code }) => {

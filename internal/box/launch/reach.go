@@ -31,12 +31,16 @@ func Reached(c Config, paths []string) (reached []string, err error) {
 	mounts := []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", c.Programs, filepath.Join(c.Data, "boxes"), journals}
 	for _, in := range harness.Table {
 		command := filepath.Join(c.Home, in.Command)
-		mounts = append(mounts, command)
 		if in.Releases != "" {
-			if target, err := filepath.EvalSymlinks(command); err == nil {
+			// Only the folder is mounted, and only if the launcher takes the command.
+			home, homeErr := resolve(c.Home)
+			target, err := resolve(command)
+			if homeErr == nil && err == nil && released(in, home, target) {
 				mounts = append(mounts, filepath.Dir(target))
 			}
+			continue
 		}
+		mounts = append(mounts, command)
 		if in.Versions != "" {
 			mounts = append(mounts, filepath.Join(c.Home, in.Versions))
 		}

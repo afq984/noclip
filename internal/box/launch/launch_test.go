@@ -368,6 +368,11 @@ func TestPrepareRefuses(t *testing.T) {
 			os.Remove(c.Home + "/.local/bin/codex")
 			mustLink(t, codex(c)+"/releases/1.0/codex", c.Home+"/.local/bin/codex")
 		}},
+		{"codex in another folder of its release", "not where its installation does", func(t *testing.T, c *Config) {
+			mkfile(t, codex(c)+"/releases/1.0/other/codex", 0700)
+			os.Remove(c.Home + "/.local/bin/codex")
+			mustLink(t, codex(c)+"/releases/1.0/other/codex", c.Home+"/.local/bin/codex")
+		}},
 		{"codex leading to another program of its release", "not where its installation does", func(t *testing.T, c *Config) {
 			os.Remove(c.Home + "/.local/bin/codex")
 			mustLink(t, codex(c)+"/current/bin/codex-exec-server", c.Home+"/.local/bin/codex")
