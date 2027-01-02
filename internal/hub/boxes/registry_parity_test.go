@@ -15,6 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/agy/agytest"
+	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
@@ -169,6 +170,7 @@ func TestHarnessRegistryParity(t *testing.T) {
 	t.Run("noclip-ops", func(t *testing.T) {
 		harnessOps := map[string][]ops.Served{
 			harness.Antigravity: agy.Ops,
+			harness.ClaudeCode:  claude.Ops,
 			harness.Codex:       codex.Ops,
 		}
 		// Independent inventory of operations expected in each package's Ops slice and
@@ -176,6 +178,7 @@ func TestHarnessRegistryParity(t *testing.T) {
 		wantOps := map[string][]string{
 			"folder":            {"folder.list"},
 			harness.Antigravity: {"agy.copy", "agy.end", "agy.filed", "agy.loggedOut", "agy.recent"},
+			harness.ClaudeCode:  {"claude.range"},
 			harness.Codex:       {"codex.earlier", "codex.filed", "codex.loggedOut", "codex.project", "codex.since", "codex.took"},
 		}
 		// Every exported ops.Func invoked directly by hub callers must be listed above

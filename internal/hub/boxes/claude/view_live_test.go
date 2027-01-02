@@ -161,7 +161,7 @@ func TestViewLive(t *testing.T) {
 	}
 	refresh := func(v *View) (waiting bool) {
 		t.Helper()
-		waiting, _, err := v.Refresh(t.Context(), func(off, n int64) (Range, error) { return readRangeOf(t, home, session, off, n) })
+		waiting, _, err := v.Refresh(t.Context(), func(off, n int64) (Range, error) { return ReadRange(t.Context(), served(home), session, off, n) })
 		if err != nil && err != ErrNoFile {
 			t.Fatal(err)
 		}

@@ -2,73 +2,82 @@ package claude
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 const rangeSession = "3d113af2-b9be-48b3-9f19-dd8c0c4c5a13"
 
-func TestRangeCommand(t *testing.T) {
-	cmd, err := RangeCommand("/home/u", rangeSession, 5, 32<<20+1)
-	if err != nil || !slices.Equal(cmd.Args, []string{"/bin/bash", "-c", rangeScript, "noclip-range", "/home/u", rangeSession, "5", "33554433"}) ||
-		!slices.Equal(cmd.Env, []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LC_ALL=C"}) || cmd.Dir != "/" {
-		t.Errorf("%+v %v", cmd, err)
+func TestRangeAsked(t *testing.T) {
+	home := t.TempDir()
+	put(t, home+"/.claude/projects/-w/"+rangeSession+".jsonl", "data")
+	if r, err := readRange(t, home, math.MaxInt64-1, 1); err != nil || r.Size != 4 || len(r.Data) != 0 {
+		t.Errorf("the last offset: %+v %v", r, err)
 	}
-	if _, err := RangeCommand("/home/u", rangeSession, math.MaxInt64-1, 1); err != nil {
-		t.Errorf("the last offset: %v", err)
+	if r, err := readRange(t, home, 0, 32<<20+1); err != nil || string(r.Data) != "data" {
+		t.Errorf("the longest range: %+v %v", r, err)
 	}
-	for _, c := range []struct {
-		home, session string
-		off, n        int64
-	}{
-		{"home/u", rangeSession, 0, 1}, {"/home/../u", rangeSession, 0, 1}, {"", rangeSession, 0, 1},
-		{"/home/u", "", 0, 1}, {"/home/u", "../" + rangeSession, 0, 1}, {"/home/u", rangeSession + "\n", 0, 1}, {"/home/u", "*", 0, 1},
-		{"/home/u", rangeSession, -1, 1}, {"/home/u", rangeSession, math.MinInt64, 1}, {"/home/u", rangeSession, 0, 0}, {"/home/u", rangeSession, 0, -1},
-		{"/home/u", rangeSession, 0, 32<<20 + 2}, {"/home/u", rangeSession, math.MaxInt64, 1}, {"/home/u", rangeSession, math.MaxInt64 - 9, 10 + 1},
+	for _, q := range []rangeOf{
+		{"", 0, 1}, {"../" + rangeSession, 0, 1}, {rangeSession + "\n", 0, 1}, {"*", 0, 1}, {rangeSession + "/../" + rangeSession, 0, 1},
+		{rangeSession, -1, 1}, {rangeSession, math.MinInt64, 1}, {rangeSession, 0, 0}, {rangeSession, 0, -1},
+		{rangeSession, 0, 32<<20 + 2}, {rangeSession, 0, math.MaxInt64}, {rangeSession, math.MaxInt64, 1}, {rangeSession, math.MaxInt64 - 9, 10 + 1},
 	} {
-		if _, err := RangeCommand(c.home, c.session, c.off, c.n); !errors.Is(err, ErrStart) {
-			t.Errorf("%+v: %v", c, err)
+		// The hub doesn't ask that, and it isn't answered either.
+		asked := ops.Box(home, func(context.Context, []byte, int32) ([]byte, error) {
+			t.Errorf("%+v was asked", q)
+			return nil, nil
+		})
+		if _, err := ReadRange(t.Context(), asked, q.Session, q.Off, q.N); !errors.Is(err, ErrStart) {
+			t.Errorf("%+v: %v", q, err)
+		}
+		if _, err := ranges.At(t.Context(), served(home), q); !errors.Is(err, ErrStart) {
+			t.Errorf("%+v, in the box: %v", q, err)
+		}
+	}
+	for _, home := range []string{home[1:], home + "/../" + filepath.Base(home), home + "/", ""} {
+		if _, err := ReadRange(t.Context(), served(home), rangeSession, 0, 1); !errors.Is(err, ErrStart) {
+			t.Errorf("home %q: %v", home, err)
 		}
 	}
 }
 
-// readRange runs the real helper script on this computer. Its standard error
-// must be empty.
-func readRange(t *testing.T, home string, off, n int64, env ...string) (Range, error) {
-	t.Helper()
-	return readRangeOf(t, home, rangeSession, off, n, env...)
+// served is a box whose noclip-ops runs here, on a home of this computer's.
+func served(home string) ops.Place {
+	return ops.Box(home, func(ctx context.Context, request []byte, most int32) ([]byte, error) {
+		var out bytes.Buffer
+		err := ops.Serve(ctx, bytes.NewReader(request), &out, Ops)
+		if err == nil && out.Len() > int(most) {
+			err = fmt.Errorf("%d bytes, more than %d", out.Len(), most)
+		}
+		return out.Bytes(), err
+	})
 }
 
-func readRangeOf(t *testing.T, home, session string, off, n int64, env ...string) (Range, error) {
+func readRange(t *testing.T, home string, off, n int64) (Range, error) {
 	t.Helper()
-	cmd, err := RangeCommand("/home/u", session, off, n)
-	if err != nil {
-		t.Fatal(err)
+	return readRangeOf(t, home, rangeSession, off, n)
+}
+
+// readRangeOf reads as on Host and as in a box, which must be the same.
+func readRangeOf(t *testing.T, home, session string, off, n int64) (Range, error) {
+	t.Helper()
+	host, failed := ReadRange(t.Context(), ops.Host(home), session, off, n)
+	box, err := ReadRange(t.Context(), served(home), session, off, n)
+	if (failed == nil) != (err == nil) || host.ID != box.ID || host.Size != box.Size || !bytes.Equal(host.Data, box.Data) {
+		t.Errorf("host: %d bytes of %d in %q, %v; box: %d of %d in %q, %v", len(host.Data), host.Size, host.ID, failed, len(box.Data), box.Size, box.ID, err)
 	}
-	cmd.Args[4] = home
-	run := exec.Command(cmd.Args[0], cmd.Args[1:]...)
-	var stderr bytes.Buffer
-	run.Env, run.Dir, run.Stderr = append(cmd.Env, env...), cmd.Dir, &stderr
-	out, err := run.Output()
-	if stderr.Len() > 0 {
-		t.Errorf("the helper wrote to its standard error: %q", stderr.Bytes())
-	}
-	if err != nil {
-		return Range{}, err
-	}
-	if extra := len(out) - int(n); extra > RangeFrame {
-		t.Errorf("%d bytes around the range", extra)
-	}
-	return ParseRange(out, off, n)
+	return box, err
 }
 
 func put(t *testing.T, path, data string) {
@@ -126,8 +135,8 @@ func TestRangeBytes(t *testing.T) {
 	}
 }
 
-// Where the file can be, and what isn't one readable file: that fails the
-// helper. Only listings that lack the file say that it's missing.
+// Where the file can be, and what isn't one readable file: that's an
+// error. Only listings that lack the file say that it's missing.
 func TestRangeFile(t *testing.T) {
 	const name = rangeSession + ".jsonl"
 	type place struct{ home, projects string }
@@ -244,9 +253,9 @@ func TestRangeFile(t *testing.T) {
 				t.Cleanup(func() { exec.Command("chmod", "-R", "u+rwX", p.home).Run() })
 				c.make(t, p)
 				r, err := readRange(t, p.home, 0, 100)
-				switch exit, failed := errors.AsType[*exec.ExitError](err); {
-				case c.want == "fails" && (!failed || exit.ExitCode() != 1):
-					t.Errorf("%+v %v, want status 1", r, err)
+				switch {
+				case c.want == "fails" && (err == nil || errors.Is(err, os.ErrNotExist)):
+					t.Errorf("%+v %v, want a failure", r, err)
 				case c.want == "missing" && (err != nil || r.ID != missing.ID || r.Data != nil):
 					t.Errorf("%+v %v, want no file", r, err)
 				case c.want == "data" && (err != nil || string(r.Data) != "data" || r.ID == ""):
@@ -273,8 +282,8 @@ func TestRangeRetry(t *testing.T) {
 			must0(t, os.Chmod(home+"/"+closed, mode))
 			r, err := readRange(t, home, 4, 100)
 			must0(t, os.Chmod(home+"/"+closed, 0700))
-			if exit, failed := errors.AsType[*exec.ExitError](err); !failed || exit.ExitCode() != 1 {
-				t.Errorf("%s at mode %o: %+v %v, want status 1", name, mode, r, err)
+			if err == nil {
+				t.Errorf("%s at mode %o: %+v, want an error", name, mode, r)
 			}
 			if r, err := readRange(t, home, 4, 100); err != nil || string(r.Data) != "exact bytes" {
 				t.Errorf("%s reopened: %q %v", name, r.Data, err)
@@ -312,113 +321,112 @@ func must0(t *testing.T, errs ...error) {
 	}
 }
 
-// What happens to the file while the helper reads it, played by a dd that
-// changes it halfway through the first read, and each tool failing.
-func TestRangeDuring(t *testing.T) {
-	old := strings.Repeat("old row\n", 30000) // several of dd's blocks
-	half := len(old) / 2
-	const path = `"$HOME_/.claude/projects/-w/` + rangeSession + `.jsonl"`
-	dd := func(change string) string {
-		return `#!/bin/bash
-real() { /usr/bin/dd "$@"; }
-if [ -e "$HOME_/once" ]; then real "$@"; exit; fi
-: > "$HOME_/once"
-real "$@" | head -c ` + fmt.Sprint(half) + "\n" + change + `
-real "$@" | tail -c +` + fmt.Sprint(half+1)
+// during changes the file halfway through the first read.
+type during struct {
+	*os.File
+	change func()
+}
+
+func (d *during) ReadAt(b []byte, off int64) (int, error) {
+	if d.change == nil {
+		return d.File.ReadAt(b, off)
 	}
+	half := len(b) / 2
+	n, err := d.File.ReadAt(b[:half], off)
+	if err != nil {
+		return n, err
+	}
+	d.change()
+	d.change = nil
+	more, err := d.File.ReadAt(b[half:], off+int64(half))
+	return n + more, err
+}
+
+func TestRangeDuring(t *testing.T) {
+	old := strings.Repeat("old row\n", 30000) // several blocks of the second read
+	other := strings.ReplaceAll(old, "o", "n")
 	for name, c := range map[string]struct {
-		tool, script string
-		want         string // the data, "unusable" or "fails"
+		change func(path string) error
+		same   bool
 	}{
-		"appended to":        {"dd", dd("echo more >> " + path), old},
-		"replaced by rename": {"dd", dd(`tr o n < ` + path + ` > "$HOME_/new"; mv "$HOME_/new" ` + path), old},
-		"removed":            {"dd", dd("rm " + path), old},
-		"rewritten in place": {"dd", dd(`tr o n < ` + path + ` > "$HOME_/new"; cat "$HOME_/new" > ` + path), "unusable"},
-		"cut short":          {"dd", dd("truncate -s 100 " + path), "unusable"},
-		"dd fails":           {"dd", "#!/bin/bash\nexit 1", "fails"},
-		"dd fails at the end of its first read": {"dd", `#!/bin/bash
-/usr/bin/dd "$@"
-if ! [ -e "$HOME_/once" ]; then : > "$HOME_/once"; exit 1; fi`, "fails"},
-		"dd fails at the end of its second read": {"dd", `#!/bin/bash
-/usr/bin/dd "$@"
-if [ -e "$HOME_/once" ]; then exit 1; fi
-: > "$HOME_/once"`, "fails"},
-		"sha256sum fails":              {"sha256sum", "#!/bin/bash\ncat >/dev/null; exit 1", "fails"},
-		"stat fails":                   {"stat", "#!/bin/bash\necho 1:2 5; exit 1", "fails"},
-		"ls fails":                     {"ls", "#!/bin/bash\necho .claude; echo projects; exit 1", "fails"},
-		"entries listed but not found": {"ls", "#!/bin/bash\nif [ -e \"$3/-w\" ]; then rm -r \"$3/-w\"; fi; echo .claude; echo projects", "fails"},
-		"a wrong sum":                  {"sha256sum", "#!/bin/bash\ncat >/dev/null; printf '%064d  -\\n' 0", "unusable"},
+		"appended to": {func(path string) error { return os.WriteFile(path, []byte(old+"more"), 0600) }, true},
+		"replaced by rename": {func(path string) error {
+			return errors.Join(os.WriteFile(path+".new", []byte(other), 0600), os.Rename(path+".new", path))
+		}, true},
+		"removed":            {os.Remove, true},
+		"rewritten in place": {func(path string) error { return os.WriteFile(path, []byte(other), 0600) }, false},
+		"its last byte":      {func(path string) error { return os.WriteFile(path, []byte(old[:len(old)-1]+"x"), 0600) }, true},
+		"its first byte":     {func(path string) error { return os.WriteFile(path, []byte("x"+old[1:]), 0600) }, false},
+		"cut short":          {func(path string) error { return os.Truncate(path, 100) }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			home, bin := t.TempDir(), t.TempDir()
-			file := home + "/.claude/projects/-w/" + rangeSession + ".jsonl"
-			put(t, file, old)
-			must0(t, os.WriteFile(bin+"/"+c.tool, []byte(c.script), 0700))
-			r, err := readRange(t, home, 0, 1<<20, "PATH="+bin+":/usr/bin:/bin", "HOME_="+home)
-			_, failed := errors.AsType[*exec.ExitError](err)
-			switch {
-			case c.want == "unusable" && !errors.Is(err, ErrRange), c.want == "fails" && !failed, len(c.want) > 10 && (err != nil || string(r.Data) != c.want):
-				t.Fatalf("%d bytes, %v; want %.10s", len(r.Data), err, c.want)
+			path := t.TempDir() + "/file"
+			put(t, path, old)
+			f, err := os.Open(path)
+			must0(t, err)
+			defer f.Close()
+			data, err := readTwice(t.Context(), &during{f, func() { must0(t, c.change(path)) }}, 0, int64(len(old)))
+			want := old
+			if name == "its last byte" { // both reads have the new one
+				want = old[:len(old)-1] + "x"
+			}
+			if c.same && (err != nil || string(data) != want) || !c.same && (!errors.Is(err, ErrRange) || data != nil) {
+				t.Fatalf("%d bytes, %v", len(data), err)
 			}
 		})
 	}
 }
 
-func TestParseRange(t *testing.T) {
-	report := func(head, body, sum string) string {
-		if sum == "" {
-			sum = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-		}
-		return head + "\n" + body + "\nend " + sum + "\n"
-	}
+// What a box says is a range of what was asked for, or an error.
+func TestRangeSaid(t *testing.T) {
 	const body = "0123456789"
-	good := report("noclip-range 1 59:7 30", body, "")
-	if r, err := ParseRange([]byte(good), 20, 100); err != nil || r.ID != "59:7" || r.Size != 30 || string(r.Data) != body {
+	say := func(said string, off, n int64) (Range, error) {
+		return ReadRange(t.Context(), ops.Box("/home/u", func(_ context.Context, _ []byte, most int32) ([]byte, error) {
+			if want := (n+2)/3*4 + 4<<10; int64(most) != want {
+				t.Errorf("%d bytes for a range of %d, want %d", most, n, want)
+			}
+			return []byte(said), nil
+		}), rangeSession, off, n)
+	}
+	report := func(id string, size int64, body string) string {
+		out, err := json.Marshal(map[string]Range{"A": {ID: id, Size: size, Data: []byte(body)}})
+		must0(t, err)
+		return string(out)
+	}
+	if r, err := say(report("59:7", 30, body), 20, 100); err != nil || r.ID != "59:7" || r.Size != 30 || string(r.Data) != body {
 		t.Errorf("to the end: %+v %v", r, err)
 	}
-	if r, err := ParseRange([]byte(good), 5, 10); err != nil || string(r.Data) != body {
+	if r, err := say(report("59:7", 30, body), 5, 10); err != nil || string(r.Data) != body {
 		t.Errorf("inside: %+v %v", r, err)
 	}
-	tricky := "\nend " + strings.Repeat("0", 64) + "\n"
-	if r, err := ParseRange([]byte(report("noclip-range 1 59:7 1000", tricky, "")), 0, int64(len(tricky))); err != nil || string(r.Data) != tricky {
-		t.Errorf("bytes like an ending: %+v %v", r, err)
-	}
-	if r, err := ParseRange([]byte(report("noclip-range 1 59:7 30", "", "")), 31, 10); err != nil || r.Size != 30 || len(r.Data) != 0 {
+	if r, err := say(report("59:7", 30, ""), 31, 10); err != nil || r.Size != 30 || len(r.Data) != 0 {
 		t.Errorf("past the end: %+v %v", r, err)
 	}
-	if r, err := ParseRange([]byte("noclip-range 1 missing\n"), 0, 10); err != nil || r.ID != "" {
+	if r, err := say(report("", 0, ""), 0, 10); err != nil || r.ID != "" {
 		t.Errorf("missing: %+v %v", r, err)
 	}
-	for _, c := range [][2]int64{{20, -1}, {20, 0}, {-1, 100}, {20, 32<<20 + 2}, {math.MaxInt64, 100}} {
-		for _, out := range []string{good, "noclip-range 1 missing\n"} {
-			if r, err := ParseRange([]byte(out), c[0], c[1]); !errors.Is(err, ErrRange) || r.Data != nil {
-				t.Errorf("%.22q for a range no command reads, %v: %+v %v", out, c, r, err)
-			}
-		}
-	}
-	for name, out := range map[string]string{
-		"nothing":           "",
-		"a short body":      report("noclip-range 1 59:7 30", body[:9], ""),
-		"a long body":       report("noclip-range 1 59:7 30", body+"x", ""),
-		"a longer file":     report("noclip-range 1 59:7 31", body, ""),
-		"a shorter file":    report("noclip-range 1 59:7 29", body, ""),
-		"other bytes":       report("noclip-range 1 59:7 30", "012345678x", fmt.Sprintf("%x", sha256.Sum256([]byte(body)))),
-		"no ending":         good[:len(good)-1],
-		"cut in its head":   good[:12],
-		"data after it":     good + "x",
-		"data before it":    "x" + good,
-		"another version":   strings.Replace(good, "range 1", "range 2", 1),
-		"no size":           report("noclip-range 1 59:7", body, ""),
-		"a signed size":     report("noclip-range 1 59:7 +30", body, ""),
-		"a padded size":     report("noclip-range 1 59:7 030", body, ""),
-		"a size too big":    report("noclip-range 1 59:7 99999999999999999999", strings.Repeat("0", 100), ""),
-		"no ID":             report("noclip-range 1  30", body, ""),
-		"an odd ID":         report("noclip-range 1 59:x 30", body, ""),
-		"missing, and more": "noclip-range 1 missing\n\n",
-		"missing, cut":      "noclip-range 1 missing",
+	for name, c := range map[string]struct {
+		said string
+		want error
+	}{
+		"a short body":       {report("59:7", 30, body[:9]), ErrRange},
+		"a long body":        {report("59:7", 30, body+"x"), ErrRange},
+		"a longer file":      {report("59:7", 31, body), ErrRange},
+		"a shorter file":     {report("59:7", 29, body), ErrRange},
+		"a negative size":    {report("59:7", -1, ""), ErrRange},
+		"no ID":              {report("", 30, body), ErrRange},
+		"no ID, and a size":  {report("", 30, ""), ErrRange},
+		"an odd ID":          {report("59:x", 30, body), ErrRange},
+		"an ID with more":    {report("59:7\n", 30, body), ErrRange},
+		"a long ID":          {report("59:"+strings.Repeat("7", 21), 30, body), ErrRange},
+		"a change meanwhile": {`{"Failed":"x","Is":2}`, ErrRange},
+		"nothing":            {"", ops.ErrAnswer},
+		"cut":                {report("59:7", 30, body)[:20], ops.ErrAnswer},
+		"data after it":      {report("59:7", 30, body) + "x", ops.ErrAnswer},
+		"a size too big":     {`{"A":{"ID":"59:7","Size":99999999999999999999,"Data":""}}`, ops.ErrAnswer},
 	} {
-		if r, err := ParseRange([]byte(out), 20, 100); !errors.Is(err, ErrRange) || !strings.HasPrefix(err.Error(), "claude: unusable") || r.ID != "" || r.Data != nil {
-			t.Errorf("%s: %+v %v", name, r, err)
+		if r, err := say(c.said, 20, 100); !errors.Is(err, c.want) || r.ID != "" || r.Data != nil {
+			t.Errorf("%s: %+v %v, want %v", name, r, err, c.want)
 		}
 	}
 }

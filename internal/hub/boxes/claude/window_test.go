@@ -554,7 +554,7 @@ func (m *windowModel) next(data string) (names []string, unfinished bool) {
 	return names, size > m.end
 }
 
-// The real helper: a file that isn't there, grows past the usual window, is
+// Real reads: a file that isn't there, grows past the usual window, is
 // emptied and goes again.
 func TestWindowFile(t *testing.T) {
 	home := t.TempDir()

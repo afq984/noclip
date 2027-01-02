@@ -44,10 +44,12 @@ go_library(
         "//internal/box/harness",
         "//internal/hub/blob",
         "//internal/hub/boxes/adapter",
+        "//internal/hub/boxes/ops",
         "//internal/transcript",
         "//internal/transcript/claude",
         "//internal/transcript/conv",
         "//internal/transcript/jsonl",
+        "@org_golang_x_sys//unix",
     ],
 )
 
@@ -97,6 +99,7 @@ go_test(
     deps = [
         "//internal/agentwire",
         "//internal/box/client",
+        "//internal/hub/boxes/ops",
         "//internal/testbin",
         "//internal/transcript",
         "//internal/transcript/conv",
