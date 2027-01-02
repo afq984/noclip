@@ -4,8 +4,10 @@
 package adapter
 
 import (
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -92,6 +94,47 @@ type Line struct {
 	ID    string
 	Bytes []byte
 }
+
+// lineSpace is the namespace of CLI line IDs.
+var lineSpace = [16]byte{0x6f, 0x7e, 0x1d, 0x2c, 0x0b, 0x5a, 0x4c, 0x3e, 0x9d, 0x8f, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f}
+
+// lineIDVersion is the fixed prefix hashed by LineID, preserved from Claude Code's
+// first line encoding so saved line IDs never change across harnesses or restarts.
+const lineIDVersion = "noclip-claude-line/1"
+
+// LineID derives a request's CLI line ID: a version 5 UUID in lineSpace of
+// the netstrings of lineIDVersion, the box, the source and the key. It is
+// separate from the hub ID and the child input ID.
+func LineID(box, source, key string) string {
+	h := sha1.New()
+	h.Write(lineSpace[:])
+	for _, p := range []string{lineIDVersion, box, source, key} {
+		fmt.Fprintf(h, "%d:%s,", len(p), p)
+	}
+	var b [16]byte
+	copy(b[:], h.Sum(nil))
+	b[6] = b[6]&0x0f | 0x50
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// Range is one read of a session file: which file it was, how long it was,
+// and the bytes. ID is empty if the session has no file.
+type Range struct {
+	ID   string
+	Size int64
+	Data []byte
+}
+
+var (
+	// ErrNoFile reports a session without a file.
+	ErrNoFile = errors.New("adapter: the session has no file")
+	// ErrOtherFile reports that the file isn't the one that a window is of, or got shorter.
+	ErrOtherFile = errors.New("adapter: the session's file was replaced")
+	// ErrReplaced means that a reader's entry isn't in the conversation any more, or
+	// not under that ID. What the view says next replaces all the reader has.
+	ErrReplaced = errors.New("adapter: the conversation was numbered anew")
+)
 
 // UID names what a harness, or noclip, gave the ID id, a prompt's line for example, on
 // the screen. An event's uid has its number after it.

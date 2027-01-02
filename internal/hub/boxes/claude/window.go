@@ -3,10 +3,10 @@ package claude
 import (
 	"bytes"
 	"context"
-	"errors"
 	"slices"
 	"sync"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript"
 	rows "github.com/afq984/noclip/internal/transcript/claude"
 )
@@ -50,11 +50,11 @@ type Window struct {
 var parsing sync.Mutex
 
 // ErrNoFile reports a session without a file.
-var ErrNoFile = errors.New("claude: the session has no file")
+var ErrNoFile = adapter.ErrNoFile
 
 // ErrOtherFile reports that the file isn't the one that a window is of, or got
 // shorter.
-var ErrOtherFile = errors.New("claude: the session's file was replaced")
+var ErrOtherFile = adapter.ErrOtherFile
 
 // Next returns the window as the file is now. read runs RangeCommand and
 // ParseRange. The window starts at w's last message, or usualWindow before the

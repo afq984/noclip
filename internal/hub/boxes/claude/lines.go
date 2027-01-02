@@ -2,7 +2,6 @@ package claude
 
 import (
 	"bytes"
-	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,24 +17,8 @@ import (
 // with each line.
 const LineVersion = "noclip-claude-line/1"
 
-// lineSpace is the namespace of CLI line IDs.
-var lineSpace = [16]byte{0x6f, 0x7e, 0x1d, 0x2c, 0x0b, 0x5a, 0x4c, 0x3e, 0x9d, 0x8f, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f}
-
-// LineID derives a request's CLI line ID: a version 5 UUID in lineSpace of
-// the netstrings of LineVersion, the box, the source and the key. It is
-// separate from the hub ID and the child input ID.
-func LineID(box, source, key string) string {
-	h := sha1.New()
-	h.Write(lineSpace[:])
-	for _, p := range []string{LineVersion, box, source, key} {
-		fmt.Fprintf(h, "%d:%s,", len(p), p)
-	}
-	var b [16]byte
-	copy(b[:], h.Sum(nil))
-	b[6] = b[6]&0x0f | 0x50
-	b[8] = b[8]&0x3f | 0x80
-	return formatUUID(b)
-}
+// LineID is adapter.LineID.
+func LineID(box, source, key string) string { return adapter.LineID(box, source, key) }
 
 func formatUUID(b [16]byte) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])

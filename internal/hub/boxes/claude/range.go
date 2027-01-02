@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // Bounds on one read of a session file.
@@ -76,11 +77,7 @@ func RangeCommand(home, session string, off, n int64) (client.Command, error) {
 
 // Range is one read of a session file: which file it was, how long it was,
 // and the bytes. ID is empty if the session has no file.
-type Range struct {
-	ID   string
-	Size int64
-	Data []byte
-}
+type Range = adapter.Range
 
 // ErrRange reports a range helper's report that can't be used: it is cut or
 // malformed, or the file changed under the read.

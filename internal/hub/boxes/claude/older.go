@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -22,7 +22,7 @@ type above struct{ id, off int64 }
 
 // ErrReplaced means that a reader's entry isn't in the conversation any more, or
 // not under that ID. What the View says next replaces all the reader has.
-var ErrReplaced = errors.New("claude: the conversation was numbered anew")
+var ErrReplaced = adapter.ErrReplaced
 
 // edge is the highest ID above the window. An entry that has a lower one, and
 // yet is held, is a live message without a row: its place is among those rows.

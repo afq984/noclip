@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activity.go",
         "adapter.go",
+        "commands.go",
         "models.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/adapter",
@@ -14,7 +15,10 @@ go_library(
 
 go_test(
     name = "adapter_test",
-    srcs = ["activity_test.go"],
+    srcs = [
+        "activity_test.go",
+        "adapter_test.go",
+    ],
     embed = [":adapter"],
     deps = ["//internal/transcript"],
 )

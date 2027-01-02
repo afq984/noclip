@@ -18,9 +18,9 @@ func TestModels(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, said, want, uses string }{
 		{"each effort", `{"models":{"availableModels":[` + entry("vast-3-high") + `,` + entry("vast-3-low") + `,` + entry("vast-3-mini") + `,` + entry("vast-3-low") + `,` + entry("vast-3-mini-low") + `],"currentModelId":"vast-3-low"},` + alone + `}`,
-			"[{vast-3 Vast 3  [high low] high} {vast-3-mini Vast 3 Mini  [low] low}]", `{"effort":"low","model":"vast-3"}`},
+			"[{vast-3  Vast 3  [high low] high} {vast-3-mini  Vast 3 Mini  [low] low}]", `{"effort":"low","model":"vast-3"}`},
 		{"names without options", `{"models":{"availableModels":[` + entry("vast-3-high") + `,{"modelId":"own"}],"currentModelId":"own"}}`,
-			"[{vast-3-high Name of vast-3-high  [] } {own own  [] }]", `{"model":"own"}`},
+			"[{vast-3-high  Name of vast-3-high  [] } {own  own  [] }]", `{"model":"own"}`},
 		{"one that isn't listed", `{"models":{"availableModels":[],"currentModelId":"gone-1"},` + alone + `}`, "[]", `{"model":"gone-1"}`},
 		{"no name at all", `{"models":{"availableModels":[` + entry("") + `,` + entry("default") + `,` + entry(strings.Repeat("x", 200)) + `]}}`, "[]", `{}`},
 		{"nothing", `{}`, "[]", `{}`},

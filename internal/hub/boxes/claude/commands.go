@@ -2,33 +2,15 @@ package claude
 
 import (
 	"cmp"
-	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // SlashCommand is an entry of the list of commands that Claude Code gives as it starts:
 // "/name words" in a message runs it.
-type SlashCommand struct {
-	Name        string   `json:"name"`
-	Hint        string   `json:"hint,omitempty"` // what the words are, as "[interval] [prompt]"
-	Description string   `json:"description,omitempty"`
-	Aliases     []string `json:"aliases,omitempty"` // names that do the same
-	Own         bool     `json:"own,omitempty"`     // not one of Claude Code's
-	Files       bool     `json:"files,omitempty"`   // the user's files and comments go with it, though not their own
-	Bare        bool     `json:"bare,omitempty"`    // it takes no words
-	Alone       bool     `json:"alone,omitempty"`   // it has a turn of its own, which takes no message
-	Gone        bool     `json:"gone,omitempty"`    // the agent had it, and hasn't any more
-}
-
-// UnmarshalJSON also takes a name alone, which is all that an earlier hub saved.
-func (c *SlashCommand) UnmarshalJSON(b []byte) error {
-	type plain SlashCommand
-	if kind(b) == '"' {
-		return json.Unmarshal(b, &c.Name)
-	}
-	return json.Unmarshal(b, (*plain)(c))
-}
+type SlashCommand = adapter.SlashCommand
 
 // oneLine is the first line of a text that Claude Code shows, as text for a menu.
 func oneLine(text string) string {

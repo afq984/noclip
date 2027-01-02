@@ -5,23 +5,13 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // Model is an entry of the list that Claude Code offers. Claude Code may leave
 // out all but Value, and add fields this doesn't have.
-type Model struct {
-	Value       string   `json:"value"`              // what to ask for it with
-	Resolved    string   `json:"resolved,omitempty"` // the ID of the model it stands for now
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Efforts     []string `json:"efforts,omitempty"`
-	Usual       string   `json:"usual,omitempty"` // the effort that goes with it if none is picked, which only Codex tells
-}
-
-// Is says whether the entry stands for the model with this ID.
-func (m Model) Is(id string) bool {
-	return id != "" && (m.Resolved == id || m.Resolved == "" && m.Value == id)
-}
+type Model = adapter.Model
 
 // Applied is the ID of the model that Claude Code uses now, and the effort. What
 // it doesn't say is empty.
