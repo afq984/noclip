@@ -416,4 +416,41 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 	if got := agySent(t, adGone); got != "model:swift-3-medium" {
 		t.Errorf("agy child after list refresh sent %q, want model:swift-3-medium", got)
 	}
+
+	// Pure inheritance keeps working when a parent switched from an effort-bearing model
+	// to a listed 124-byte effort-less model (carrying over "high" in agent_choices):
+	// the child sends the bare 124-byte model, while explicit 124-byte + "high" is still refused.
+	longPlain := strings.Repeat("p", 124)
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "agy", []claude.Model{
+			{Value: "vast-3", Name: "Vast 3", Efforts: []string{"high", "low"}, Usual: "high"},
+			{Value: "swift-3", Name: "Swift 3", Efforts: []string{"high"}, Usual: "high"},
+			{Value: longPlain, Name: "Long Plain"},
+			{Value: overModel, Name: "Over", Efforts: []string{"high"}, Usual: "high"},
+		}, true)
+	}))
+	ag2Starter := StartedAgent{Agent: ag2.Agent, Run: f.childOf(t, launch.HostID, ag2.Agent).Job}
+	_, err = f.m.ConfigureAgent(t.Context(), AgentChoice{Device: "device", Key: "to-long-plain", Box: launch.HostID, Agent: ag2Starter.Agent, Run: ag2Starter.Run, Model: longPlain})
+	check(t, err)
+	f.sendsAgy(t, ag2Starter, "Switch.")
+	until(t, "ag2 switched to bare 124-byte model", func() bool {
+		return agySent(t, ad1) == "model:swift-3-high text model:"+longPlain+" text"
+	})
+	if eff, err := chosen(t.Context(), f.db.DB, launch.HostID, ag2Starter.Agent, "effort"); err != nil || eff != "high" {
+		t.Fatalf("ag2 carried-over effort = %q (%v), want high", eff, err)
+	}
+	adLong := agyDir(thread(25))
+	agLong := ask(ag2Starter, "", adLong, "", "")
+	if !agLong.OK {
+		t.Fatalf("agy child inheriting 124-byte effort-less model + carried-over effort: %+v", agLong)
+	}
+	until(t, "agy child sends bare 124-byte model", func() bool {
+		return agySent(t, adLong) == "model:"+longPlain+" text"
+	})
+	if bad := ask(f.boss, "agy", adLong, overModel, "high"); bad.Error != "bad_request" {
+		t.Errorf("explicit 124-byte model + high: %+v", bad)
+	}
+	if bad := ask(ag2Starter, "", adLong, "", "high"); bad.Error != "bad_request" {
+		t.Errorf("inherited 124-byte model + explicit high: %+v", bad)
+	}
 }
