@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -94,5 +95,35 @@ func TestTurnOutcomes(t *testing.T) {
 		if tc.p.outcome() != tc.want {
 			t.Error(tc)
 		}
+	}
+}
+
+func TestReceiptCommand(t *testing.T) {
+	f := newTalkers(t)
+	boss := f.owner(t, launch.HostID, "boss")
+	text := strings.Repeat("\x01", 64<<10)
+	call := func(args ...string) msgwire.Answer {
+		t.Helper()
+		code, out, errs := f.command(t, boss, text, args...)
+		var a msgwire.Answer
+		if code != 0 || json.Unmarshal([]byte(out), &a) != nil || !a.OK || !IsSendRID(a.Receipt) {
+			t.Fatal(code, out, errs)
+		}
+		return a
+	}
+	a := call("start", "--name", "helper", "--key", "first", "--json")
+	helper := f.up(t, launch.HostID, a.Agent)
+	b := call("send", a.Agent, "--json", "--key", "second")
+	if b.Run != helper.Run || a.Run != b.Run || a.Receipt == b.Receipt {
+		t.Fatal(a, b)
+	}
+	code, out, errs := f.command(t, boss, "", "wait", "--timeout", "0", a.Receipt, b.Receipt, "--json")
+	if code != 124 || strings.Count(out, `"state":"queued"`) != 2 {
+		t.Fatal(code, out, errs)
+	}
+	f.stop(t, helper)
+	code, out, errs = f.command(t, boss, "", "wait", "--timeout", "1", "--all", a.Receipt, b.Receipt)
+	if code != 0 || !strings.Contains(out, "stopped") {
+		t.Fatal(code, out, errs)
 	}
 }

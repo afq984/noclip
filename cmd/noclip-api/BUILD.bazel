@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "main.go",
         "present.go",
+        "wait.go",
     ],
     importpath = "github.com/afq984/noclip/cmd/noclip-api",
     visibility = ["//visibility:private"],
@@ -31,6 +32,7 @@ go_test(
         "imports_test.go",
         "main_test.go",
         "present_test.go",
+        "wait_test.go",
     ],
     data = [":msg_sources"],  # keep
     embed = [":noclip-api_lib"],

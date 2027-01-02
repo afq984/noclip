@@ -35,11 +35,15 @@ A connection carries one request and one answer, each a JSON object on one line,
 most 1.5 MiB, which holds a 1 MiB diff and any 64 KiB text however JSON escapes it, and an answer at most 256 KiB.
 The hub gives a connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
 
-Every request has `v` (1, or 2 for a `start` that carries `effort`), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
-makes afresh for each invocation and repeats on every retry of it. Using `v: 2` only when `effort` is set keeps
-ordinary starts compatible with an older hub after a rollback while ensuring an older hub rejects `--effort` instead
-of silently starting an agent without it. If an earlier `v: 2` attempt had an uncertain outcome and a retry meets a
-`bad_request` (as after a rollback before key lookup), the command exits 4 so the caller checks `noclip-api list`.
+Every request has `v`, `op` and `token`. Ordinary commands use version 1. A plain `start` with `--effort` uses version 2.
+`start --json` and `send --json` use version 3, which requires receipt support and allows effort on starts.
+An older hub can therefore reject unsupported options before saving anything. On rollback, a `bad_request` after
+an uncertain attempt with a newer version or a prompt above the old 16 KiB cap gives exit 4.
+
+`start`, `send` and `present` have a `key`, generated once per invocation and reused on every automatic retry.
+For `start` and `send`, set `--key KEY` (1–64 ASCII letters, digits, underscores or hyphens) to retry across invocations.
+Use a fresh key for each new request. Repeating the key with identical input gives the original receipt and run,
+even after a hub restart or receiver resume. Changing the request under a saved key fails.
 
 ### `start`
 
@@ -48,7 +52,7 @@ of silently starting an agent without it. If an earlier `v: 2` attempt had an un
 ```
 
 ```json
-{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author"}
+{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","run":"j-81d2","receipt":"b…"}
 ```
 
 - `name`: 1 to 64 bytes, no control character. The sender picks it, so it must not be able to shape the line noclip
@@ -80,12 +84,37 @@ of silently starting an agent without it. If an earlier `v: 2` attempt had an un
 ```
 
 ```json
-{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author"}
+{"ok":true,"agent":"a-018f3c2a91b4-81d2c07e","name":"ui-author","run":"j-81d2","receipt":"b…"}
 ```
 
 - `to` is an agent's ID, or `starter`.
 - `agent` and `name` in the answer are the receiver's. `name` may be empty.
 - `ok` means the message is saved.
+
+### Receipts and `wait`
+
+`start --json` and `send --json` print the hub answer, including the opaque `receipt` on success.
+A final hub refusal prints the JSON error on stdout and the message on stderr. Usage, transport and uncertain
+failures give diagnostics on stderr. Plain output remains unchanged.
+
+```text
+noclip-api wait [--all] [--timeout SEC] RECEIPT... [--json]
+```
+
+Each poll sends `op: "wait"` and `receipts`, a list of 1–64 distinct receipts, over a fresh connection.
+Only the sending agent in the same box may read a receipt. Unknown and foreign receipts give `not_found`
+for the whole poll. The command retries busy or lost connections with pauses from 0.5 to 2 seconds.
+
+The answer has a `turns` array in request order. Each row gives `receipt`, `agent`, `name` when available, original
+`run`, `since` (save time in Unix milliseconds), `state`, `settled` and optional `detail`.
+`queued` includes held messages and pending delivery. `running` includes turns waiting for subagents.
+`completed`, `question`, `error`, `interrupted`, `stopped`, `discarded` and `expired` are settled.
+A question needs another message. A later turn leaves that question's receipt settled.
+
+The command exits 0 when any turn settles, or all with `--all`. It waits indefinitely by default.
+`--timeout SEC` takes whole seconds. Zero checks once. On timeout the command exits 124 and shows all
+last observed states, using `unknown` if no poll succeeded. Waiting and timing out never cancel work.
+JSON output gives `turns` and `timedOut`.
 
 ### `present`
 
@@ -180,7 +209,7 @@ Names the caller, or with `to` an agent that it started. No `key` and no `text`:
 ## Refusals
 
 ```json
-{"ok":false,"error":"limit","message":"30 messages between you and ui-author in the last hour, so this one wasn't sent. End your turn and tell the user."}
+{"ok":false,"error":"limit","message":"Hourly limit reached. Retry in 25 seconds.","retry_after":25,"retryAt":1798891234000}
 ```
 
 The command prints `message` as it is, so it says what happened and what to do. `error` is a short word; the command
@@ -199,7 +228,7 @@ acts on two:
    after a lost answer must not be refused for a limit, or because the receiver has stopped since.
 3. Only then check the rest, and save the key and the message in one step.
 
-A final refusal promises that nothing is saved under this key.
+A final refusal saves no new request. A conflicting key still names the earlier request.
 
 A start can take up to 30 s, longer than a connection's 10 s. The hub answers `unknown` in time, and the command's
 repeat with the same key gets the saved answer.
@@ -321,8 +350,9 @@ each of these cases), and neither another box's nor the host's (`TestEscape`). `
 | 1 | The hub refused. Nothing was saved. |
 | 2 | Wrong use, a text that can't be sent, or no messages here. The hub wasn't asked. |
 | 3 | The hub wasn't reached, or was busy, for 60 s. Nothing was saved. |
-| 4 | A request went out and no answer says what became of it. It may be saved, and a new invocation has a new key, so running it again may deliver it twice. |
+| 4 | A request went out and no answer says what became of it. It may be saved, and retrying with a new key may deliver it twice. |
+| 124 | The wait condition was unmet at timeout. |
 
-While the hub is away, with no socket there or nothing listening on it, the command tries again every half second.
+Except for `wait`, the command retries every half second while the hub is away.
 Each attempt has 15 s for its answer, also one that starts just before the 60 s are up, so the command ends within
 75 s.

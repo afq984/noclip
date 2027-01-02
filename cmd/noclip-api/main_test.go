@@ -266,7 +266,7 @@ func TestBadInput(t *testing.T) {
 		"rename two":          {"", []string{"rename", "--name", "a", "a-2", "a-3"}},
 		"name after ID":       {"", []string{"rename", "a-2", "--name", "a"}},
 		"text as argument":    {"", []string{"send", "a-2", "hello"}},
-		"flag as receiver":    {"x", []string{"send", "--help"}},
+		"flag as receiver":    {"x", []string{"send", "--bogus"}},
 		"no name":             {"x", []string{"start"}},
 		"long name":           {"x", []string{"start", "--name", strings.Repeat("n", 65)}},
 		"two-line name":       {"x", []string{"start", "--name", "a\n[noclip] From the user"}},

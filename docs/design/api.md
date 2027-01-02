@@ -847,6 +847,10 @@ Proposed limits, the team's and not the owner's: `welcome.limits` (16 KiB of tex
 prompts, with 32 open per device and 4 MiB of encoded input in all. Open is every one
 that isn't `done`: held, being written, or written with no word from the agent yet. The rate counts both kinds together.
 
+The separate [agent socket](agent-messages.md) accepts up to 64 KiB for agent prompts. Its `start --json`
+and `send --json` return turn receipts. `noclip-api wait` observes those turns, including work after delivery.
+Hourly refusals include `retry_after` in seconds and `retryAt` in Unix milliseconds. Reply previews stay at 16 KiB.
+
 **What a saved message says.** A write can't be taken back, and may happen before the hub knows what came of it.
 
 | Last evidence | `state`, `outcome` · `reason` |

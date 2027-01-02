@@ -1,6 +1,6 @@
 // Command noclip-api is how an agent that noclip runs starts other agents and
-// writes to them. It sends one request to the hub's socket and prints the
-// answer; it has no other powers. See docs/design/agent-messages.md.
+// writes to them. It sends requests to the hub's socket and prints the
+// answers. See docs/design/agent-messages.md.
 package main
 
 import (
@@ -25,22 +25,24 @@ import (
 
 const usage = `Start agents, send messages and show changes to the user.
 
-  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL]
-  noclip-api send AGENT-ID|starter
+  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL] [--key KEY] [--json]
+  noclip-api send AGENT-ID|starter [--key KEY] [--json]
+  noclip-api wait [--all] [--timeout SEC] RECEIPT... [--json]
   noclip-api rename --name NAME [AGENT-ID]
   noclip-api list [--json]
   noclip-api models [--json]
   noclip-api present --title TITLE [--jj REV | OLD NEW]
   noclip-api present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
-Start and send read the message from standard input.
+Start and send read up to 64 KiB from standard input. Use --json for a turn receipt.
 Run noclip-api start --help or noclip-api present --help for details.
 `
 
 const startHelp = `Start a new agent with its first message from standard input.
 
-  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL]
+  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL] [--key KEY] [--json]
 
+Use --json for a receipt and reuse --key with identical input to retry.
 Omitted options inherit from you where allowed (the same harness, folder and
 chosen model; for Codex and Antigravity, the chosen effort too). When picking
 another harness, its own default model applies unless --model is given.
@@ -97,13 +99,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		fmt.Fprint(stdout, presentHelp)
 		return done
 	}
-	q, input, asJSON, err := parse(args)
+	if len(args) == 2 && args[1] == "--help" {
+		switch args[0] {
+		case "wait":
+			fmt.Fprint(stdout, waitHelp)
+			return done
+		case "send":
+			fmt.Fprintln(stdout, "noclip-api send AGENT-ID|starter [--key KEY] [--json]\nRead up to 64 KiB from standard input. Use --json for a receipt and reuse --key with identical input to retry.")
+			return done
+		}
+	}
+	var wait waitOptions
+	q, input, asJSON, err := parse(args, &wait)
 	if err != nil {
 		return fail(misused, "%v\n%s", err, usage)
 	}
+	explicitKey := q.Key != ""
 	socket := getenv(msgwire.SocketEnv)
 	q.V, q.Token = msgwire.Version, getenv(msgwire.TokenEnv)
-	if q.Op == "start" && q.Effort != "" {
+	if asJSON && (q.Op == "start" || q.Op == "send") {
+		q.V = msgwire.ReceiptVersion
+	} else if q.Op == "start" && q.Effort != "" {
 		q.V = msgwire.EffortVersion
 	}
 	if socket == "" || q.Token == "" {
@@ -114,7 +130,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	switch q.Op {
 	case "start", "send":
 		q.Text, err = text(stdin)
-		q.Key = rand.Text()
+		if q.Key == "" {
+			q.Key = rand.Text()
+		}
 	case "present":
 		q.Diff, err = input.diff(&q, stdin)
 		q.Key = rand.Text()
@@ -129,6 +147,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		return fail(misused, "the request is too long. Nothing was sent.")
 	}
 
+	if q.Op == "wait" {
+		return wait.poll(socket, line.Bytes(), q.Receipts, stdout, stderr, asJSON, t)
+	}
 	readOnly := q.Op == "list" || q.Op == "models"
 	var maybe bool // an attempt may have been saved
 	var last error
@@ -151,12 +172,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		case maybe && !readOnly && a.Error == msgwire.BadToken:
 			// Who asks is checked before the key, so this doesn't say
 			// what became of the earlier attempt.
-			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q))
+			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q, explicitKey))
 		case maybe && !readOnly && (q.V != msgwire.Version || len(q.Text) > 16<<10) && a.Error == "bad_request":
-			// An older hub after a rollback rejects v2 or a large prompt before looking up the key,
+			// An older hub after a rollback rejects newer versions or a large prompt before looking up the key,
 			// so qualify its refusal instead of printing "Nothing was sent." bare.
-			return fail(unsure, "the retry was refused (%s)\n%s", a.Message, mayBeSaved(q))
+			return fail(unsure, "the retry was refused (%s)\n%s", a.Message, mayBeSaved(q, explicitKey))
 		default:
+			if asJSON && !readOnly {
+				if err := writeJSON(stdout, a); err != nil {
+					return fail(refused, "can't write output: %v", err)
+				}
+			}
 			return fail(refused, "%s", a.Message)
 		}
 		if time.Now().Add(t.pause).After(deadline) {
@@ -165,13 +191,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		time.Sleep(t.pause)
 	}
 	if maybe && !readOnly {
-		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q))
+		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q, explicitKey))
 	}
 	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
 		t.patience, last)
 }
 
-func mayBeSaved(q msgwire.Request) string {
+func mayBeSaved(q msgwire.Request, explicitKey bool) string {
+	if explicitKey {
+		return "It may be saved. Retry with the same --key and identical input."
+	}
 	op := q.Op
 	if op == "present" {
 		kind := "change"
@@ -190,11 +219,15 @@ func mayBeSaved(q msgwire.Request) string {
 }
 
 // parse reads the arguments into a request. Only present has a choice of input.
-func parse(args []string) (q msgwire.Request, input presentation, asJSON bool, err error) {
+func parse(args []string, wait *waitOptions) (q msgwire.Request, input presentation, asJSON bool, err error) {
 	if len(args) == 0 {
 		return q, input, false, errors.New("no command")
 	}
 	q.Op, args = args[0], args[1:]
+	if q.Op == "wait" {
+		asJSON, err = wait.parse(&q, args)
+		return
+	}
 	if q.Op == "present" {
 		err = input.parse(&q, args)
 		return q, input, false, err
@@ -206,9 +239,28 @@ func parse(args []string) (q msgwire.Request, input presentation, asJSON bool, e
 func parseMessage(q msgwire.Request, args []string) (msgwire.Request, bool, error) {
 	var asJSON bool
 	switch q.Op {
-	case "start":
-		f := flag.NewFlagSet("start", flag.ContinueOnError)
+	case "start", "send":
+		f := flag.NewFlagSet(q.Op, flag.ContinueOnError)
+		f.BoolVar(&asJSON, "json", false, "")
+		f.Func("key", "", func(key string) error {
+			if key == "" || len(key) > 64 || strings.Trim(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != "" {
+				return errors.New("invalid key")
+			}
+			q.Key = key
+			return nil
+		})
 		f.SetOutput(io.Discard)
+		if q.Op == "send" {
+			ids, err := operands(f, args)
+			if err != nil {
+				return q, false, err
+			}
+			if len(ids) != 1 || ids[0] == "" || ids[0][0] == '-' {
+				return q, false, errors.New("send takes one agent ID or starter")
+			}
+			q.To = ids[0]
+			break
+		}
 		f.StringVar(&q.Name, "name", "", "")
 		f.StringVar(&q.Harness, "harness", "", "")
 		f.StringVar(&q.Folder, "folder", "", "")
@@ -250,11 +302,6 @@ func parseMessage(q msgwire.Request, args []string) (msgwire.Request, bool, erro
 		if !validName(q.Name) {
 			return q, false, fmt.Errorf("rename needs --name, of at most %d bytes and no control characters", msgwire.MaxName)
 		}
-	case "send":
-		if len(args) != 1 || args[0] == "" || args[0][0] == '-' {
-			return q, false, errors.New("send takes one agent's ID or `starter`; the message goes on standard input")
-		}
-		q.To = args[0]
 	case "list", "models":
 		f := flag.NewFlagSet(q.Op, flag.ContinueOnError)
 		f.SetOutput(io.Discard)
@@ -328,6 +375,9 @@ func exchange(socket string, line []byte, until time.Time) (a msgwire.Answer, se
 }
 
 func report(w io.Writer, q msgwire.Request, a msgwire.Answer, asJSON bool) error {
+	if asJSON && (q.Op == "start" || q.Op == "send") {
+		return writeJSON(w, a)
+	}
 	name := a.Name
 	switch q.Op {
 	case "present":
