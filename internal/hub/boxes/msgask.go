@@ -54,7 +54,7 @@ func (x *msgServer) ask(me asker, q msgwire.Request, late <-chan time.Time) msgw
 			return err
 		})
 		if err == nil {
-			done <- x.saved(ctx, agent, r.To == "")
+			done <- x.saved(ctx, agent, r)
 			return
 		}
 		a := x.fault(me, err)
@@ -102,11 +102,15 @@ var folderSays = map[string]string{
 
 // saved answers for an agent that was started or written to. The app hears of a
 // new one here, as one without a process has nothing else to tell of it.
-func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire.Answer {
+func (x *msgServer) saved(ctx context.Context, agent string, r AgentRequest) msgwire.Answer {
 	a, run := msgwire.Answer{OK: true, Agent: agent}, AgentRun{Box: x.box, Agent: agent}
 	x.changed()
 	x.m.store.DB.QueryRowContext(ctx, "SELECT "+ShownName+",d.job FROM box_drivers d WHERE d.box=? AND d.agent=?", x.box, agent).Scan(&a.Name, &run.Run)
-	if isNew && x.m.agents.Changed != nil {
+	a.Receipt, _ = r.record()
+	// A retry can arrive after a resume. Only the original request names the right run.
+	x.m.store.DB.QueryRowContext(ctx, `SELECT r.job FROM box_sends m JOIN box_requests r USING(box,hub_id)
+ WHERE m.box=? AND m.device_id=? AND m.rid=?`, x.box, agentSource+r.Agent, a.Receipt).Scan(&a.Run)
+	if r.To == "" && x.m.agents.Changed != nil {
 		x.m.agents.Changed(run)
 	}
 	return a

@@ -192,6 +192,10 @@ func leaveOut(ctx context.Context, c *sql.Conn, w input) error {
 	return insertRequest(ctx, c, &w)
 }
 
+// turnMessage places a matched message in a turn for both notices and wait.
+const turnMessage = `e.kind='listed' OR e.kind='result' AND e.matched_hub_id IS NOT NULL
+ OR e.kind='receipt' AND json_extract(CAST(e.payload AS TEXT),'$.state')='started'`
+
 // noticeDue says whether a notice is due for the turn whose result is at ?4, or
 // for one before it whose end wasn't told because subagents were at work, or that
 // ended with a question, which this one's message answers, and
@@ -201,7 +205,7 @@ const noticeDue = `SELECT coalesce(max(due),0),coalesce(max(asked),0) FROM (
 	SELECT count(r.hub_id)=0 OR max(instr(r.source,':'))>0 AS due,max(r.source NOT GLOB 'noclip:*') AS asked
 	FROM box_events e LEFT JOIN box_requests r ON r.box=e.box AND r.hub_id=e.matched_hub_id
 	WHERE e.box=?1 AND e.instance=?2 AND e.process=?3 AND e.stream='stdout' AND e.decision='applied' AND e.turn IS NOT NULL
-	AND (e.kind IN ('turn','listed') OR e.kind='result' AND e.matched_hub_id IS NOT NULL OR e.kind='receipt' AND json_extract(CAST(e.payload AS TEXT),'$.state')='started')
+	AND (e.kind='turn' OR ` + turnMessage + `)
 	AND e.end_offset>` + lastBound + `
 	GROUP BY e.turn)`
 
@@ -213,22 +217,41 @@ const lastBound = `coalesce((SELECT end_offset FROM box_events
 		AND json_extract(CAST(payload AS TEXT),'$.question') IS NULL
 		ORDER BY end_offset DESC LIMIT 1),0)`
 
+type turnResult struct {
+	Error            any    // Claude Code's says whether there was one, the others' which
+	Question         string // Antigravity's, which ended the turn
+	Empty            bool
+	Terminal, Status string // Claude Code's, the others'
+	Agents, Commands int
+}
+
+// outcome is shared by notices and wait. A result with subagents still
+// working defers the outcome to the following result in the same process.
+func (p turnResult) outcome() string {
+	switch {
+	case strings.HasPrefix(p.Terminal, "aborted") || p.Status == "interrupted":
+		return "interrupted"
+	case p.Agents > 0:
+		return "running"
+	case p.Error == true || p.Status == "failed":
+		return "error"
+	case p.Question != "":
+		return "question"
+	default:
+		return "completed"
+	}
+}
+
 // turnEnded tells of a turn that ended with the event e. While subagents work,
 // Claude Code goes on by itself when they end, and that turn's end tells of both.
 // An interrupted agent may not go on, so its starter hears at once.
 func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e event) error {
-	var p struct {
-		Error            any    // Claude Code's says whether there was one, the others' which
-		Question         string // Antigravity's, which ended the turn
-		Empty            bool
-		Terminal, Status string // Claude Code's, the others'
-		Agents, Commands int
-	}
+	var p turnResult
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
 		return err
 	}
-	interrupted := strings.HasPrefix(p.Terminal, "aborted") || p.Status == "interrupted"
-	if p.Agents > 0 && !interrupted {
+	outcome := p.outcome()
+	if outcome == "running" {
 		return nil
 	}
 	var due, asked, stop bool
@@ -246,7 +269,7 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 	if err := c.QueryRowContext(ctx, noticeDue, k.Box, k.Instance, k.Process, e.End).Scan(&due, &asked); err != nil {
 		return err
 	}
-	if interrupted {
+	if outcome == "interrupted" {
 		if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests WHERE box=? AND job=? AND kind='stop')`,
 			k.Box, k.Job).Scan(&stop); err != nil {
 			return err
@@ -272,9 +295,9 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 	n.event, n.what, n.saidIs, n.said = "ended", "ended its turn", "Its last message", said.Result
 	why, _ := p.Error.(string)
 	switch {
-	case interrupted:
+	case outcome == "interrupted":
 		n.event, n.what, n.said = "interrupted", "was interrupted", ""
-	case p.Error == true || p.Status == "failed":
+	case outcome == "error":
 		n.event, n.what, n.saidIs = "error", "ended its turn with an error", "The error"
 		n.said = cmp.Or(n.said, strings.Join(said.Errors, "\n"), why)
 	case b.said[e.End].Bytes > 0:
@@ -282,7 +305,7 @@ func (b *decodedBatch) turnEnded(ctx context.Context, c *sql.Conn, k child, e ev
 	case n.said == "" && p.Status == "": // of a Codex turn an older hub may have read the message, and not kept it
 		n.what += " without a message"
 	}
-	if p.Question != "" && n.event == "ended" {
+	if outcome == "question" {
 		n.what, n.saidIs = "ended its turn with a question, which your next message to it answers", "The question"
 	}
 	if p.Commands == 1 {

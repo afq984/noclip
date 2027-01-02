@@ -165,7 +165,7 @@ func IsSendRID(rid string) bool { return sendRID.MatchString(rid) }
 // The receipts in the order the app gets them, each a bit of sentReceipts.
 var receipts = []string{"acknowledged", "started", "refused", "cancelled", "discarded"}
 
-const saidStarted, saidRefused = 1 << 1, 1 << 2
+const saidStarted, saidRefused, saidCancelled, saidDiscarded = 1 << 1, 1 << 2, 1 << 3, 1 << 4
 
 const linkedPromptStarted = `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer))`
 const linkedPromptAnswer = `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL)`
@@ -330,17 +330,19 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 // promptUID is the uid of the event that shows a message with this line ID.
 func promptUID(line string) string { return adapter.UID(line) + ":0" }
 
+func expiredSend(reason string) bool { return reason == "held_too_long" || reason == "queued_too_long" }
+
 // sendState judges a message by its request's state (empty if it was refused at
 // once), its input's outcome and what the harness said.
 func sendState(state, input, reason string, said int, going bool) (string, string, error) {
 	switch {
 	case state == "" || state == "discarded":
-		switch reason {
-		case "":
+		switch {
+		case reason == "":
 			return "", "", errStale
-		case "held_too_long", "queued_too_long":
+		case expiredSend(reason):
 			return "done", "expired", nil
-		case "cancelled":
+		case reason == "cancelled":
 			return "done", "cancelled", nil
 		}
 		return "done", "refused", nil

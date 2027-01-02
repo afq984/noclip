@@ -83,6 +83,7 @@ var permanentSharedLiterals = map[string]map[permanentLiteral]int{
 		{value: `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer))`}: 1,
 		{value: `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL)`}:                    1,
 	},
+	"msgwait.go": {{value: `EXISTS (SELECT 1 FROM agy_prompts p WHERE p.box=r.box AND p.hub_id=r.hub_id)`}: 1},
 	"prompts.go": {{value: `SELECT 1 FROM agy_questions q WHERE q.box=h.box AND q.job=h.job`}: 1},
 	"records.go": {{fn: "remove", value: "codex_commands"}: 1, {fn: "remove", value: "codex_lists"}: 1},
 	"host.go":    {{fn: "RecordHost", value: `["claude"]`}: 1}, // host bootstrap initial harnesses JSON

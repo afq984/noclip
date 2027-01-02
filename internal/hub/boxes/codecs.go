@@ -276,6 +276,7 @@ func register(all ...codec) {
 	sentReceipts = sentReceiptsSQL()
 	sendStates = sendStatesSQL()
 	openSends = openSendsSQL()
+	receiptStatus = receiptStatusSQL()
 	HostConversations = hostConversationsSQL()
 	agentInput = agentInputSQL()
 	selectInput = selectInputSQL()

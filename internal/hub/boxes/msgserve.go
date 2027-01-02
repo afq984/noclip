@@ -171,7 +171,8 @@ func (x *msgServer) serve(c net.Conn) {
 
 func validVersion(q msgwire.Request) bool {
 	return q.V == msgwire.Version && q.Effort == "" ||
-		q.V == msgwire.EffortVersion && q.Op == "start" && q.Effort != ""
+		q.V == msgwire.EffortVersion && q.Op == "start" && q.Effort != "" ||
+		q.V == msgwire.ReceiptVersion && (q.Op == "start" || q.Op == "send" && q.Effort == "")
 }
 
 func marshalWire(v any) ([]byte, error) {
@@ -210,6 +211,8 @@ func (x *msgServer) answer(q msgwire.Request, line []byte, late <-chan time.Time
 	switch q.Op {
 	case "present":
 		return x.present(me, q, line)
+	case "wait":
+		return x.wait(me, q.Receipts, late)
 	case "list":
 		return x.list(me)
 	case "models":

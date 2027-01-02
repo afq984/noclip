@@ -15,8 +15,9 @@ const (
 // for start requests that carry an explicit Effort so hubs predating --effort
 // reject the request instead of silently starting an agent without it.
 const (
-	Version       = 1
-	EffortVersion = 2
+	Version        = 1
+	EffortVersion  = 2
+	ReceiptVersion = 3 // require a receipt on start or send
 )
 
 // Limits, in bytes.
@@ -28,8 +29,9 @@ const (
 	MaxTitle   = 200      // its title, one line, in code points
 	// MaxRequest holds a diff of MaxDiff, which goes as base64, or any text of
 	// MaxText however JSON escapes it.
-	MaxRequest = 1536 << 10
-	MaxAnswer  = 256 << 10
+	MaxRequest  = 1536 << 10
+	MaxAnswer   = 256 << 10
+	MaxReceipts = 64
 )
 
 // The errors after which the same request is repeated. Any other is final.
@@ -44,17 +46,18 @@ const BadToken = "token"
 // Request is one line to the hub.
 type Request struct {
 	V     int    `json:"v"`
-	Op    string `json:"op"` // start, send, rename, list, models or present
+	Op    string `json:"op"` // start, send, wait, rename, list, models or present
 	Token string `json:"token"`
 	Key   string `json:"key,omitempty"`
 	To    string `json:"to,omitempty"` // send: an agent's ID, or "starter"; rename: an ID, or "" for itself
 	Name  string `json:"name,omitempty"`
 	// Harness is the new agent's, or "" for the caller's own.
-	Harness string `json:"harness,omitempty"`
-	Folder  string `json:"folder,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Text    string `json:"text,omitempty"`
+	Harness  string   `json:"harness,omitempty"`
+	Folder   string   `json:"folder,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Effort   string   `json:"effort,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	Receipts []string `json:"receipts,omitempty"` // wait
 	// Title, Change and Diff are present's. Change is the ID of the change that
 	// gets a new revision, or "" for a new change, which needs a Title. Diff is
 	// bytes, so that it arrives as it was made.
@@ -73,6 +76,9 @@ type Answer struct {
 	Agents    []Agent   `json:"agents,omitempty"`    // list
 	More      int       `json:"more,omitempty"`      // list: how many were left out
 	Harnesses []Harness `json:"harnesses,omitempty"` // models
+	Receipt   string    `json:"receipt,omitempty"`
+	Run       string    `json:"run,omitempty"`
+	Turns     []Turn    `json:"turns,omitempty"` // wait
 	// What present made.
 	Change     string `json:"change,omitempty"`
 	Revision   int    `json:"revision,omitempty"`
@@ -85,6 +91,18 @@ type Answer struct {
 	Message    string `json:"message,omitempty"`     // for the agent to act on
 	RetryAfter int64  `json:"retry_after,omitempty"` // whole seconds
 	RetryAt    int64  `json:"retryAt,omitempty"`     // Unix milliseconds
+}
+
+// Turn is the status of one saved start or send.
+type Turn struct {
+	Receipt string `json:"receipt"`
+	Agent   string `json:"agent,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Run     string `json:"run,omitempty"`
+	State   string `json:"state"`
+	Settled bool   `json:"settled"`
+	Detail  string `json:"detail,omitempty"`
+	Since   int64  `json:"since,omitempty"` // when saved, Unix milliseconds
 }
 
 // Agent is one the caller started.

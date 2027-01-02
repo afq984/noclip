@@ -285,7 +285,7 @@ func TestMessageListMaxAnswer(t *testing.T) {
 	}
 }
 
-// Effort-bearing starts require protocol version 2; version 1 rejects Effort and
+// Effort-bearing starts require version 2 or 3. Version 1 rejects Effort and
 // version 2 rejects requests without Effort.
 func TestMessageEffortVersion(t *testing.T) {
 	f := newTalkers(t)
@@ -296,7 +296,7 @@ func TestMessageEffortVersion(t *testing.T) {
 		"v1 with effort":          {V: msgwire.Version, Op: "start", Key: "k1", Name: "x", Model: "big", Effort: "high", Text: "go"},
 		"v2 without effort":       {V: msgwire.EffortVersion, Op: "start", Key: "k2", Name: "x", Model: "big", Text: "go"},
 		"v2 on non-start with ef": {V: msgwire.EffortVersion, Op: "send", Key: "k3", To: "starter", Effort: "high", Text: "go"},
-		"v3 with effort":          {V: 3, Op: "start", Key: "k4", Name: "x", Model: "big", Effort: "high", Text: "go"},
+		"v4 with effort":          {V: 4, Op: "start", Key: "k4", Name: "x", Model: "big", Effort: "high", Text: "go"},
 	} {
 		if a := f.request(t, launch.HostID, boss, q); a.OK || a.Error != "bad_request" {
 			t.Errorf("%s: %+v", name, a)
