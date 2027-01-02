@@ -4,11 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
@@ -401,4 +404,430 @@ func TestFitBoxModelsBudget(t *testing.T) {
 	}
 	t.Logf("fitBoxModels: 3-harness %dB -> %dB (all 260 models kept); 4-harness extreme %dB -> %dB",
 		len(before), len(after), len(before4), len(after4))
+}
+
+// Historical >24 KiB description-free lists copied by ext_0027_harness_lists.sql
+// (with asked=0) must never lose saved identities on either non-server saveOffered
+// or agent-start addOffered, while authoritative server=true replacement still caps
+// at maxOffered.
+func TestHistoricalSavedListPreserved(t *testing.T) {
+	f := newFixture(t)
+	_, k := f.claudeAgent(t)
+	efforts := []string{"low", "medium", "high", "xhigh"}
+
+	// Reproduce a historical 120-entry description-free list (~30.8 KiB > 24 KiB),
+	// migrated into harness_lists with asked=0.
+	historical := make([]adapter.Model, 120)
+	for i := range historical {
+		historical[i] = adapter.Model{
+			Value:   fmt.Sprintf("hist-model-%03d-%s", i, strings.Repeat("v", 113)),
+			Name:    fmt.Sprintf("Hist Model %03d %s", i, strings.Repeat("n", 49)),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	rawHist, err := json.Marshal(historical)
+	check(t, err)
+	if len(rawHist) <= 30<<10 {
+		t.Fatalf("historical fixture = %d bytes, expected > 30 KiB", len(rawHist))
+	}
+	seedHistorical := func() {
+		t.Helper()
+		f.exec(t, `INSERT INTO harness_lists(harness,list,asked) VALUES('claude',?,0)
+			ON CONFLICT DO UPDATE SET list=excluded.list,asked=excluded.asked`, string(rawHist))
+	}
+	assertAllHistoricalKept := func(what string) {
+		t.Helper()
+		got, asked, err := readOffered(t.Context(), f.db.DB, "claude")
+		check(t, err)
+		if asked {
+			t.Fatalf("%s: asked = true, want false", what)
+		}
+		if len(got) != len(historical) {
+			t.Fatalf("%s: retained %d identities, want all %d (0 lost)", what, len(got), len(historical))
+		}
+		if !reflect.DeepEqual(got, historical) {
+			t.Fatalf("%s: historical saved list was altered", what)
+		}
+	}
+
+	// 1. saveOffered(..., server=false) with 1 unrelated new built-in model.
+	seedHistorical()
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "claude", []adapter.Model{{Value: "new-builtin-1", Name: "New Built-in 1"}}, false)
+	}))
+	assertAllHistoricalKept("saveOffered(server=false) with 1 new model")
+
+	// 2. saveOffered(..., server=false) with overlapping bloated updates + 50 new models.
+	bloatedAndNew := make([]adapter.Model, 0, 60)
+	for i := range 10 {
+		bloatedAndNew = append(bloatedAndNew, adapter.Model{
+			Value:       historical[i].Value,
+			Name:        historical[i].Name,
+			Description: strings.Repeat("D", 256),
+			Efforts:     append(slices.Clone(efforts), "max"),
+			Usual:       "high",
+		})
+	}
+	for i := range 50 {
+		bloatedAndNew = append(bloatedAndNew, adapter.Model{
+			Value:   fmt.Sprintf("extra-builtin-%03d", i),
+			Name:    fmt.Sprintf("Extra Built-in %03d", i),
+			Efforts: efforts,
+			Usual:   "high",
+		})
+	}
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "claude", bloatedAndNew, false)
+	}))
+	assertAllHistoricalKept("saveOffered(server=false) with overlapping bloated + 50 new models")
+
+	// 3. addOffered (asked=0) with 1 new model and with 50 new models.
+	for name, incoming := range map[string][]adapter.Model{
+		"1 new model":   {{Value: "agent-reported-1", Name: "Agent Reported 1"}},
+		"50 new models": syntheticModels(50, 80),
+	} {
+		seedHistorical()
+		payload, err := json.Marshal(struct {
+			Models []adapter.Model `json:"models"`
+		}{Models: incoming})
+		check(t, err)
+		check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+			return addOffered(t.Context(), c, k, payload)
+		}))
+		assertAllHistoricalKept("addOffered with " + name)
+	}
+
+	// 4. addOffered on a normal <= 24 KiB list preserves all saved identities in order
+	// and admits new models within the remaining budget.
+	f.exec(t, "DELETE FROM harness_lists WHERE harness='claude'")
+	normalSaved := syntheticModels(40, 80)
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "claude", normalSaved, false)
+	}))
+	manyAdded := make([]adapter.Model, 100)
+	for i := range manyAdded {
+		manyAdded[i] = adapter.Model{
+			Value:       fmt.Sprintf("added-agent-model-%03d-%s", i, strings.Repeat("a", 40)),
+			Name:        fmt.Sprintf("Added Agent Model %03d %s", i, strings.Repeat("b", 40)),
+			Description: strings.Repeat("d", 128),
+			Efforts:     efforts,
+			Usual:       "high",
+		}
+	}
+	addPayload, err := json.Marshal(struct {
+		Models []adapter.Model `json:"models"`
+	}{Models: manyAdded})
+	check(t, err)
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return addOffered(t.Context(), c, k, addPayload)
+	}))
+	var rawNormal string
+	check(t, f.db.DB.QueryRow("SELECT list FROM harness_lists WHERE harness='claude'").Scan(&rawNormal))
+	if len(rawNormal) > maxOffered {
+		t.Fatalf("normal addOffered list = %d bytes, exceeds maxOffered %d", len(rawNormal), maxOffered)
+	}
+	gotNormal, asked, err := readOffered(t.Context(), f.db.DB, "claude")
+	check(t, err)
+	if asked {
+		t.Fatal("addOffered marked asked=true")
+	}
+	if len(gotNormal) <= len(normalSaved) {
+		t.Fatalf("expected additional models in remaining budget, got %d total (saved=%d)", len(gotNormal), len(normalSaved))
+	}
+	for i, want := range normalSaved {
+		if gotNormal[i].Value != want.Value {
+			t.Fatalf("normal addOffered altered saved model at %d: got %q, want %q", i, gotNormal[i].Value, want.Value)
+		}
+	}
+
+	// 5. Authoritative server=true replacement still replaces the historical >24 KiB list
+	// and enforces the 24 KiB maxOffered ceiling.
+	seedHistorical()
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "claude", historical, true)
+	}))
+	var rawReplaced string
+	check(t, f.db.DB.QueryRow("SELECT list FROM harness_lists WHERE harness='claude'").Scan(&rawReplaced))
+	if len(rawReplaced) > maxOffered {
+		t.Fatalf("server=true replacement = %d bytes, exceeds maxOffered %d", len(rawReplaced), maxOffered)
+	}
+	gotReplaced, asked, err := readOffered(t.Context(), f.db.DB, "claude")
+	check(t, err)
+	if !asked || len(gotReplaced) == 0 || len(gotReplaced) >= len(historical) {
+		t.Fatalf("server=true replacement got %d entries (asked=%v), expected truncated authoritative list", len(gotReplaced), asked)
+	}
+}
+
+// Verify fitBoxModels handles non-model metadata exceeding maxBoxBytes (stripping all
+// models to 0 bytes of overhead without panic/loop), legacy-only v.Models, detached
+// v.Models, and 4-harness boxes carrying a historical >24 KiB Claude list.
+func TestFitBoxModelsEdgeCases(t *testing.T) {
+	efforts := []string{"low", "medium", "high", "xhigh"}
+	makeChoices := func(prefix string, n, idLen, nameLen, descLen int) []hub.ModelChoice {
+		out := make([]hub.ModelChoice, n)
+		desc := strings.Repeat("d", descLen)
+		for i := range n {
+			id := fmt.Sprintf("%s-%03d-%s", prefix, i, strings.Repeat("x", max(0, idLen-len(prefix)-5)))
+			name := fmt.Sprintf("%s %03d %s", prefix, i, strings.Repeat("N", max(0, nameLen-len(prefix)-5)))
+			out[i] = hub.ModelChoice{Value: id, Name: name, Description: desc, Efforts: efforts, DefaultEffort: "high"}
+		}
+		return out
+	}
+
+	// 1. Non-model metadata alone exceeds maxBoxBytes (64 escaped '&' bind mounts ~192 KiB).
+	var escapedMounts []hub.BindMount
+	for i := range launch.MaxBinds {
+		p := fmt.Sprintf("/w/%02d/%s", i, strings.Repeat("&", 245))
+		escapedMounts = append(escapedMounts, hub.BindMount{Path: p, At: "/mnt/host" + p, Write: true})
+		r := fmt.Sprintf("/r/%02d/%s", i, strings.Repeat("&", 245))
+		escapedMounts = append(escapedMounts, hub.BindMount{Path: r, At: "/mnt/host" + r, State: "removed"})
+	}
+	zeroModelBox := hub.Box{
+		Box: "b-esc", Label: "Escaped", Phase: "running",
+		Harnesses:  []string{"claude", "codex", "agy"},
+		BindMounts: escapedMounts,
+	}
+	zeroModelRaw, err := json.Marshal(zeroModelBox)
+	check(t, err)
+	if len(zeroModelRaw) <= maxBoxBytes {
+		t.Fatalf("escaped metadata-only box = %d bytes, expected > %d", len(zeroModelRaw), maxBoxBytes)
+	}
+
+	withAll := zeroModelBox
+	cList := makeChoices("c", 60, 26, 46, 256)
+	withAll.Models = cList
+	withAll.ModelsOf = map[string][]hub.ModelChoice{
+		"claude": cList,
+		"codex":  makeChoices("x", 100, 26, 26, 256),
+		"agy":    makeChoices("a", 100, 102, 62, 0),
+	}
+	fitBoxModels(&withAll)
+	if withAll.ModelsOf != nil || withAll.Models != nil {
+		t.Fatalf("expected all models stripped when metadata exceeds maxBoxBytes, got ModelsOf=%d Models=%d",
+			len(withAll.ModelsOf), len(withAll.Models))
+	}
+	afterAll, err := json.Marshal(withAll)
+	check(t, err)
+	if len(afterAll) != len(zeroModelRaw) {
+		t.Fatalf("expected 0 bytes of model overhead, got %d vs zero-model %d", len(afterAll), len(zeroModelRaw))
+	}
+
+	legacyOnlyEsc := zeroModelBox
+	legacyOnlyEsc.Models = makeChoices("c", 60, 26, 46, 128)
+	fitBoxModels(&legacyOnlyEsc)
+	if legacyOnlyEsc.Models != nil || legacyOnlyEsc.ModelsOf != nil {
+		t.Fatalf("expected legacy-only models stripped when metadata exceeds maxBoxBytes, got Models=%d", len(legacyOnlyEsc.Models))
+	}
+	afterLegacyEsc, err := json.Marshal(legacyOnlyEsc)
+	check(t, err)
+	if len(afterLegacyEsc) != len(zeroModelRaw) {
+		t.Fatalf("expected 0 bytes of legacy model overhead, got %d vs zero-model %d", len(afterLegacyEsc), len(zeroModelRaw))
+	}
+
+	// 2. Legacy-only v.Models (v.ModelsOf == nil) under normal metadata:
+	// Case A sheds tail descriptions without dropping models or mutating caller's slice.
+	var normalMounts []hub.BindMount
+	for i := range launch.MaxBinds {
+		p := fmt.Sprintf("/work/%02d/%s", i, strings.Repeat("a", 246))
+		normalMounts = append(normalMounts, hub.BindMount{Path: p, At: "/mnt/host" + p, Write: true})
+		r := fmt.Sprintf("/old/%02d/%s", i, strings.Repeat("b", 247))
+		normalMounts = append(normalMounts, hub.BindMount{Path: r, At: "/mnt/host" + r, State: "removed"})
+	}
+	legacyWithDesc := makeChoices("leg", 240, 26, 46, 256)
+	vLegacyDesc := hub.Box{Box: "b-leg-desc", Label: "Legacy", Phase: "running", BindMounts: normalMounts, Models: legacyWithDesc}
+	rawLegDesc, err := json.Marshal(vLegacyDesc)
+	check(t, err)
+	if len(rawLegDesc) <= maxBoxBytes {
+		t.Fatalf("legacyWithDesc raw = %d, expected > %d", len(rawLegDesc), maxBoxBytes)
+	}
+	fitBoxModels(&vLegacyDesc)
+	afterLegDesc, err := json.Marshal(vLegacyDesc)
+	check(t, err)
+	if len(afterLegDesc) > maxBoxBytes {
+		t.Fatalf("fitted legacyWithDesc = %d, exceeds %d", len(afterLegDesc), maxBoxBytes)
+	}
+	if len(vLegacyDesc.Models) != len(legacyWithDesc) {
+		t.Fatalf("legacy description shedding dropped models: got %d, want %d", len(vLegacyDesc.Models), len(legacyWithDesc))
+	}
+	if vLegacyDesc.Models[0].Description == "" || vLegacyDesc.Models[len(vLegacyDesc.Models)-1].Description != "" {
+		t.Fatalf("expected tail-first legacy description shedding: first=%d last=%d",
+			len(vLegacyDesc.Models[0].Description), len(vLegacyDesc.Models[len(vLegacyDesc.Models)-1].Description))
+	}
+	if legacyWithDesc[len(legacyWithDesc)-1].Description == "" {
+		t.Fatal("fitBoxModels mutated caller's v.Models slice")
+	}
+
+	// Case B: description-free legacy-only v.Models trims trailing entries to fit maxBoxBytes.
+	legacyBare := makeChoices("bare", 450, 102, 62, 0)
+	vLegacyBare := hub.Box{Box: "b-leg-bare", Label: "Legacy Bare", Phase: "running", BindMounts: normalMounts, Models: legacyBare}
+	rawLegBare, err := json.Marshal(vLegacyBare)
+	check(t, err)
+	if len(rawLegBare) <= maxBoxBytes {
+		t.Fatalf("legacyBare raw = %d, expected > %d", len(rawLegBare), maxBoxBytes)
+	}
+	fitBoxModels(&vLegacyBare)
+	afterLegBare, err := json.Marshal(vLegacyBare)
+	check(t, err)
+	if len(afterLegBare) > maxBoxBytes || len(vLegacyBare.Models) == 0 {
+		t.Fatalf("fitted legacyBare = %d bytes (%d models), want <= %d and > 0", len(afterLegBare), len(vLegacyBare.Models), maxBoxBytes)
+	}
+
+	// 3. Detached v.Models alongside non-legacy v.ModelsOf still fits within maxBoxBytes.
+	vDetached := hub.Box{
+		Box: "b-det", Label: "Detached", Phase: "running",
+		BindMounts: normalMounts,
+		Models:     makeChoices("det", 450, 102, 62, 0),
+		ModelsOf:   map[string][]hub.ModelChoice{"codex": makeChoices("x", 60, 26, 26, 128)},
+	}
+	fitBoxModels(&vDetached)
+	afterDet, err := json.Marshal(vDetached)
+	check(t, err)
+	if len(afterDet) > maxBoxBytes {
+		t.Fatalf("fitted detached box = %d bytes, exceeds %d", len(afterDet), maxBoxBytes)
+	}
+
+	// 4. 4-harness box with historical 120-entry (~30.8 KiB) Claude list + 3 harnesses + 64 normal bind mounts.
+	histChoices := makeChoices("hist", 120, 128, 64, 0)
+	v4Hist := hub.Box{
+		Box: "b-4h", Label: "Four Harnesses", Phase: "running",
+		Harnesses:  []string{"claude", "codex", "agy", "extra"},
+		BindMounts: normalMounts,
+		Models:     histChoices,
+		ModelsOf: map[string][]hub.ModelChoice{
+			"claude": histChoices,
+			"codex":  makeChoices("x", 100, 26, 26, 128),
+			"agy":    makeChoices("a", 100, 102, 62, 0),
+			"extra":  makeChoices("g", 60, 40, 40, 80),
+		},
+	}
+	fitBoxModels(&v4Hist)
+	after4Hist, err := json.Marshal(v4Hist)
+	check(t, err)
+	if len(after4Hist) > maxBoxBytes {
+		t.Fatalf("fitted 4-harness historical box = %d bytes, exceeds %d", len(after4Hist), maxBoxBytes)
+	}
+	if !reflect.DeepEqual(v4Hist.Models, v4Hist.ModelsOf["claude"]) {
+		t.Fatal("v4Hist.Models diverged from v4Hist.ModelsOf[\"claude\"]")
+	}
+	for _, k := range []string{"claude", "codex", "agy", "extra"} {
+		if len(v4Hist.ModelsOf[k]) == 0 {
+			t.Errorf("4-harness historical box emptied harness %q", k)
+		}
+	}
+}
+
+// Verify real SQLite persistence (historical >24 KiB Claude list preserved through
+// addOffered and saveOffered(server=false), plus saveOffered(server=true) for Codex
+// and Agy) flows cleanly through Listed into a <= maxBoxBytes hub.Box with 64 bind mounts.
+func TestPersistedListsThroughListed(t *testing.T) {
+	f := newFixture(t)
+	_, k := f.claudeAgent(t)
+	efforts := []string{"low", "medium", "high", "xhigh"}
+
+	// Seed historical 120-entry (~30.8 KiB) Claude list with asked=0 and exercise
+	// both non-authoritative merge paths (addOffered and saveOffered(server=false)).
+	hist := make([]adapter.Model, 120)
+	for i := range hist {
+		hist[i] = adapter.Model{
+			Value:   fmt.Sprintf("hist-model-%03d-%s", i, strings.Repeat("v", 113)),
+			Name:    fmt.Sprintf("Hist Model %03d %s", i, strings.Repeat("n", 49)),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	rawHist, err := json.Marshal(hist)
+	check(t, err)
+	f.exec(t, `INSERT INTO harness_lists(harness,list,asked) VALUES('claude',?,0)`, string(rawHist))
+	addPayload, err := json.Marshal(struct {
+		Models []adapter.Model `json:"models"`
+	}{Models: []adapter.Model{{Value: "agent-new-1", Name: "Agent New 1"}}})
+	check(t, err)
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return addOffered(t.Context(), c, k, addPayload) }))
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "claude", []adapter.Model{{Value: "builtin-new-1", Name: "Built-in New 1"}}, false)
+	}))
+	gotClaude, _, err := readOffered(t.Context(), f.db.DB, "claude")
+	check(t, err)
+	if len(gotClaude) != 120 {
+		t.Fatalf("historical Claude list lost entries through addOffered/saveOffered: got %d, want 120", len(gotClaude))
+	}
+
+	// Persist Codex (100 heavy models) and Agy (100 models) through saveOffered(server=true).
+	codexIn := make([]adapter.Model, 100)
+	agyIn := make([]adapter.Model, 100)
+	for i := range 100 {
+		codexIn[i] = adapter.Model{
+			Value:       fmt.Sprintf("x-%03d-%s", i, strings.Repeat("x", 20)),
+			Name:        fmt.Sprintf("X %03d %s", i, strings.Repeat("N", 20)),
+			Description: strings.Repeat("d", 256),
+			Efforts:     efforts,
+			Usual:       "high",
+		}
+		agyIn[i] = adapter.Model{
+			Value:   fmt.Sprintf("a-%03d-%s", i, strings.Repeat("x", 96)),
+			Name:    fmt.Sprintf("A %03d %s", i, strings.Repeat("N", 56)),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return saveOffered(t.Context(), c, "codex", codexIn, true) }))
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return saveOffered(t.Context(), c, "agy", agyIn, true) }))
+	for _, h := range []string{"codex", "agy"} {
+		var raw string
+		check(t, f.db.DB.QueryRow("SELECT list FROM harness_lists WHERE harness=?", h).Scan(&raw))
+		if len(raw) > maxOffered {
+			t.Fatalf("%s persisted list = %d bytes, exceeds maxOffered %d", h, len(raw), maxOffered)
+		}
+	}
+
+	// Create a running 3-harness box with 32 active + 32 removed normal 256-byte bind mounts.
+	dir := t.TempDir()
+	home, conf, data, runtime, stateDir := filepath.Join(dir, "home"), filepath.Join(dir, "config"), filepath.Join(dir, "data"), filepath.Join(dir, "runtime"), filepath.Join(dir, "state")
+	f.exec(t, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,create_device,create_key,create_label,create_harnesses)
+		VALUES('b-persist','Persisted',2,?,?,?,?,?,'creating','dev','k-p','Persisted','["claude","codex","agy"]')`,
+		home, conf, data, runtime, stateDir)
+	f.exec(t, `INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+		VALUES('b-persist',1,'p','["claude","codex","agy"]','[]',?,'[]')`, stateDir)
+	f.exec(t, `UPDATE boxes SET phase='running',desired_revision=1,launch_revision=1 WHERE id='b-persist'`)
+	f.exec(t, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-persist','i-p',1,1,1)`)
+
+	var configured []launch.Bind
+	var reported []launch.BindMount
+	for i := range launch.MaxBinds {
+		p := fmt.Sprintf("/work/%02d/%s", i, strings.Repeat("a", 246))
+		configured = append(configured, launch.Bind{Path: p, Write: true})
+		r := fmt.Sprintf("/old/%02d/%s", i, strings.Repeat("b", 247))
+		reported = append(reported, launch.BindMount{Bind: launch.Bind{Path: r}, Given: true})
+	}
+	check(t, launch.WriteBindMounts(conf, "b-persist", configured))
+	reportPath := launch.BindReportPath(runtime, "b-persist")
+	check(t, os.MkdirAll(filepath.Dir(reportPath), 0o700))
+	reportJSON, err := json.Marshal(launch.BindReport{Invocation: "inv-p", Mounts: reported})
+	check(t, err)
+	check(t, os.WriteFile(reportPath, reportJSON, 0o600))
+
+	gotBoxes, err := Listed(t.Context(), f.db)
+	check(t, err)
+	idx := slices.IndexFunc(gotBoxes, func(b hub.Box) bool { return b.Box == "b-persist" })
+	if idx < 0 {
+		t.Fatal("b-persist missing from Listed")
+	}
+	box := gotBoxes[idx]
+	rawBox, err := json.Marshal(box)
+	check(t, err)
+	if len(rawBox) > maxBoxBytes {
+		t.Fatalf("Listed box = %d bytes, exceeds maxBoxBytes %d", len(rawBox), maxBoxBytes)
+	}
+	if len(box.BindMounts) != 2*launch.MaxBinds {
+		t.Fatalf("Listed box has %d bind mounts, want %d", len(box.BindMounts), 2*launch.MaxBinds)
+	}
+	if !reflect.DeepEqual(box.Models, box.ModelsOf["claude"]) {
+		t.Fatal("Listed box.Models diverged from box.ModelsOf[\"claude\"]")
+	}
+	for _, h := range []string{"claude", "codex", "agy"} {
+		if len(box.ModelsOf[h]) == 0 {
+			t.Errorf("Listed box emptied harness %q", h)
+		}
+	}
 }

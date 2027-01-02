@@ -18,9 +18,10 @@ import (
 // maxOffered caps a harness's saved model list in harness_lists.
 const maxOffered = 24 << 10
 
-// maxBoxBytes caps a serialized hub.Box so a single-box agents.snapshot/page/delta
-// frame stays well below api/outbound.go's 128 KiB hard limit (leaving 8 KiB for
-// envelope metadata).
+// maxBoxBytes is the serialized hub.Box target that fitBoxModels trims model lists
+// toward so model metadata never pushes a single-box agents.snapshot/page/delta
+// frame past api/outbound.go's 128 KiB hard limit (leaving 8 KiB for envelope
+// metadata). Non-model box fields are left intact by fitBoxModels.
 const maxBoxBytes = 120 << 10
 
 // offered is a harness's list. A damaged one offers nothing, and the log says so: agents start
@@ -75,7 +76,7 @@ func addOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error
 	if err != nil || asked {
 		return err
 	}
-	return writeOffered(ctx, c, harness, joined(had, said.Models), false)
+	return writeOffered(ctx, c, harness, appendOffered(had, said.Models), false)
 }
 
 // saveOffered saves what a harness told when it was asked for its models. Only its server's answer
@@ -145,10 +146,39 @@ func joined(first, other []adapter.Model) []adapter.Model {
 	return list
 }
 
+// appendOffered appends newly seen agent-reported models to had within maxOffered
+// without changing or evicting any previously saved identity in had. If the
+// description-free saved list itself still exceeds maxOffered (e.g. a historical
+// row migrated by ext_0027_harness_lists.sql), had is kept unchanged.
+func appendOffered(had, added []adapter.Model) []adapter.Model {
+	if len(had) == 0 {
+		return joined(added, nil)
+	}
+	hadSet := make(map[string]bool, len(had))
+	for _, m := range had {
+		hadSet[m.Value] = true
+	}
+	list := dedupeModels(had, added)
+	total, sizes := shedDescriptions(list)
+	for i := len(list) - 1; i >= 0 && total > maxOffered; i-- {
+		if hadSet[list[i].Value] {
+			continue
+		}
+		total -= sizes[i]
+		list, sizes = slices.Delete(list, i, i+1), slices.Delete(sizes, i, i+1)
+	}
+	if total > maxOffered {
+		return slices.Clone(had)
+	}
+	return list
+}
+
 // mergeBuiltIn merges a non-server (built-in) list into the previously saved list had.
 // Saved identities in had are never evicted for new built-in entries: descriptions are shed
 // first, then trailing built-in-only additions are dropped, and bloated updates revert to
-// their prior saved entries before ever truncating saved models.
+// their prior saved entries. If the description-free saved list itself still exceeds
+// maxOffered (e.g. a historical row migrated by ext_0027_harness_lists.sql), had is kept
+// unchanged so zero previously saved identities are lost.
 func mergeBuiltIn(told, had []adapter.Model) []adapter.Model {
 	if len(had) == 0 {
 		return joined(told, nil)
@@ -175,15 +205,68 @@ func mergeBuiltIn(told, had []adapter.Model) []adapter.Model {
 			list[i], total, sizes[i] = prev, total+next-sizes[i], next
 		}
 	}
-	for len(list) > 0 && total > maxOffered {
-		total -= sizes[len(list)-1]
-		list = list[:len(list)-1]
+	if total > maxOffered {
+		return slices.Clone(had)
 	}
 	return list
 }
 
-// fitBoxModels bounds v's serialized JSON to maxBoxBytes by shedding model descriptions
-// across harnesses before trimming selectable entries, keeping v.Models in sync.
+func choiceJSONSize(c hub.ModelChoice) int {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return maxBoxBytes
+	}
+	return len(b) + 1
+}
+
+// fitLegacyModels sheds descriptions and trims trailing entries from v.Models
+// when it is not mirrored from an entry in v.ModelsOf.
+func fitLegacyModels(v *hub.Box, rawLen int) {
+	if len(v.Models) == 0 || rawLen <= maxBoxBytes {
+		return
+	}
+	v.Models = slices.Clone(v.Models)
+	sizes := make([]int, len(v.Models))
+	for i, c := range v.Models {
+		sizes[i] = choiceJSONSize(c)
+	}
+	excess := rawLen - maxBoxBytes
+	for i := len(v.Models) - 1; i >= 0 && excess > 0; i-- {
+		if v.Models[i].Description == "" {
+			continue
+		}
+		v.Models[i].Description = ""
+		next := choiceJSONSize(v.Models[i])
+		excess -= sizes[i] - next
+		sizes[i] = next
+	}
+	raw, err := json.Marshal(*v)
+	if err != nil || len(raw) <= maxBoxBytes {
+		return
+	}
+	for excess = len(raw) - maxBoxBytes; len(v.Models) > 0; {
+		last := len(v.Models) - 1
+		excess -= sizes[last]
+		if last == 0 {
+			v.Models = nil
+		} else {
+			v.Models = v.Models[:last]
+		}
+		sizes = sizes[:last]
+		if excess <= 0 {
+			if raw, err = json.Marshal(*v); err != nil || len(raw) <= maxBoxBytes {
+				return
+			}
+			excess = len(raw) - maxBoxBytes
+		}
+	}
+}
+
+// fitBoxModels trims model lists (v.ModelsOf and v.Models) so model metadata never
+// pushes a serialized hub.Box past maxBoxBytes, shedding descriptions across harnesses
+// before trimming selectable entries and keeping v.Models in sync. If non-model box
+// fields already exceed maxBoxBytes, all model lists are cleared to nil so models add
+// zero bytes of overhead.
 func fitBoxModels(v *hub.Box) {
 	if len(v.ModelsOf) == 0 && len(v.Models) == 0 {
 		return
@@ -215,7 +298,13 @@ func fitBoxModels(v *hub.Box) {
 		}
 	}
 	slices.Sort(extra)
-	kinds, v.ModelsOf = append(kinds, extra...), modelsOf
+	kinds = append(kinds, extra...)
+	if len(kinds) == 0 {
+		v.ModelsOf = nil
+		fitLegacyModels(v, len(raw))
+		return
+	}
+	v.ModelsOf = modelsOf
 	syncLegacy := func() {
 		if legacy != "" {
 			v.Models = v.ModelsOf[legacy]
@@ -223,13 +312,6 @@ func fitBoxModels(v *hub.Box) {
 	}
 	syncLegacy()
 
-	choiceSize := func(c hub.ModelChoice) int {
-		b, err := json.Marshal(c)
-		if err != nil {
-			return maxBoxBytes
-		}
-		return len(b) + 1
-	}
 	weight := func(k string) int {
 		if k == legacy {
 			return 2
@@ -242,7 +324,7 @@ func fitBoxModels(v *hub.Box) {
 		maxLen = max(maxLen, len(list))
 		s := make([]int, len(list))
 		for i, c := range list {
-			s[i] = choiceSize(c)
+			s[i] = choiceJSONSize(c)
 			totals[k] += s[i]
 		}
 		sizes[k] = s
@@ -257,7 +339,7 @@ func fitBoxModels(v *hub.Box) {
 				continue
 			}
 			list[idx].Description = ""
-			next := choiceSize(list[idx])
+			next := choiceJSONSize(list[idx])
 			diff := sizes[k][idx] - next
 			sizes[k][idx], totals[k], excess = next, totals[k]-diff, excess-weight(k)*diff
 		}
@@ -278,7 +360,7 @@ func fitBoxModels(v *hub.Box) {
 			}
 		}
 		if best == "" {
-			return
+			break
 		}
 		list := v.ModelsOf[best]
 		last := len(list) - 1
@@ -298,6 +380,11 @@ func fitBoxModels(v *hub.Box) {
 				return
 			}
 			excess = len(raw) - maxBoxBytes
+		}
+	}
+	if legacy == "" && len(v.Models) > 0 {
+		if raw, err = json.Marshal(*v); err == nil && len(raw) > maxBoxBytes {
+			fitLegacyModels(v, len(raw))
 		}
 	}
 }

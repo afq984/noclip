@@ -324,8 +324,10 @@ func TestResumeOwedMoreThanTheList(t *testing.T) {
 }
 
 // Verify that a running box with 32 active + 32 removed 256-byte bind mounts and
-// full 60-100 model lists across harnesses stays below outbound.go's 128 KiB
-// hard frame limit through boxes.Listed, state.Registry, pages(), and outbound.
+// persisted model lists (including a historical >24 KiB Claude list and AskModels-persisted
+// Codex/Agy lists, plus a 4-harness variant) stays below outbound.go's 128 KiB hard frame
+// limit through boxes.Manager.AskModels -> boxes.Listed -> state.Registry delta-triggered
+// snapshot fallback (Catchup & Resume) -> pages() -> outbound.pushTracked -> live WebSocket.
 func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
 	dir := t.TempDir()
 	db, err := store.OpenWithBoxes(filepath.Join(dir, "state"))
@@ -340,29 +342,8 @@ func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
 	runtime := filepath.Join(dir, "runtime")
 	stateDir := filepath.Join(dir, "boxstate")
 
-	efforts := []string{"low", "medium", "high", "xhigh"}
-	makeModels := func(prefix string, n, idLen, nameLen, descLen int) string {
-		desc := strings.Repeat("d", descLen)
-		out := make([]adapter.Model, n)
-		for i := range n {
-			out[i] = adapter.Model{
-				Value:       fmt.Sprintf("%s-%03d-%s", prefix, i, strings.Repeat("x", max(0, idLen-len(prefix)-5))),
-				Name:        fmt.Sprintf("%s %03d %s", prefix, i, strings.Repeat("N", max(0, nameLen-len(prefix)-5))),
-				Description: desc,
-				Efforts:     efforts,
-				Usual:       "high",
-			}
-		}
-		b, err := json.Marshal(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-
-	// Populate a running box with all 3 harnesses near the 24 KiB saved budget
-	// (60 Claude + 100 Codex + 100 Agy models) plus 32 configured and 32 removed
-	// 256-byte bind mounts.
+	// Populate a running 3-harness box with 32 configured and 32 removed normal
+	// 256-byte bind mounts on disk.
 	if _, err := db.DB.Exec(`
 		INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,create_device,create_key,create_label,create_harnesses)
 			VALUES('b-1','Heavy Box',1,?,?,?,?,?,'creating','dev','k','Heavy Box','["claude","codex","agy"]')`,
@@ -378,15 +359,6 @@ func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
 		UPDATE boxes SET phase='running',desired_revision=1,launch_revision=1 WHERE id='b-1';
 		INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-1','i-1',1,1,1)`); err != nil {
 		t.Fatal(err)
-	}
-	for harness, list := range map[string]string{
-		"claude": makeModels("c", 60, 26, 46, 256),
-		"codex":  makeModels("x", 100, 26, 26, 256),
-		"agy":    makeModels("a", 100, 102, 62, 0),
-	} {
-		if _, err := db.DB.Exec(`INSERT INTO harness_lists(harness,list,asked) VALUES(?,?,1)`, harness, list); err != nil {
-			t.Fatal(err)
-		}
 	}
 
 	var configured []launch.Bind
@@ -412,6 +384,147 @@ func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Seed a historical 120-entry description-free Claude list (~30.8 KiB, asked=0),
+	// matching rows copied by ext_0027_harness_lists.sql.
+	efforts := []string{"low", "medium", "high", "xhigh"}
+	histClaude := make([]adapter.Model, 120)
+	for i := range histClaude {
+		histClaude[i] = adapter.Model{
+			Value:   fmt.Sprintf("hist-model-%03d-%s", i, strings.Repeat("v", 113)),
+			Name:    fmt.Sprintf("Hist Model %03d %s", i, strings.Repeat("n", 49)),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	histRaw, err := json.Marshal(histClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(histRaw) <= 30<<10 {
+		t.Fatalf("historical Claude list = %d bytes, expected > 30 KiB", len(histRaw))
+	}
+	if _, err := db.DB.Exec(`INSERT INTO harness_lists(harness,list,asked) VALUES('claude',?,0)`, string(histRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Persist Codex within the 24 KiB maxOffered cap (matching saveOffered output;
+	// boxes/modellists_test.go also covers direct saveOffered/addOffered persistence),
+	// and persist Agy (100 models) through real boxes.Manager.AskModels -> saveOffered ->
+	// modelsChanged -> changed -> fitBoxModels -> OnChange.
+	const maxPersisted = 24 << 10
+	codexModels := make([]adapter.Model, 100)
+	for i := range codexModels {
+		desc := strings.Repeat("d", 256)
+		if i >= 40 {
+			desc = "" // tail-first description shedding within maxOffered
+		}
+		codexModels[i] = adapter.Model{
+			Value:       fmt.Sprintf("x-%03d-%s", i, strings.Repeat("x", 20)),
+			Name:        fmt.Sprintf("X %03d %s", i, strings.Repeat("N", 20)),
+			Description: desc,
+			Efforts:     efforts,
+			Usual:       "high",
+		}
+	}
+	codexRaw, err := json.Marshal(codexModels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codexRaw) > maxPersisted {
+		t.Fatalf("codex fixture = %d bytes, exceeds maxOffered %d", len(codexRaw), maxPersisted)
+	}
+	if _, err := db.DB.Exec(`INSERT INTO harness_lists(harness,list,asked) VALUES('codex',?,1)`, string(codexRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	askHome := filepath.Join(dir, "ask-home")
+	fakeDir := filepath.Join(dir, "fake-harnesses")
+	if err := os.MkdirAll(fakeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	type agyEntry struct {
+		ModelID string `json:"modelId"`
+		Name    string `json:"name"`
+	}
+	agyModels := make([]agyEntry, 100)
+	for i := range agyModels {
+		agyModels[i] = agyEntry{
+			ModelID: fmt.Sprintf("a-%03d-%s", i, strings.Repeat("x", 96)),
+			Name:    fmt.Sprintf("A %03d %s", i, strings.Repeat("N", 56)),
+		}
+	}
+	agyResult, err := json.Marshal(map[string]any{
+		"sessionId": "11111111-1111-4111-8111-111111111111",
+		"models":    map[string]any{"availableModels": agyModels},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agySuffixPath := filepath.Join(fakeDir, "agy-new.json")
+	if err := os.WriteFile(agySuffixPath, append([]byte(`,"result":`), append(agyResult, '}')...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agyBin := filepath.Join(askHome, ".local/bin/agy")
+	if err := os.MkdirAll(filepath.Dir(agyBin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agyScript := fmt.Sprintf(`#!/bin/sh
+while IFS= read -r line; do
+  id=${line#*\"id\":\"}
+  id=${id%%%%\"*}
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":"%%s","result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id" ;;
+    *'"method":"session/new"'*) printf '{"jsonrpc":"2.0","id":"%%s"' "$id"; cat '%s'; printf '\n' ;;
+  esac
+done
+`, agySuffixPath)
+	if err := os.WriteFile(agyBin, []byte(agyScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agyLogin := filepath.Join(askHome, ".gemini/antigravity-cli/antigravity-oauth-token-unified")
+	if err := os.MkdirAll(filepath.Dir(agyLogin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agyLogin, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mgrRuntime := filepath.Join(dir, "mgr-runtime")
+	if err := os.MkdirAll(mgrRuntime, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := boxes.LockRuntime(mgrRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if err := mgr.Attach(db); err != nil {
+		t.Fatal(err)
+	}
+	var changedBoxes []hub.Box
+	mgr.OnChange(func(b hub.Box) { changedBoxes = append(changedBoxes, b) })
+	if err := mgr.AskModels(askHome, "agy"); err != nil {
+		t.Fatalf("AskModels(agy): %v", err)
+	}
+	if len(changedBoxes) == 0 {
+		t.Fatal("AskModels(agy) did not trigger OnChange")
+	}
+	if changedRaw, err := json.Marshal(changedBoxes[len(changedBoxes)-1]); err != nil || len(changedRaw) > 120<<10 {
+		t.Fatalf("OnChange box = %d bytes (err=%v), exceeds 120 KiB target", len(changedRaw), err)
+	}
+
+	// Verify DB row sizes: historical Claude (>24 KiB) intact; Codex & Agy persisted <= 24 KiB.
+	for _, h := range []string{"codex", "agy"} {
+		var raw string
+		var asked bool
+		if err := db.DB.QueryRow(`SELECT list,asked FROM harness_lists WHERE harness=?`, h).Scan(&raw, &asked); err != nil {
+			t.Fatalf("read %s harness_lists: %v", h, err)
+		}
+		if !asked || len(raw) > maxPersisted || len(raw) == 0 {
+			t.Fatalf("%s persisted list: asked=%v len=%d (want true, 1..%d)", h, asked, len(raw), maxPersisted)
+		}
+	}
+
 	gotBoxes, err := boxes.Listed(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
@@ -419,46 +532,133 @@ func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
 	if len(gotBoxes) != 1 {
 		t.Fatalf("got %d boxes, want 1", len(gotBoxes))
 	}
-	box := gotBoxes[0]
-	if len(box.BindMounts) != 2*launch.MaxBinds {
-		t.Fatalf("got %d bind mounts, want %d", len(box.BindMounts), 2*launch.MaxBinds)
+	box3 := gotBoxes[0]
+	if len(box3.BindMounts) != 2*launch.MaxBinds {
+		t.Fatalf("got %d bind mounts, want %d", len(box3.BindMounts), 2*launch.MaxBinds)
 	}
-	if len(box.ModelsOf["claude"]) != 60 || len(box.ModelsOf["codex"]) != 100 || len(box.ModelsOf["agy"]) != 100 {
-		t.Fatalf("expected all 260 selectable models preserved, got claude=%d codex=%d agy=%d",
-			len(box.ModelsOf["claude"]), len(box.ModelsOf["codex"]), len(box.ModelsOf["agy"]))
+	if !reflect.DeepEqual(box3.Models, box3.ModelsOf["claude"]) {
+		t.Fatal("box3.Models diverged from box3.ModelsOf[\"claude\"]")
 	}
-	if !reflect.DeepEqual(box.Models, box.ModelsOf["claude"]) {
-		t.Fatal("box.Models diverged from box.ModelsOf[\"claude\"]")
-	}
-
-	// Verify pagination, outbound 128 KiB hard limit, and live WebSocket resume delivery.
-	s := state.Snapshot{T: "agents.snapshot", Epoch: "epoch-test-1", V: 42, Boxes: gotBoxes, Agents: []hub.Agent{}}
-	out := newOutbound(nil)
-	for i, page := range pages(s) {
-		raw, err := json.Marshal(page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(raw) > 128<<10 {
-			t.Fatalf("snapshot page %d is %d bytes, exceeds 128 KiB hard limit", i, len(raw))
-		}
-		if !out.pushTracked(page, 1, nil) {
-			t.Fatalf("outbound rejected snapshot page %d (%d bytes) with 4408", i, len(raw))
+	for _, h := range []string{"claude", "codex", "agy"} {
+		if len(box3.ModelsOf[h]) == 0 {
+			t.Fatalf("box3 emptied harness %q", h)
 		}
 	}
-
-	f := newAPI(t)
-	f.s.State.Box(box)
-	c := connect(t, f, websocket.CompressionDisabled)
-	c.SetReadLimit(128 << 10)
-	send(t, c, map[string]any{"t": "resume", "id": "r"})
-	m := read(t, c)
-	if get[string](m, "t") != "agents.snapshot" {
-		t.Fatalf("resume got %v, want agents.snapshot", m["t"])
-	}
-	frameRaw, err := json.Marshal(m)
+	box3Raw, err := json.Marshal(box3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("live WebSocket agents.snapshot frame with 64 bind mounts + 260 models: %d bytes (limit=%d)", len(frameRaw), 128<<10)
+	if len(box3Raw) > 120<<10 {
+		t.Fatalf("Listed 3-harness box = %d bytes, exceeds 120 KiB target", len(box3Raw))
+	}
+
+	// Build a 4-harness box near the 120 KiB fitted ceiling (4 harnesses + legacy Models
+	// + 64 normal 256-byte bind mounts) to verify 4-harness delta-triggered fallback too.
+	box4 := box3
+	box4.Harnesses = []string{"claude", "codex", "agy", "extra"}
+	box4.ModelsOf = map[string][]hub.ModelChoice{
+		"claude": slices.Clone(box3.ModelsOf["claude"][:min(40, len(box3.ModelsOf["claude"]))]),
+		"codex":  slices.Clone(box3.ModelsOf["codex"][:min(70, len(box3.ModelsOf["codex"]))]),
+		"agy":    slices.Clone(box3.ModelsOf["agy"][:min(70, len(box3.ModelsOf["agy"]))]),
+		"extra":  boxes.Choices(histClaude[:60]),
+	}
+	box4.Models = box4.ModelsOf["claude"]
+	box4Raw, err := json.Marshal(box4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(box4Raw) <= 64<<10 || len(box4Raw) > 120<<10 {
+		t.Fatalf("4-harness box = %d bytes, expected in (64 KiB, 120 KiB]", len(box4Raw))
+	}
+
+	verifyDelivery := func(t *testing.T, box hub.Box) {
+		t.Helper()
+		f := newAPI(t)
+
+		// Publish an initial lightweight box first and connect a live client at prevV.
+		initial := hub.Box{Box: box.Box, Label: box.Label, Phase: "running", Harnesses: box.Harnesses}
+		f.s.State.Box(initial)
+		cLive := connect(t, f, websocket.CompressionDisabled)
+		cLive.SetReadLimit(128 << 10)
+		send(t, cLive, map[string]any{"t": "resume", "id": "r-init"})
+		initMsg := read(t, cLive)
+		if get[string](initMsg, "t") != "agents.snapshot" {
+			t.Fatalf("initial resume got %v, want agents.snapshot", initMsg["t"])
+		}
+		prevV := int64(get[int](initMsg, "v"))
+
+		// Publish the heavy box: delta exceeds 64 KiB maxDelta, triggering snapshot fallback.
+		f.s.State.Box(box)
+
+		catchup := f.s.State.Catchup(f.s.State.Epoch, prevV)
+		if len(catchup) != 1 {
+			t.Fatalf("Catchup returned %d messages, want 1 snapshot fallback", len(catchup))
+		}
+		snap, ok := catchup[0].(state.Snapshot)
+		if !ok {
+			t.Fatalf("Catchup returned %T, want state.Snapshot fallback for oversized box delta", catchup[0])
+		}
+		resumed := f.s.State.Resume(f.s.State.Epoch, prevV)
+		if len(resumed) != 1 {
+			t.Fatalf("Resume returned %d messages, want 1 snapshot fallback", len(resumed))
+		}
+		if _, ok := resumed[0].(state.Snapshot); !ok {
+			t.Fatalf("Resume returned %T, want state.Snapshot fallback for oversized box delta", resumed[0])
+		}
+
+		// Verify pages() + outbound.pushTracked accept every page well under 128 KiB.
+		out := newOutbound(nil)
+		for i, page := range pages(snap) {
+			rawPage, err := json.Marshal(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rawPage) > 128<<10 {
+				t.Fatalf("snapshot page %d is %d bytes, exceeds 128 KiB hard limit", i, len(rawPage))
+			}
+			if !out.pushTracked(page, 1, nil) {
+				t.Fatalf("outbound rejected snapshot page %d (%d bytes) with 4408", i, len(rawPage))
+			}
+		}
+
+		// Active live client receives the delta-triggered snapshot fallback with zero 4408.
+		liveFallback := read(t, cLive)
+		if get[string](liveFallback, "t") != "agents.snapshot" {
+			t.Fatalf("live client got %v, want agents.snapshot fallback", liveFallback["t"])
+		}
+		liveRaw, err := json.Marshal(liveFallback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(liveRaw) > 128<<10 {
+			t.Fatalf("live fallback frame = %d bytes, exceeds 128 KiB", len(liveRaw))
+		}
+
+		// Reconnecting client resuming from prevV also receives the snapshot fallback with zero 4408.
+		cReconnect := connect(t, f, websocket.CompressionDisabled)
+		cReconnect.SetReadLimit(128 << 10)
+		send(t, cReconnect, map[string]any{"t": "resume", "id": "r-reconnect", "agents": map[string]any{"epoch": f.s.State.Epoch, "v": prevV}})
+		reconnectMsg := read(t, cReconnect)
+		if get[string](reconnectMsg, "t") != "agents.snapshot" {
+			t.Fatalf("reconnecting resume got %v, want agents.snapshot fallback", reconnectMsg["t"])
+		}
+
+		// Fresh client without cursor receives agents.snapshot with zero 4408.
+		cFresh := connect(t, f, websocket.CompressionDisabled)
+		cFresh.SetReadLimit(128 << 10)
+		send(t, cFresh, map[string]any{"t": "resume", "id": "r-fresh"})
+		freshMsg := read(t, cFresh)
+		if get[string](freshMsg, "t") != "agents.snapshot" {
+			t.Fatalf("fresh resume got %v, want agents.snapshot", freshMsg["t"])
+		}
+		t.Logf("live WS delta-triggered snapshot fallback frame: %d bytes (limit=%d, harnesses=%d)",
+			len(liveRaw), 128<<10, len(box.ModelsOf))
+	}
+
+	t.Run("3-harness persisted AskModels + historical Claude + delta fallback", func(t *testing.T) {
+		verifyDelivery(t, box3)
+	})
+	t.Run("4-harness + 64 bind mounts + delta fallback", func(t *testing.T) {
+		verifyDelivery(t, box4)
+	})
 }
