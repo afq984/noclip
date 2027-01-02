@@ -174,7 +174,7 @@ func (b *decodedBatch) prepare(ctx context.Context, c *sql.Conn, k child, curren
 		return err
 	}
 	if driver.receipts {
-		if driver.over, err = endedTurns(ctx, c, k, out.Events); err != nil {
+		if driver.over, err = codec.endedTurns(ctx, c, k, out.Events); err != nil {
 			return err
 		}
 	}

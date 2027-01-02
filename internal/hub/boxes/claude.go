@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path"
 	"regexp"
@@ -33,6 +34,10 @@ func claudeCodec() codec {
 		},
 		line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
 		payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true,
+		unsaved: claude.NoConversation,
+		encodeHeld: func(id, text string) (inputLine, error) {
+			return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
+		},
 		needsSessionScan: true, legacyStartRow: true, initOnAdmission: true,
 		askModels: claudeAskModels(),
 		view:      &unbound, doing: claude.ActivityOf, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
@@ -351,3 +356,97 @@ func namedModel(text string) string {
 	}
 	return ""
 }
+
+// Read the head and its history on the allocating connection. A missing
+// or foreign input must fail the scan, never silently return queue space.
+func (g *gate) mayDispatch(ctx context.Context, c *sql.Conn, w input, turn string) (bool, error) {
+	var head uint64
+	err := c.QueryRowContext(ctx, `SELECT min(hub_id) FROM box_requests INDEXED BY box_request_held
+		WHERE box=?1 AND job=?2 AND state='held' AND NOT EXISTS
+		(SELECT 1 FROM devices WHERE id=?3 AND revoked_at IS NOT NULL)`, w.Box, w.Job, w.Source).Scan(&head)
+	if err != nil || head != w.HubID {
+		return false, err
+	}
+	q := claude.Queue{CandidateBytes: w.LineBytes, Turn: turn}
+	if err := c.QueryRowContext(ctx, `SELECT stdout_consumed,stderr_consumed,coalesce(adapter_version,0),adapter_state,s.session
+		FROM box_processes p JOIN box_starts s USING(box,instance,process)
+		WHERE box=?1 AND instance=?2 AND process=?3 AND NOT EXISTS
+		(SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending')`,
+		w.Box, w.Instance, w.Process).Scan(&q.Stdout, &q.Stderr, &q.Version, &q.State, &q.Session); err != nil {
+		return false, err
+	}
+	open, err := json.Marshal(g.open)
+	if err != nil {
+		return false, err
+	}
+	written := writtenAll
+	if g.next != 0 {
+		written = writtenSince
+	}
+	rows, err := c.QueryContext(ctx, written, w.Box, w.Instance, w.Process, w.Job, g.next, string(open))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var ids []uint64 // of q.Written
+	for rows.Next() {
+		var id uint64
+		var p claude.WrittenPrompt
+		var e claude.PromptEvent
+		var outcome string
+		if err := rows.Scan(&id, &p.LineID, &p.LineBytes, &outcome, &e.Kind, &e.Turn, &e.Version, &e.Payload, &e.Result); err != nil {
+			return false, err
+		}
+		if outcome != "written" {
+			return false, errStale
+		}
+		n := len(q.Written)
+		if n == 0 || q.Written[n-1].LineID != p.LineID {
+			q.Written, ids = append(q.Written, p), append(ids, id)
+		}
+		if e.Kind != "" {
+			last := &q.Written[len(q.Written)-1]
+			last.Events = append(last.Events, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	q.Clears = w.clears()
+	if len(ids) > 0 {
+		if err := c.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM agent_clears WHERE box=? AND hub_id=?)",
+			w.Box, ids[len(ids)-1]).Scan(&q.Cleared); err != nil {
+			return false, err
+		}
+	}
+	ok, err := g.eligible(q)
+	if err != nil {
+		return false, err
+	}
+	// Holds go in the order of their IDs, so no other message before w will.
+	g.next, g.open = w.HubID, nil
+	for i, p := range q.Written {
+		if !p.Released() || i == len(ids)-1 {
+			g.open = append(g.open, ids[i])
+		}
+	}
+	return ok, nil
+}
+
+// What a run was written, with what Claude Code said of each: all of it, or what
+// a gate hasn't seen released.
+const (
+	writtenAll   = `SELECT ` + writtenRow + ` FROM box_requests r INDEXED BY box_request_job ` + writtenRest
+	writtenSince = `SELECT ` + writtenRow + ` FROM (SELECT value AS hub_id FROM json_each(?6)
+		UNION SELECT hub_id FROM box_requests WHERE box=?1 AND hub_id>=?5) n
+		CROSS JOIN box_requests r ON r.hub_id=n.hub_id ` + writtenRest
+	writtenRow = `r.hub_id,r.line_id,r.line_bytes,coalesce(i.outcome,''),coalesce(e.kind,''),coalesce(e.turn,''),coalesce(e.version,0),e.payload,
+		e.kind='listed' AND EXISTS (SELECT 1 FROM box_events x INDEXED BY box_event_turn WHERE x.box=?1 AND x.instance=?2 AND x.process=?3
+			AND x.kind='result' AND x.turn=e.turn AND x.decision='applied' AND x.stream='stdout' AND x.end_offset>e.end_offset) IS TRUE`
+	writtenRest = `LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
+			AND i.instance=?2 AND i.process=?3
+		LEFT JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.instance=?2 AND e.process=?3 AND e.matched_hub_id=r.hub_id
+			AND e.stream='stdout' AND e.decision='applied' AND e.correlation=r.line_id AND e.kind IN ('receipt','listed')
+		WHERE r.box=?1 AND r.job=?4 AND r.kind='message' AND r.state='dispatched'
+		ORDER BY r.hub_id,e.end_offset,e.ordinal`
+)

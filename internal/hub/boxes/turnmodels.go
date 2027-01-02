@@ -82,6 +82,9 @@ func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload [
 		k.Box, k.Job).Scan(&create, &agent, &level, &request); err != nil {
 		return err
 	}
+	if !create && !h.forgetsSettings() && said == (modelUse{}) {
+		return nil
+	}
 	t, found, err := readTurnModel(ctx, c, k.Box, agent)
 	if err != nil {
 		return err
@@ -97,6 +100,10 @@ func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload [
 				return err
 			}
 		}
+	}
+	// A setter can retain an effort while using a model without levels.
+	if !create && h.setModel != nil && !h.forgetsSettings() && said.Model == t.now.Model && said.Effort == "" {
+		said.Effort = t.now.Effort
 	}
 	had := t.next != nil && *t.next == said
 	switch {
@@ -132,7 +139,7 @@ func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent 
 				return err
 			}
 		}
-		if !h.forgetsEffortOnRestart && said.Effort == "" && said.Model != t.now.Model {
+		if !h.forgetsEffortOnRestart && said.Effort == "" {
 			last.Effort = cmp.Or(t.now.Effort, t.level)
 		}
 		if h.forgetsEffortOnRestart {
@@ -145,7 +152,7 @@ func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent 
 		}
 	}
 	modelChanged := !h.forgetsModelOnRestart && t.now.Model != "" && t.now.Model != said.Model
-	effortChanged := !h.forgetsEffortOnRestart && found && t.now.Effort != said.Effort && (said.Effort != "" || said.Model == t.now.Model)
+	effortChanged := !h.forgetsEffortOnRestart && found && t.now.Effort != said.Effort && said.Effort != ""
 	if effortChanged {
 		t.level = said.Effort
 	}

@@ -66,6 +66,11 @@ type codec struct {
 	stop      func(input, adapter.Checkpoint, string, string) (inputLine, bool, error)
 	refuse    func(string, permission) (inputLine, error)
 
+	unsaved    func(state []byte, session string) bool
+	encodeHeld func(id, text string) (inputLine, error) // nil stores plain text until dispatch
+	endedTurns func(context.Context, *sql.Conn, child, []event) (map[string]bool, error)
+	onRelease  func(records, context.Context, string, string, string, ops.Runner) error
+
 	readAsked           func([]byte) adapter.Asked
 	answerLine          func(asked adapter.Asked, id, request string, with adapter.Answer) (inputLine, error)
 	singleCancelPerTurn bool // a second cancel could end the following turn

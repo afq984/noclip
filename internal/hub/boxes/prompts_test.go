@@ -701,3 +701,23 @@ func TestPromptTickets(t *testing.T) {
 	checkHold(t, got.input, k, "small", first.HubID+1)
 	f.open(t, b, first, got.input)
 }
+
+// A previous hub must be able to read and dispatch each saved form.
+func TestHeldLineEncoding(t *testing.T) {
+	const text = "/example <tag>\n"
+	const body = "\"/example \\u003ctag\\u003e\\n\"\n"
+	prompt, err := claude.PromptLine(firstLine, []claude.Block{{Text: text}})
+	check(t, err)
+	for _, tc := range []struct{ harness, text, version, body string }{
+		{"claude", text, claude.LineVersion, string(prompt.Bytes)},
+		{"codex", text, "noclip-codex-slash/1", body},
+		{"codex", "hello", "noclip-text/1", "\"hello\"\n"},
+		{"agy", text, "noclip-text/1", body},
+	} {
+		line, err := heldLine(tc.harness, firstLine, tc.text)
+		check(t, err)
+		if line.LineID != firstLine || line.LineVersion != tc.version || string(line.Body) != tc.body {
+			t.Errorf("%s: %s %s %q", tc.harness, line.LineID, line.LineVersion, line.Body)
+		}
+	}
+}

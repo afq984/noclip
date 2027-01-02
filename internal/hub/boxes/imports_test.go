@@ -33,8 +33,7 @@ var harnessLiteralNames = []string{"claude", "codex", "agy", "grok", "antigravit
 // sibling import fails, and removing a pre-existing leak fails until its entry
 // here is removed.
 var allowedSiblingImports = map[string][]string{
-	"codex.go":     {boxesImportPrefix + "claude"}, // A3.1: heldLine
-	"codexview.go": {boxesImportPrefix + "agy"},    // A2.3b: viewError
+	"codexview.go": {boxesImportPrefix + "agy"}, // A2.3b: viewError
 }
 
 // allowedSharedImports is the exact shrinking ratchet of temporary harness
@@ -42,7 +41,7 @@ var allowedSiblingImports = map[string][]string{
 // a permanent harness import; every entry belongs to a scheduled cleanup slice.
 var allowedSharedImports = map[string][]string{
 	// A2.3b: history view seam
-	"agentresume.go": {boxesImportPrefix + "agy", boxesImportPrefix + "claude", boxesImportPrefix + "codex"},
+	"agentresume.go": {boxesImportPrefix + "agy", boxesImportPrefix + "codex"},
 	"recall.go":      {boxesImportPrefix + "claude"},
 	"viewhooks.go": {
 		boxesImportPrefix + "agy",

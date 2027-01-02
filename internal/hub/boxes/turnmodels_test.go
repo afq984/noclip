@@ -430,6 +430,9 @@ func TestRestartSettings(t *testing.T) {
 		{"pending and unchanged effort", true, false, pending, modelUse{"2", "low"}, pending, "1 low"},
 		{"pending and newer effort", true, false, pending, modelUse{"2", "high"}, &modelUse{"3", "high"}, "1 high"},
 		{"pending already applied", true, false, pending, *pending, nil, "3 medium"},
+		{"persistent model without levels", false, false, pending, modelUse{"1", ""}, pending, "1 low"},
+		{"same model without levels", true, false, nil, modelUse{"1", ""}, &before, "1 low"},
+		{"empty persistent report", false, false, pending, modelUse{}, pending, "1 low"},
 		{"no levels on default", true, false, nil, modelUse{"2", ""}, &before, "1 low"},
 		{"pending across default without levels", true, false, pending, modelUse{"2", ""}, pending, "1 low"},
 		{"both forgotten", true, true, nil, modelUse{}, &before, "1 low"},
@@ -455,8 +458,12 @@ func TestRestartSettings(t *testing.T) {
 			}))
 			got, found, err := readTurnModel(ctx, p.db.DB, p.k.Box, "x")
 			check(t, err)
-			if !found || got.now != tc.said || (got.next == nil) != (tc.want == nil) || got.next != nil && *got.next != *tc.want {
-				t.Errorf("now %+v next %+v, want %+v next %+v", got.now, got.next, tc.said, tc.want)
+			wantNow := tc.said
+			if !tc.forgetModel && !tc.forgetEffort && tc.said.Effort == "" {
+				wantNow = before
+			}
+			if !found || got.now != wantNow || (got.next == nil) != (tc.want == nil) || got.next != nil && *got.next != *tc.want {
+				t.Errorf("now %+v next %+v, want %+v next %+v", got.now, got.next, wantNow, tc.want)
 			}
 			wantLevel := before.Effort
 			if !tc.forgetEffort && tc.said.Effort != "" {

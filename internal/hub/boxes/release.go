@@ -9,6 +9,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 // Pending forget can outlive the driver. Identify its process by the
@@ -163,7 +164,7 @@ func (r *router) release(ctx context.Context, k child, pass outputPass, discard 
 		}
 	}()
 	args := []any{k.Box, k.Instance, k.Process, k.Job, k.ID, r.local.runtime}
-	if err := (records{r.local.db}).steersLeft(ctx, k.Box, k.Instance, k.Job, r.runOps); err != nil {
+	if err := (records{r.local.db}).finishMessages(ctx, k.Box, k.Instance, k.Job, r.runOps); err != nil {
 		return err
 	}
 	var state string
@@ -228,4 +229,17 @@ func forgetFailed(call context.Context, err error) error {
 		return fmt.Errorf("box forget incomplete: %w", late)
 	}
 	return errors.New("box forget incomplete")
+}
+
+// finishMessages lets each codec settle its own outstanding messages before
+// release. An empty job covers every process in the retired instance.
+func (r records) finishMessages(ctx context.Context, box, instance, job string, ask ops.Runner) error {
+	for _, h := range harnesses {
+		if finish := codecs[h.Kind].onRelease; finish != nil {
+			if err := finish(r, ctx, box, instance, job, ask); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

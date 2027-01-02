@@ -13,7 +13,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
@@ -105,7 +104,8 @@ func (m *Manager) ResumeAgent(ctx context.Context, all Setup, q AgentResume) (st
 	}
 	// Claude Code saves a conversation from its first message on: before that,
 	// there is none to resume. One that was sent may still not have been read.
-	unsaved := !sent || !ready && claude.NoConversation(decoded, intent.RequestedSession)
+	missing := codecs[intent.Harness].unsaved
+	unsaved := !sent || !ready && missing != nil && missing(decoded, intent.RequestedSession)
 	// The session belongs to the folder it ran in.
 	in, err := m.hostStart(ctx, all, s, folder)
 	if err != nil {

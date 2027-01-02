@@ -15,7 +15,6 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
@@ -37,6 +36,13 @@ func codexCodec() codec {
 		payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, inheritsEffort: true,
 		view: &threadView, doing: codex.ActivityOf, recent: codex.Recent, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
 		first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
+		endedTurns: endedTurns, onRelease: (records).steersLeft,
+		encodeHeld: func(id, text string) (inputLine, error) {
+			if _, _, ok := codex.Slash(text); ok {
+				return heldTextLine(id, text, slashVersion)
+			}
+			return heldTextLine(id, text, textVersion)
+		},
 		launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
 			return r.startCodex(ctx, i, msg, in)
 		},
@@ -481,12 +487,10 @@ func (r records) harnessOf(ctx context.Context, box, agent string) (harness stri
 	return harness, err
 }
 
-// textVersion marks the body of a held message that is its text, as a JSON string. slashVersion
-// marks one for Codex that begins as a command does, and so may be one. skillVersion marks one that
+// slashVersion marks a held message for Codex that begins as a command does, and so may be one. skillVersion marks one that
 // names a skill of Codex's: it goes with that or not at all. A hub from before these doesn't know
 // them, and never sends the command as a message.
 const (
-	textVersion  = "noclip-text/1"
 	slashVersion = "noclip-codex-slash/1"
 	skillVersion = "noclip-codex-skill/1"
 )
@@ -607,24 +611,4 @@ func settleHeld(ctx context.Context, c *sql.Conn, box, job string) error {
 		}
 	}
 	return nil
-}
-
-// lineFor is a message as it is held for an agent of a harness. For Claude Code that
-// is the line it is sent. For another it is the text: its line names the thread, which
-// the agent may not have yet.
-func (s boxSend) lineFor(harness string) (inputLine, error) {
-	q := s.request()
-	return heldLine(harness, adapter.LineID(s.Box, q.Source, q.Key), s.Text)
-}
-
-func heldLine(harness, id, text string) (inputLine, error) {
-	if harness == "claude" {
-		return claudeLine(claude.PromptLine(id, []claude.Block{{Text: text}}))
-	}
-	body, err := json.Marshal(text)
-	version := textVersion
-	if _, _, ok := codex.Slash(text); ok && harness == "codex" {
-		version = slashVersion
-	}
-	return inputLine{LineID: id, LineVersion: version, Body: append(body, '\n')}, err
 }
