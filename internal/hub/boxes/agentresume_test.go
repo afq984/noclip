@@ -227,6 +227,49 @@ func TestAutomaticResume(t *testing.T) {
 	f.stopAgent(t, launch.HostID, a.Agent)
 }
 
+// An agent of Host can go on when its conversation can be shown, so also when its file is a
+// link out of Claude Code's folder. Where it isn't clear which file it is, nobody says there's none.
+func TestHasRecordOnHost(t *testing.T) {
+	f := hostFleet(t)
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nset -- "+t.TempDir()+"\nexport PATH=/usr/bin:/bin\n"+answers+idles), 0700))
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "new", Box: launch.HostID, Harness: "claude"})
+	check(t, err)
+	f.ready(t, launch.HostID, a.Agent)
+	f.stopAgent(t, launch.HostID, a.Agent)
+	f.ended(t, launch.HostID, a.Agent)
+	is := func(when string, want bool) {
+		t.Helper()
+		if found, err := f.m.HasRecord(t.Context(), launch.HostID, a.Agent, a.Run); found != want || err != nil {
+			t.Errorf("%s: %v, %v", when, found, err)
+		}
+	}
+	v, err := f.m.viewRecord(t.Context(), viewKey{box: launch.HostID, agent: a.Agent})
+	check(t, err)
+	projects := filepath.Join(f.s.Home, ".claude/projects")
+	check(t, os.RemoveAll(projects))
+	is("no projects", false)
+	path := filepath.Join(projects, "-tmp", v.session+".jsonl")
+	check(t, os.MkdirAll(filepath.Dir(path), 0700))
+	is("no file", false)
+	away := filepath.Join(t.TempDir(), "away.jsonl")
+	check(t, os.WriteFile(away, nil, 0600))
+	check(t, os.Symlink(away, path))
+	is("an empty file", false)
+	check(t, os.WriteFile(away, []byte("{}\n"), 0600))
+	is("a link out of projects", true)
+	other := filepath.Join(projects, "-other", v.session+".jsonl")
+	check(t, os.Mkdir(filepath.Dir(other), 0700))
+	check(t, os.Link(away, other))
+	is("the same file twice", true)
+	check(t, os.Remove(other))
+	check(t, os.WriteFile(other, []byte("{}\n"), 0600))
+	if found, err := f.m.HasRecord(t.Context(), launch.HostID, a.Agent, a.Run); found || err == nil {
+		t.Errorf("two files: %v, %v", found, err)
+	}
+}
+
 // A message the app sends right after its agent.resume, while the new run has no
 // process yet, is held for that run: it goes in once, or ends with the run.
 func TestSendToResumingAgent(t *testing.T) {

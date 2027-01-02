@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	threads "github.com/afq984/noclip/internal/transcript/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -21,6 +23,14 @@ var threadView = viewHooks{
 		}}
 	},
 	find: threads.FindSession,
+	hasRecord: func(ctx context.Context, place ops.Place, session string) (bool, error) {
+		return filed(ctx, codex.Filed, place, session)
+	},
+	last: func(ctx context.Context, place ops.Place, folder, session string) (adapter.Activity, time.Time, map[string]time.Time, error) {
+		entries, err := codex.Recent(ctx, place, session)
+		what, at, calls := lastIn(entries, folder)
+		return what, at, calls, codexViewError(err)
+	},
 	bind: true,
 	frame: func(l adapter.Live) frameAction {
 		return frameAction{

@@ -35,6 +35,14 @@ var stepView = viewHooks{
 	},
 	bind:      true,
 	fileFirst: true,
+	hasRecord: func(ctx context.Context, place ops.Place, session string) (bool, error) {
+		return filed(ctx, agy.Filed, place, session)
+	},
+	last: func(ctx context.Context, place ops.Place, folder, session string) (adapter.Activity, time.Time, map[string]time.Time, error) {
+		entries, err := agy.Recent.At(ctx, place, session)
+		what, at, calls := lastIn(entries, folder)
+		return what, at, calls, agyViewError(err)
+	},
 	frame: func(l adapter.Live) frameAction {
 		switch l.Type {
 		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":

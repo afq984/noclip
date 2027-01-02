@@ -19,7 +19,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -207,7 +206,7 @@ func (m *Manager) converse(k viewKey) (*Reader, error) {
 			return nil, errStale
 		}
 		ctx, stop := context.WithCancel(m.ctx)
-		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: unbound.newView(c, k, "", "", ""), nameSubagents: unbound.nameSubagents,
+		v = &openView{viewKey: k, c: c, wake: make(chan struct{}, 1), stop: stop, view: noView{},
 			blank: conv.Reading, readers: map[*Reader]bool{}}
 		open := c.open[box]
 		if !open {
@@ -578,7 +577,7 @@ type readDone struct {
 
 func (v *openView) run(ctx context.Context, open bool) {
 	s := &viewState{open: open, stale: true, want: true, opening: true}
-	s.v, s.hooks = v, &unbound
+	s.v, s.hooks = v, &unknown
 	done := make(chan readDone, 1)
 	defer func() {
 		if s.reading {
@@ -744,7 +743,16 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 	got, err := v.c.record(ctx, v.viewKey)
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if s.stale = err != nil; s.stale { // the next wake tries again
+	hooks := codecs[got.harness].view
+	if s.hooks == &unknown && hooks != nil && !hooks.bind {
+		s.hooks, v.nameSubagents = hooks, hooks.nameSubagents
+		if s.next != nil || s.fresh > 0 { // frames went by
+			s.startOver()
+		} else {
+			v.view = hooks.newView(v.c, v.viewKey, got.user, got.session, got.run)
+		}
+	}
+	if s.stale = err != nil || hooks == nil; s.stale { // the next wake tries again
 		if v.blank == conv.Reading {
 			v.blank = conv.Unread
 			v.tell()
@@ -754,9 +762,7 @@ func (v *openView) look(ctx context.Context, s *viewState) {
 	run := s.run
 	if was := s.session; got.session != was {
 		s.session, s.run, s.user, s.path = got.session, got.run, got.user, ""
-		if hooks := codecs[got.harness].view; hooks != nil {
-			s.hooks = hooks
-		}
+		s.hooks = hooks
 		if was != "" || s.hooks.bind {
 			s.startOver()
 		}
@@ -934,7 +940,7 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 		got = viewRecord{session: k.past, harness: "claude", exited: true, begun: true}
 		return got, m.store.DB.QueryRowContext(ctx, "SELECT home FROM boxes WHERE id=?", k.box).Scan(&got.user)
 	}
-	err = m.store.DB.QueryRowContext(ctx, `SELECT s.session,d.job,d.harness,(SELECT home FROM boxes WHERE id=d.box),
+	err = m.store.DB.QueryRowContext(ctx, `SELECT coalesce(s.session,''),d.job,d.harness,(SELECT home FROM boxes WHERE id=d.box),
 		coalesce(p.bad_move OR EXISTS (SELECT 1 FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
 			AND f.process=p.process AND f.kind='fault' AND f.code IN ('reset','session_change')),0),
 		d.disposition='ended' OR coalesce(p.exit_code IS NOT NULL OR p.exit_unknown,0),
@@ -942,19 +948,10 @@ func (m *Manager) viewRecord(ctx context.Context, k viewKey) (got viewRecord, er
 			AND e.process=p.process AND e.kind='result'),
 		CASE WHEN d.box='`+launch.HostID+`' AND d.disposition='ended' THEN (SELECT home FROM boxes WHERE id=d.box) ELSE '' END
 		FROM box_drivers d JOIN `+starts+` s USING(box,job) LEFT JOIN box_processes p USING(box,instance,process)
-		WHERE d.box=? AND d.agent=? AND s.session<>''`, k.box, k.agent).
+		WHERE d.box=? AND d.agent=?`, k.box, k.agent).
 		Scan(&got.session, &got.run, &got.harness, &got.user, &got.moved, &got.exited, &got.begun, &got.home)
-	if err == nil && codecs[got.harness].view == nil {
-		return viewRecord{}, sql.ErrNoRows
+	if err == nil && got.session == "" {
+		return viewRecord{harness: got.harness}, sql.ErrNoRows // its first frames can come all the same
 	}
 	return got, err
-}
-
-// readSession reads a session's file in its box, if that's open.
-func (m *Manager) readSession(ctx context.Context, box, session string, off, n int64) (adapter.Range, error) {
-	r := m.opened(box)
-	if r == nil {
-		return adapter.Range{}, ErrAway
-	}
-	return claude.ReadRange(ctx, r.place(), session, off, n)
 }

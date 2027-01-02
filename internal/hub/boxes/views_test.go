@@ -1,6 +1,7 @@
 package boxes
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +14,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/hub/store"
@@ -125,6 +128,7 @@ func (w *world) record(_ context.Context, k viewKey) (viewRecord, error) {
 	if !ok {
 		return got, errors.New("no record")
 	}
+	got.harness = cmp.Or(got.harness, "claude")
 	return got, nil
 }
 
@@ -1122,6 +1126,69 @@ func TestViewsFileGone(t *testing.T) {
 		return len(w.m.convs.views) == 0
 	})
 	w.sees(w.open(a), "unread")
+}
+
+// A page opens before anything is known of its agent. What the agent writes until then is in its
+// file, and shows once the record can be read, if this hub knows the harness.
+func TestViewsUnknown(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	k := viewKey{box: "b", agent: "a"}
+	is := func(r *viewRecord) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if delete(w.recs, k); r != nil {
+			w.recs[k] = *r
+		}
+	}
+	is(nil)
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "unread")
+	if _, _, err := e.r.Before(t.Context(), 0); !errors.Is(err, adapter.ErrReplaced) {
+		t.Error("before:", err)
+	}
+	w.starts(a, "m1", "half")
+	settle()
+	w.sees(e, "unread")
+
+	is(&viewRecord{session: "s-ba", run: a.Run, harness: "another"})
+	w.m.convs.changed(a)
+	settle()
+	w.clock.move(time.Minute)
+	w.sees(e, "unread")
+	if n := w.count("b"); n != 0 {
+		t.Error(n, "reads for a harness that isn't known")
+	}
+
+	is(&viewRecord{session: "s-ba", run: a.Run})
+	w.files["s-ba"] = promptLine(1, "hi") + "\n"
+	w.m.convs.changed(a)
+	w.sees(e, "user:hi")
+	w.starts(a, "m2", "more")
+	w.sees(e, "user:hi|text:more")
+}
+
+// Claude Code's frames count from the first, though its session has no ID yet.
+func TestViewsBeforeSession(t *testing.T) {
+	w := newWorld(t)
+	a := w.agent("b", "a")
+	record := w.m.convs.record
+	var known atomic.Bool
+	w.m.convs.record = func(ctx context.Context, k viewKey) (viewRecord, error) {
+		if got, err := record(ctx, k); err != nil || known.Load() {
+			return got, err
+		}
+		return viewRecord{harness: "claude"}, errors.New("no session")
+	}
+	w.m.convs.box("b", true)
+	e := w.open(a)
+	w.sees(e, "unread")
+	w.starts(a, "m1", "first words")
+	settle()
+	known.Store(true)
+	w.m.convs.changed(a)
+	w.sees(e, "text:first words")
 }
 
 // A file may be missing only until the first turn has ended, and never for a

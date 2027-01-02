@@ -14,9 +14,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
-	"github.com/afq984/noclip/internal/hub/boxes/ops"
-	"github.com/afq984/noclip/internal/transcript"
 )
 
 const (
@@ -126,7 +123,7 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activi
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		what, at, calls, err = a.last(ctx, m.place(a.Box, a.home))
+		what, at, calls, err = codecs[a.harness].view.last(ctx, m.place(a.Box, a.home), a.folder, a.session)
 	}()
 	select {
 	case <-read:
@@ -136,22 +133,6 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activi
 		<-read
 	}
 	return what, at, calls, err
-}
-
-// last reads the file at place.
-func (a remembered) last(ctx context.Context, place ops.Place) (adapter.Activity, time.Time, map[string]time.Time, error) {
-	if recent := codecs[a.harness].recent; recent != nil {
-		entries, err := recent(ctx, place, a.session)
-		var events []transcript.Event
-		for _, e := range entries {
-			events = append(events, e.Events...)
-		}
-		what, at, calls := adapter.Last(events, a.folder)
-		return what, at, calls, agyViewError(codexViewError(err))
-	}
-	return claude.Last(ctx, a.folder, func(off, n int64) (adapter.Range, error) {
-		return claude.ReadRange(ctx, place, a.session, off, n)
-	})
 }
 
 // pastMilli is at in ms, as far as that is a time and not after now.

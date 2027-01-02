@@ -7,14 +7,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
-
-	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
-	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
 // AgentResume is what the app asks: go on from the run it saw of an agent.
@@ -158,37 +152,11 @@ func (m *Manager) HasRecord(ctx context.Context, box, agent, run string) (bool, 
 	if err != nil || session == "" {
 		return false, err
 	}
-	filed := map[string]ops.Func[string, bool]{"codex": codex.Filed, "agy": agy.Filed}
-	if at, ok := filed[harness]; ok {
-		found, err := at.At(ctx, m.place(box, home), session)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return found, err
-	}
-	if box == launch.HostID {
-		view := codecs[harness].view
-		if view == nil || view.find == nil {
-			return false, nil
-		}
-		path, err := view.find(home, session)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return err == nil && info.Mode().IsRegular() && info.Size() > 0, err
-	}
-	if harness != "claude" {
+	view := codecs[harness].view
+	if view == nil {
 		return false, nil
 	}
-	part, err := m.readSession(ctx, box, session, 0, 1)
-	return part.Size > 0, err
+	return view.hasRecord(ctx, m.place(box, home), session)
 }
 
 // scanForStart looks whether a session that a start would open is open already.
