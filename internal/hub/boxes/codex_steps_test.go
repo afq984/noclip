@@ -248,7 +248,7 @@ func TestCodexStarts(t *testing.T) {
 			t.Errorf("has no %q in %q", want, has)
 		}
 	}
-	if string(args) != fmt.Sprintf("app-server --stdio -c projects={%q={trust_level=\"trusted\"}}\n", dir) {
+	if string(args) != fmt.Sprintf("app-server --stdio --disable tool_suggest -c projects={%q={trust_level=\"trusted\"}}\n", dir) {
 		t.Errorf("runs with %q", args)
 	}
 

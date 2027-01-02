@@ -47,6 +47,17 @@ The hub also asks a Codex of its own (api.md, "Asking a harness for its models")
 **Measured** (0.180.0): `model/list` needs no login and answers in about 1 ms, and `thread/start` doesn't check either
 name. The list has no entry for `config.toml`'s model, and doesn't say which ones an account may use.
 
+**Without its suggestions, for now.** Codex offers the model plugins that the user could install, and for that reads and
+parses its whole catalog of plugins for nearly each request: **measured** with 0.180.0 and a catalog of 193 MB, 30
+requests took 1.4 GiB and 8 s of CPU, and 100 MiB and 0.5 s without. So an agent starts and resumes with
+`--disable tool_suggest`. Plugins that are installed keep working, and the hub refuses an offer to install one anyway.
+Codex ends at its start if it's told to turn off a feature it doesn't know (**measured**, 0.177.3 and 0.180.0), and an
+update could drop this one. So where the agent runs, `codex.WithoutSuggest` first has that Codex list its features with
+this one off, which takes about 10 ms and nothing of the user's. The hub keeps the answer while Codex is the same file
+there. If Codex refuses, or can't be asked, the agent starts as it would without this. Listing models runs no turn and
+leaves it alone. This goes once Codex keeps the catalog in memory
+([openai/codex#68694](https://github.com/openai/codex/issues/68694)).
+
 **Another model in a conversation.** Codex takes one with `turn/start`, for that turn and all later ones, and keeps it
 over a Resume and a SIGKILL. While a turn runs it changes nothing: `turn/steer` has no model, and what a `turn/start`
 names then holds from the next turn. A model alone keeps the old effort, even one that the new model doesn't list, and

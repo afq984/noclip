@@ -181,6 +181,7 @@ go_test(
         "codex_starts_test.go",
         "codex_steer_test.go",
         "codex_steps_test.go",
+        "codex_suggest_test.go",
         "codex_view_test.go",
         "commands_test.go",
         "comments_test.go",

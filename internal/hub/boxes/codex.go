@@ -193,12 +193,27 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 		if with.Project, err = codex.Project.At(ctx, at, with.Folder); err != nil {
 			return client.Command{}, err
 		}
+		with.NoSuggest = r.withoutSuggest(ctx, at)
 		cmd, err := codex.Command(home, with)
 		if err == nil {
 			cmd.Env = append(append(cmd.Env, msg.env(s.Box, s.Job, state)...), in.env...)
 		}
 		return cmd, err
 	})
+}
+
+// withoutSuggest says whether a Codex agent starts with its suggestions off. Codex ends at once if it's
+// told to turn off what it doesn't know, so one that can't be asked starts as it always did.
+func (r *router) withoutSuggest(ctx context.Context, at ops.Place) bool {
+	last, _ := r.probed.Load(codex.WithoutSuggest.Name)
+	had, _ := last.(codex.Suggest)
+	now, err := codex.WithoutSuggest.At(ctx, at, had)
+	if err != nil {
+		log.Printf("box %s: Codex starts with its suggestions on: %v", r.local.id, err)
+		return false
+	}
+	r.probed.Store(codex.WithoutSuggest.Name, now)
+	return now.File != "" && !now.NoOff
 }
 
 // codex is what Codex is told of a start. It has the user's whole access and doesn't ask first, as

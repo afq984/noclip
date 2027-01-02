@@ -344,7 +344,7 @@ func codexTurn(t *testing.T, bin string, env []string, s codex.Start) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Project = project
+	s.Project, s.NoSuggest = project, true
 	c, err := codex.Command("/home/test", s)
 	if err != nil {
 		t.Fatal(err)

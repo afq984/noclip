@@ -11,6 +11,7 @@ go_library(
         "history.go",
         "lines.go",
         "models.go",
+        "suggest.go",
         "view.go",
     ],
     importpath = "github.com/afq984/noclip/internal/hub/boxes/codex",
@@ -39,17 +40,21 @@ go_test(
         "commands_test.go",
         "history_test.go",
         "steer_test.go",
+        "suggest_test.go",
         "view_test.go",
     ],
     data = [
         # keep
         "//cmd/noclip:testdata/codex-stdio.txt",
         "//internal/transcript:testdata",
+        "@codex_cli_linux_amd64//:bin/codex",  # keep
     ],
     embed = [":codex"],
+    env = {"NOCLIP_CODEX_BIN": "$(rootpath @codex_cli_linux_amd64//:bin/codex)"},  # keep
     deps = [
         "//internal/hub/boxes/adapter",
         "//internal/hub/boxes/ops",
+        "//internal/testbin",
         "//internal/transcript",
         "//internal/transcript/conv",
     ],

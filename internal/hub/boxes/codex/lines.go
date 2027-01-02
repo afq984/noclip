@@ -32,6 +32,7 @@ type Start struct {
 	Model, Effort                          string // empty for what Codex's settings or the thread have
 	Project                                string // what Project says of Folder
 	FullAccess                             bool   // runs everything without a sandbox and never asks first
+	NoSuggest                              bool   // turns suggest off, which WithoutSuggest must allow
 }
 
 type object = map[string]any
@@ -62,6 +63,9 @@ func Command(home string, s Start) (client.Command, error) {
 		search = s.Programs + ":" + search
 	}
 	args := []string{path.Join(home, h.Command), "app-server", "--stdio"}
+	if s.NoSuggest {
+		args = append(args, "--disable", suggest)
+	}
 	if s.FullAccess {
 		if s.Project != "" {
 			key, _ := json.Marshal(s.Project)
@@ -84,7 +88,7 @@ var Project = ops.Func[string, string]{Name: "codex.project", Errors: []error{Er
 	}}
 
 // Ops is all that the hub does in a home with a Codex of its own.
-var Ops = []ops.Served{Project, Installed, LoggedOut, since, earlier, Took, Filed}
+var Ops = []ops.Served{Project, Installed, WithoutSuggest, LoggedOut, since, earlier, Took, Filed}
 
 // Installed says whether Codex is where Command starts it. A box that began before it had Codex
 // there, or under a hub that started it elsewhere, gets it when it's restarted.

@@ -839,6 +839,7 @@ type router struct {
 	noLogin     map[string]string // under mu, the first copies that didn't work, by harness
 	ops         chan struct{}     // the runs of noclip-ops
 	programs    func() error      // the manager's
+	probed      sync.Map          // by op, what it last said of a program where the box is
 	local       localRecords
 	client      *client.Box
 	socket      int
