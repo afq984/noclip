@@ -380,7 +380,79 @@ export class MockBoxes {
     this.host.boxChanged(box);
     return q.t === "box.bindMounts.add" ? ok({ path }) : ok();
   }
-  load(name: keyof typeof boxScenarios | "old-hub" | "off" | "off-recorded" | "host" | "host-failed" | "host-mixed") {
+  load(
+    name:
+      | keyof typeof boxScenarios
+      | "old-hub"
+      | "off"
+      | "off-recorded"
+      | "host"
+      | "host-failed"
+      | "host-mixed"
+      | "host-managed",
+  ) {
+    // The host's agents with both user-started and managed (startedBy) agents across live,
+    // working, blocked, failed, and stopped states.
+    if (name === "host-managed") {
+      this.boxes.push({ ...hostBox });
+      this.host.boxChanged(this.boxes.at(-1)!);
+      const run = "j-scenario";
+      const parent = "a-6-working";
+      const all: [string, Partial<Agent>][] = [
+        ["a-1-stopped", { driver: { state: "stopped", run, resume: true } }],
+        ["a-2-idle", { driver: { state: "live", run }, status: "idle", completionSeq: 3 }],
+        ["a-6-working", { driver: { state: "live", run }, status: "working" }],
+        ["a-m1-stopped", { startedBy: parent, driver: { state: "stopped", run, resume: true } }],
+        ["a-m2-idle", { startedBy: parent, driver: { state: "live", run }, status: "idle", completionSeq: 4 }],
+        ["a-m3-working", { startedBy: parent, driver: { state: "live", run }, status: "working" }],
+        [
+          "a-m4-bg",
+          {
+            startedBy: parent,
+            driver: { state: "live", run },
+            status: "idle",
+            background: { agents: 1 },
+          },
+        ],
+        [
+          "a-m5-failed",
+          {
+            startedBy: parent,
+            driver: { state: "failed", run, reason: "init_failed" },
+          },
+        ],
+        [
+          "a-m6-blocked",
+          {
+            startedBy: parent,
+            driver: { state: "live", run },
+            status: "blocked",
+            questions: [
+              {
+                id: "q-m6",
+                kind: "ask",
+                parts: [
+                  {
+                    question: "Approve managed step?",
+                    options: [{ label: "Yes" }, { label: "No" }],
+                  },
+                ],
+                since: this.host.now(),
+              },
+            ],
+          },
+        ],
+      ];
+      for (const [term, change] of all) {
+        this.ready.add(term);
+        this.host.add({
+          ...this.agent("host", term, "claude"),
+          sessionId: term,
+          ...change,
+        });
+      }
+      return;
+    }
     // The host's agents in the order they were started: at work, and ended in each way.
     if (name === "host-mixed") {
       this.boxes.push({ ...hostBox });

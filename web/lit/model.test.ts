@@ -10,11 +10,17 @@ import { BoxAsks, notReady } from "./box-asks.ts";
 import {
   backgroundLine,
   boxOffer,
+  failureSeen,
+  inClosedFold,
+  inManagedFold,
+  inStoppedFold,
   listOrder,
   rowSays,
+  showsManaged,
   showsStopped,
   shownStatus,
   stopWarning,
+  toggleManaged,
   toggleStopped,
 } from "./boxes.ts";
 import { HubStore, mergeEvents, transcriptRange } from "./model.ts";
@@ -719,6 +725,102 @@ test("a box with nothing but ended agents shows them, and goes on showing them",
   assert.ok(!shows());
   model.agents = ended;
   assert.ok(shows());
+});
+
+test("managed agents fold separately from stopped agents, stay closed by default, and obey precedence and order", async (t) => {
+  const { model } = await setup(t);
+  const agent = (
+    term: string,
+    state: "live" | "stopped" | "failed",
+    more: Partial<Agent> = {},
+  ): Agent => ({
+    ...idleAgent,
+    m: "box:b-1",
+    term,
+    box: { box: "b-1", agent: term },
+    driver: { state, run: `j-${term}` },
+    ...more,
+  });
+  model.boxes = [{ box: "b-1", label: "one", harnesses: [], phase: "running" }];
+
+  // Managed fold stays closed by default even when every agent in the box is managed.
+  model.agents = [
+    agent("a-m1", "live", { startedBy: "a-parent" }),
+    agent("a-m2", "live", { startedBy: "a-parent", status: "working" }),
+  ];
+  assert.equal(showsManaged(model, "b-1"), false);
+  assert.equal(model.folded["managed:b-1"], undefined);
+  toggleManaged(model, "b-1");
+  assert.equal(showsManaged(model, "b-1"), true);
+  assert.equal(model.folded["managed:b-1"], true);
+  toggleManaged(model, "b-1");
+  assert.equal(showsManaged(model, "b-1"), false);
+  assert.equal(model.folded["managed:b-1"], undefined);
+
+  // Full mix across all three ranks:
+  // rank 0: user live (a-5), managed unseen start failure (a-4), managed lostOutcome (a-3)
+  // rank 1: managed live (a-6 blocked, a-2 idle)
+  // rank 2: stopped managed (a-7 -> Stopped only, never Managed) & stopped user (a-1)
+  const a1 = agent("a-1", "stopped");
+  const a2 = agent("a-2", "live", { startedBy: "a-5" });
+  const a3 = agent("a-3", "stopped", { startedBy: "a-5", outcome: "unknown" });
+  const a4 = agent("a-4", "failed", { startedBy: "a-5" });
+  const a5 = agent("a-5", "live");
+  const a6 = agent("a-6", "live", { startedBy: "a-5", status: "blocked" });
+  const a7 = agent("a-7", "stopped", { startedBy: "a-5" });
+  model.agents = [a1, a2, a3, a4, a5, a6, a7];
+
+  // Stopped precedence: a-7 is in Stopped only, not Managed.
+  assert.equal(inStoppedFold(model, a7), true);
+  assert.equal(inManagedFold(model, a7), false);
+  // Unseen start failure (a-4) and lostOutcome (a-3) stay outside both folds.
+  assert.equal(inManagedFold(model, a4), false);
+  assert.equal(inStoppedFold(model, a4), false);
+  assert.equal(inManagedFold(model, a3), false);
+  assert.equal(inStoppedFold(model, a3), false);
+  // Blocked managed agent (a-6) stays in Managed when not open.
+  assert.equal(inManagedFold(model, a6), true);
+  // 3-rank ordering: rank 0 (a-5, a-4, a-3), rank 1 (a-6, a-2), rank 2 (a-7, a-1).
+  const order = () => listOrder(model).map((a) => a.term);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-3", "a-6", "a-2", "a-7", "a-1"]);
+
+  // inClosedFold skips both closed Managed and closed Stopped rows.
+  assert.equal(inClosedFold(model, a5), false);
+  assert.equal(inClosedFold(model, a4), false);
+  assert.equal(inClosedFold(model, a3), false);
+  assert.equal(inClosedFold(model, a6), true);
+  assert.equal(inClosedFold(model, a2), true);
+  assert.equal(inClosedFold(model, a7), true);
+  assert.equal(inClosedFold(model, a1), true);
+
+  // Open managed agent stays outside closed Managed fold (moves to rank 0) and is not skipped.
+  model.route = "/a/box:b-1/a-2";
+  assert.equal(inManagedFold(model, a2), false);
+  assert.equal(inClosedFold(model, a2), false);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-3", "a-2", "a-6", "a-7", "a-1"]);
+
+  // Opened inside an open Managed fold: stays in Managed (rank 1) and none of Managed are skipped.
+  toggleManaged(model, "b-1");
+  assert.equal(inManagedFold(model, a2), true);
+  assert.equal(inClosedFold(model, a2), false);
+  assert.equal(inClosedFold(model, a6), false);
+  assert.equal(inClosedFold(model, a7), true);
+  assert.deepEqual(order(), ["a-5", "a-4", "a-3", "a-6", "a-2", "a-7", "a-1"]);
+
+  // If the open managed agent stops while Managed is open and Stopped is closed,
+  // it stays in Managed until the user leaves it, then joins Stopped.
+  const a2Stopped = agent("a-2", "stopped", { startedBy: "a-5" });
+  model.agents = [a1, a2Stopped, a3, a4, a5, a6, a7];
+  assert.equal(inStoppedFold(model, a2Stopped), false);
+  assert.equal(inManagedFold(model, a2Stopped), true);
+  model.route = "/a/box:b-1/a-5";
+  assert.equal(inStoppedFold(model, a2Stopped), true);
+  assert.equal(inManagedFold(model, a2Stopped), false);
+
+  // Once the unseen start failure (a-4) has been seen, it moves into Stopped (not Managed).
+  model.read = { ...model.read, [failureSeen(a4)]: 1 };
+  assert.equal(inStoppedFold(model, a4), true);
+  assert.equal(inManagedFold(model, a4), false);
 });
 
 test("Markdown keeps markup as prose and rejects executable or obfuscated URL schemes", () => {

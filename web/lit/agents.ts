@@ -30,10 +30,13 @@ import {
   boxWaits,
   boxWhy,
   canDelete,
+  inManagedFold,
   inStoppedFold,
   listOrder,
   shownStatus,
+  showsManaged,
   showsStopped,
+  toggleManaged,
   toggleStopped,
 } from "./boxes.ts";
 /** An unfinished turn in a box that is stopping, stopped or starting again. It doesn't wait for
@@ -312,6 +315,33 @@ export class HubAgents extends SignalWatcher(LitElement) {
     >`;
   }
 
+  /** A box's managed agents (started by another agent), under one line until it's asked for. */
+  private managedFold(box: string, managed: Agent[]) {
+    const m = this.model,
+      shown = showsManaged(m, box);
+    const working = shown
+      ? 0
+      : managed.filter((listed) => {
+          const a = asShown(m, listed);
+          return (
+            (!a.driver || a.driver.state === "live") &&
+            shownStatus(m, a) === "working"
+          );
+        }).length;
+    return html`<button
+        class="group-h managed-fold"
+        aria-expanded=${shown ? "true" : "false"}
+        @click=${() => toggleManaged(m, box)}
+      >
+        <span
+          >Managed<span class="count"
+            >${` · ${managed.length}${working ? ` · ${working} working` : ""}`}</span
+          ></span
+        ><span class="chev" aria-hidden="true"></span>
+      </button>
+      ${shown ? repeat(managed, agentKey, (a) => this.row(a)) : nothing}`;
+  }
+
   /** A box's stopped agents, under one line until it's asked for. */
   private stoppedFold(box: string, ended: Agent[]) {
     const m = this.model,
@@ -441,7 +471,10 @@ export class HubAgents extends SignalWatcher(LitElement) {
               if (result === "none") logins.push(harnessName(m, kind));
             const inBox = rows.filter((a) => a.box?.box === box.box);
             const ended = inBox.filter((a) => inStoppedFold(m, a));
-            const others = inBox.filter((a) => !ended.includes(a));
+            const managed = inBox.filter((a) => inManagedFold(m, a));
+            const others = inBox.filter(
+              (a) => !ended.includes(a) && !managed.includes(a),
+            );
             const off = !!m.boxSupport?.off;
             const asked = m.boxAsks.pending(box);
             const deleting = asked === "delete";
@@ -604,6 +637,7 @@ export class HubAgents extends SignalWatcher(LitElement) {
                       : nothing
                 }
                 ${repeat(others, agentKey, (a) => this.row(a))}
+                ${managed.length ? this.managedFold(box.box, managed) : nothing}
                 ${ended.length ? this.stoppedFold(box.box, ended) : nothing}
                 ${
                   !deleting && !inBox.length && this.knownIdle(box)

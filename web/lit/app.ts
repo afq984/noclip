@@ -117,9 +117,10 @@ import {
   conversationBoxNote,
   placeName,
   thisComputer,
+  inClosedFold,
+  inManagedFold,
   inStoppedFold,
   listOrder,
-  showsStopped,
   shownStatus,
 } from "./boxes.ts";
 import { boxPreview } from "../shared/preview.ts";
@@ -411,11 +412,7 @@ export class HubApp extends SignalWatcher(LitElement) {
         const candidate =
           agents[(start + step * offset + agents.length) % agents.length];
         // A row in a closed fold isn't walked to.
-        const unseen =
-          candidate?.box &&
-          inStoppedFold(this.hub, candidate) &&
-          !showsStopped(this.hub, candidate.box.box);
-        if (candidate && !unseen) {
+        if (candidate && !inClosedFold(this.hub, candidate)) {
           a = candidate;
           break;
         }
@@ -565,26 +562,45 @@ export class HubApp extends SignalWatcher(LitElement) {
     </section>`;
   }
   private shownRoute = "";
-  /** In the preview, returning to the list by app or browser Back focuses the visible row the
-   * entry just left was opened from. With no origin it follows the selection's rule: the Needs
-   * you row while it shows, else the group row; then the group's heading. */
+  /** Returning to the list by app or browser Back focuses the visible row the entry just left
+   * was opened from (in preview), or the closed fold heading when the row folded back in. With
+   * no origin it follows the selection's rule: the Needs you row while it shows, else the group
+   * row, its fold heading, then the group's heading. */
   private async returnFocus() {
     const from = this.shownRoute,
       route = this.hub.route;
     this.shownRoute = route;
-    if (!boxPreview || route !== "/" || !from.startsWith("/a/")) return;
-    const id = from.slice(3),
-      list = this.querySelector("hub-agents");
+    if (route !== "/" || !from.startsWith("/a/")) return;
+    const id = from.slice(3);
+    const agent = this.hub.agents.find((x) => `${x.m}/${x.term}` === id);
+    const foldedBack = inClosedFold(this.hub, agent);
+    if (!boxPreview && !foldedBack) return;
+    const list = this.querySelector("hub-agents");
     await list?.updateComplete;
     const row = (where: string) =>
-      list?.querySelector<HTMLElement>(`${where} [data-agent="${id}"]`);
+      list?.querySelector<HTMLElement>(
+        `${where} [data-agent="${CSS.escape(id)}"]`,
+      );
     const group = row(".machine-groups"),
       need = row("[data-testid=needs-you]");
+    const section =
+      group?.closest("section") ??
+      (agent?.box
+        ? list?.querySelector<HTMLElement>(
+            `.machine-groups [data-box="${CSS.escape(agent.box.box)}"]`,
+          )
+        : null);
+    const fold =
+      agent && inManagedFold(this.hub, agent)
+        ? section?.querySelector<HTMLElement>(".managed-fold")
+        : agent && inStoppedFold(this.hub, agent)
+          ? section?.querySelector<HTMLElement>(".stopped-fold")
+          : null;
     const origin = this.hub.returnOrigin;
     const fromGroup = origin?.id === id && !origin.needs;
     const target = [
-      ...(fromGroup ? [group, need] : [need, group]),
-      group?.closest("section")?.querySelector<HTMLElement>("h2 button"),
+      ...(fromGroup ? [group, fold, need] : [need, group, fold]),
+      section?.querySelector<HTMLElement>("h2 button"),
     ].find((el) => el?.checkVisibility());
     target?.focus();
   }

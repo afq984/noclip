@@ -758,8 +758,9 @@ hub-agents .pane-header .reload {
   color: var(--attention-text);
   font-weight: var(--weight-medium);
 }
-/* The line a box's stopped agents fold into: it lines up with the rows' names, and is as quiet
-   as they are not. */
+/* The line a box's managed or stopped agents fold into: it lines up with the rows' names, and
+   is as quiet as they are not. */
+.box-group .managed-fold,
 .box-group .stopped-fold {
   width: 100%;
   margin-top: 0;

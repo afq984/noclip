@@ -198,6 +198,39 @@ export function inStoppedFold(model: HubStore, a: Agent) {
   const open = model.agent?.m === a.m && model.agent.term === a.term;
   return !open || showsStopped(model, a.box.box);
 }
+/** Whether a box's "Managed · 20" fold is open: closed by default unless the user opened it. */
+export function showsManaged(model: HubStore, box: string) {
+  return model.folded[`managed:${box}`] === true;
+}
+/** Opens or closes a box's Managed fold. */
+export function toggleManaged(model: HubStore, box: string) {
+  model.setFold(`managed:${box}`, showsManaged(model, box) ? undefined : true);
+}
+/**
+ * Whether an agent's row goes in a box's Managed fold: started by another agent, not already in
+ * Stopped, and not needing attention outside it (an unseen start failure or a lost turn outcome).
+ * The open agent stays outside while the fold is closed: a tap inside an open fold moves no row.
+ */
+export function inManagedFold(model: HubStore, a: Agent) {
+  if (
+    !a.box ||
+    !a.startedBy ||
+    inStoppedFold(model, a) ||
+    lostOutcome(a) ||
+    (a.driver?.state === "failed" && !model.read[failureSeen(a)])
+  )
+    return false;
+  const open = model.agent?.m === a.m && model.agent.term === a.term;
+  return !open || showsManaged(model, a.box.box);
+}
+/** Whether an agent's row sits inside a closed box fold (Stopped or Managed). */
+export function inClosedFold(model: HubStore, a: Agent | undefined) {
+  if (!a?.box) return false;
+  return (
+    (inStoppedFold(model, a) && !showsStopped(model, a.box.box)) ||
+    (inManagedFold(model, a) && !showsManaged(model, a.box.box))
+  );
+}
 /** When a box's agent was started, or last resumed where the hub says: else when it was
  * created, which its ID begins with, in ms (api.md §2.9, "agent.start"). "Continue here" makes
  * a new agent. */
@@ -205,12 +238,14 @@ const begun = (a: Agent) =>
   a.driver?.startedAt ??
   parseInt(/^a-([0-9a-f]{12})-/.exec(a.term)?.[1] ?? "0", 16);
 /** Agents as the list shows them: box by box. A box's rows go newest
- * first, by when each was started or resumed, and after them its stopped ones, in the same
- * order. No row moves as work begins or ends, whatever order the hub sent them in. */
+ * first, by when each was started or resumed, then its managed ones, and after them its stopped
+ * ones, each in the same order. No row moves as work begins or ends, whatever order the hub sent
+ * them in. */
 export function listOrder(model: HubStore) {
   const boxes = model.boxes.map((box) => box.box);
   const place = (a: Agent) => (a.box ? boxes.indexOf(a.box.box) : boxes.length);
-  const fold = (a: Agent) => (inStoppedFold(model, a) ? 1 : 0);
+  const fold = (a: Agent) =>
+    inStoppedFold(model, a) ? 2 : inManagedFold(model, a) ? 1 : 0;
   return model.listed.sort(
     (a, b) =>
       place(a) - place(b) ||
