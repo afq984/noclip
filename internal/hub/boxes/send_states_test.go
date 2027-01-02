@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // What the app is told follows the records, and each change has a new version.
@@ -38,7 +38,7 @@ func TestSendStates(t *testing.T) {
 		var line string
 		check(t, f.db.DB.QueryRow(`SELECT coalesce(r.line_id,'') FROM box_sends m LEFT JOIN box_requests r USING(box,hub_id)
 			WHERE m.device_id='device' AND m.rid=?`, testRID(n)).Scan(&line))
-		if uid := claude.UID(line) + ":0"; line == "" && s.PromptUID != "" || line != "" && s.PromptUID != uid {
+		if uid := adapter.UID(line) + ":0"; line == "" && s.PromptUID != "" || line != "" && s.PromptUID != uid {
 			t.Fatalf("message %d of line %q has the uid %q", n, line, s.PromptUID)
 		}
 	}

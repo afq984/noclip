@@ -15,13 +15,14 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
 // AgentModels is what an agent's harness offers, and what the agent uses.
 type AgentModels struct {
-	Models []claude.Model
+	Models []adapter.Model
 	Value  string // the entry that stands for the agent's model, the chosen one if several do, or ""
 	Name   string // that model's own name, never "Default"
 	Effort string // "" for a model without levels
@@ -31,7 +32,7 @@ type AgentModels struct {
 }
 
 // Choices is a harness's list as the app gets it.
-func Choices(list []claude.Model) []hub.ModelChoice {
+func Choices(list []adapter.Model) []hub.ModelChoice {
 	var out []hub.ModelChoice
 	for _, m := range list {
 		out = append(out, hub.ModelChoice{Value: m.Value, Name: m.Name, Description: m.Description, Efforts: m.Efforts, DefaultEffort: m.Usual})
@@ -52,7 +53,7 @@ const ofRun = ` WHERE box=?1 AND agent=(SELECT agent FROM box_starts WHERE box=?
 // saveModels saves what an agent's harness answered to the request id, of a kind.
 func saveModels(ctx context.Context, c *sql.Conn, k child, kind string, id int64, payload []byte) error {
 	var said struct {
-		Models  []claude.Model
+		Models  []adapter.Model
 		Model   string
 		Applied *claude.Applied
 	}
@@ -298,7 +299,7 @@ func awaited(ctx context.Context, there func() (bool, error)) error {
 // chosen, and returns once that is saved. An agent that doesn't read its input
 // could hold up the write for good.
 func (r *router) ask(k child, q request, to string) (input, error) {
-	line, err := claudeLine(claude.ModelLine(claude.LineID(k.Box, q.Source, q.Key), q.Kind, to))
+	line, err := claudeLine(claude.ModelLine(adapter.LineID(k.Box, q.Source, q.Key), q.Kind, to))
 	if err != nil {
 		return input{}, err
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 )
 
@@ -33,7 +32,7 @@ func agyCodec() codec {
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
 		refuse: func(id string, p permission) (inputLine, error) { return agyLine(agy.RefuseLine(id, p.request)) },
 		interrupt: func(w input, session, _ string) (inputLine, error) {
-			return agyLine(agy.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), session))
+			return agyLine(agy.InterruptLine(adapter.LineID(w.Box, w.Source, w.Key), session))
 		},
 		setModel: func(id, session string, use modelUse) (inputLine, error) {
 			return agyLine(agy.ModelLine(id, session, use.Model, use.Effort))
@@ -156,7 +155,7 @@ func (r *router) agyStep(ctx context.Context, k child, kind string) (input, erro
 	w := input{child: k, request: request{Source: "hub", Key: startSteps[kind].key + k.Job, Kind: kind}}
 	return r.startStep(ctx, w, func(ctx context.Context, db records) (input, bool, error) {
 		return db.saveLine(ctx, k, w.request, nil, func() (inputLine, error) {
-			id := claude.LineID(k.Box, w.Source, w.Key)
+			id := adapter.LineID(k.Box, w.Source, w.Key)
 			if kind == "handshake" {
 				return agyLine(agy.InitializeLine(id))
 			}
@@ -219,7 +218,7 @@ func matchAgy(ctx context.Context, c *sql.Conn, k child, e event) (string, error
 	if err := json.Unmarshal(e.Payload, &reply); err != nil {
 		return "", err
 	}
-	if source != "hub" || kind != "model" && key != kind+":"+k.Job || e.Correlation != claude.LineID(k.Box, source, key) {
+	if source != "hub" || kind != "model" && key != kind+":"+k.Job || e.Correlation != adapter.LineID(k.Box, source, key) {
 		return "unmatched_reply", nil
 	}
 	switch kind {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -40,12 +41,12 @@ func scanRegistry(ctx context.Context, r *router) (holderReport, error) {
 }
 
 // readTranscript reads n bytes at off of a session's file, in a helper's run.
-func readTranscript(ctx context.Context, r *router, session string, off, n int64) (claude.Range, error) {
+func readTranscript(ctx context.Context, r *router, session string, off, n int64) (adapter.Range, error) {
 	out, err := r.runHelper(ctx, "transcript", int(n)+claude.RangeFrame, func(home string) (client.Command, error) {
 		return claude.RangeCommand(home, session, off, n)
 	})
 	if err != nil {
-		return claude.Range{}, err
+		return adapter.Range{}, err
 	}
 	return claude.ParseRange(out, off, n)
 }

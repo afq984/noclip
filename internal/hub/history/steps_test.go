@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/agy/agytest"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -143,7 +143,7 @@ func TestSteps(t *testing.T) {
 	if e, err := s.Entry(t.Context(), older[0].ID); err != nil || saidIn([]conv.Entry{e}) != "> Question 0" || len(marked) != 2 {
 		t.Errorf("one entry, marked %d (%v)", len(marked), err)
 	}
-	if _, err := s.Entry(t.Context(), 7); !errors.Is(err, claude.ErrReplaced) {
+	if _, err := s.Entry(t.Context(), 7); !errors.Is(err, adapter.ErrReplaced) {
 		t.Error("one that isn't there:", err)
 	}
 

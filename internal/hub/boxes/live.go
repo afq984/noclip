@@ -35,16 +35,16 @@ type AgentRun struct{ Box, Agent, Run string }
 // between isn't told, so read records and conversations again then. Ended follows release even if a fault
 // prevented the hub from reading the last of the output.
 type AgentEvents struct {
-	Live    func(AgentRun, claude.Live) // one new frame, the receiver's to keep
-	Ended   func(AgentRun)              // its process is gone, and no more frames will come
-	Changed func(AgentRun)              // read its record again; seldom more than once a pass
+	Live    func(AgentRun, adapter.Live) // one new frame, the receiver's to keep
+	Ended   func(AgentRun)               // its process is gone, and no more frames will come
+	Changed func(AgentRun)               // read its record again; seldom more than once a pass
 	// Elsewhere says that another program has the session of a host's agent, or
 	// had it and the agent gets no message yet, or with nil that neither is so.
 	// Changed comes after it, and also when only the records have something new.
 	Elsewhere func(AgentRun, *hub.BoxElsewhere)
 	// Activity is what a new frame says the agent is doing, when it says it, or
 	// what it had written as its turn ended.
-	Activity func(AgentRun, claude.Activity)
+	Activity func(AgentRun, adapter.Activity)
 	// Recalled is told what an agent that the hub found as it is did last, from
 	// the end of its session's file. Once for each, at most, and for agents of
 	// different boxes at once.
@@ -230,14 +230,14 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 	ended := func(k child, end int64) {
 		for _, at := range slices.Sorted(maps.Keys(said[k])) {
 			if line := transcript.FirstLine(said[k][at].Text); at < end && tell != nil && line != "" {
-				tell(by[k].AgentRun, claude.Activity{Reply: line})
-				tell(by[k].AgentRun, claude.Activity{Done: true})
+				tell(by[k].AgentRun, adapter.Activity{Reply: line})
+				tell(by[k].AgentRun, adapter.Activity{Done: true})
 			}
 		}
 		maps.DeleteFunc(said[k], func(at int64, _ adapter.Said) bool { return at < end })
 	}
 	loop := ctx // commit's own ends with the reading
-	commit := func(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
+	commit := func(ctx context.Context, k child, in adapter.Input, d adapter.Output, faults ...streamRange) error {
 		busy = 1
 		by[k].changed = by[k].changed || d.Recounted || len(d.Observations)+len(d.Faults)+len(faults) > 0
 		for _, o := range d.Observations {
@@ -253,10 +253,10 @@ func (x *liveLoop) read(ctx context.Context, pass *outputPass) (busy int32, err 
 		}
 		return err
 	}
-	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l claude.Live) {
+	*pass, err = x.readBox(ctx, kids, *pass, commit, func(k child, l adapter.Live) {
 		x.m.convs.live(by[k].AgentRun, l) // before Changed
 		if ended(k, l.End); tell != nil {
-			if a := codecs[by[k].harness].doing(l, by[k].folder); a != (claude.Activity{}) {
+			if a := codecs[by[k].harness].doing(l, by[k].folder); a != (adapter.Activity{}) {
 				tell(by[k].AgentRun, a)
 			}
 		}

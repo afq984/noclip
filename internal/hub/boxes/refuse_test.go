@@ -19,7 +19,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // ask is a line of a script: the CLI's request to use a tool, with the fields
@@ -32,7 +32,7 @@ func ask(id, tool, more string) string {
 // hears keeps the next line the agent is sent.
 const hears = `read -r line || exit 7; printf '%s\n' "$line" >>"$dir/in"; `
 
-func requestID(n int) string { return claude.LineID("test", "request", fmt.Sprint(n)) }
+func requestID(n int) string { return adapter.LineID("test", "request", fmt.Sprint(n)) }
 
 // sent is what an agent was sent after its Initialize, one answer to a line.
 func sent(t *testing.T, dir string) []string {

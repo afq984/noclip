@@ -18,7 +18,7 @@ import (
 	"log"
 	"strings"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -167,7 +167,7 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 		return err
 	}
 	text := n.text()
-	if w.inputLine, err = heldLine(harness, claude.LineID(w.Box, w.Source, w.Key), text); err != nil {
+	if w.inputLine, err = heldLine(harness, adapter.LineID(w.Box, w.Source, w.Key), text); err != nil {
 		return err
 	}
 	w.LineBytes, w.digest = len(w.Body), promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})
@@ -315,7 +315,7 @@ func runEnded(ctx context.Context, c *sql.Conn, k startKey) error {
 		Scan(&told, &ready, &resumed, &harness, &state, &working); err != nil || told {
 		return err
 	}
-	var last struct{ Background claude.Background }
+	var last struct{ Background struct{ Agents int } }
 	json.Unmarshal(state, &last) // a damaged state counts nothing
 	switch {
 	case !ready:

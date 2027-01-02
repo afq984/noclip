@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -24,7 +24,7 @@ const deliveryCut = "NOCLIP_TEST_DELIVERY"
 // takes is a Claude Code that writes down each line it's sent, says that it's
 // queued and started, and works on it for a moment.
 func takes(box, name string) string {
-	return `sid=` + claude.LineID(box, "session", name) + `
+	return `sid=` + adapter.LineID(box, "session", name) + `
 	life() { printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"%s"}\n' "$id" "$1" "$sid"; }
 	while read -r line; do
 		printf '%s\n' "$line" >>"$dir/in"
@@ -365,7 +365,7 @@ func TestDeliveryBacklog(t *testing.T) {
 				i=0; while [ $i -lt 60 ]; do i=$((i+1)); printf '{"type":"assistant","n":"%s"}\n' "$long"; done
 				uuid=${line##*\"uuid\":\"}; uuid=${uuid%%\"*}
 				for state in queued started; do
-					printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"` + claude.LineID(id, "session", "a") + `"}\n' "$uuid" $state
+					printf '{"type":"command_lifecycle","command_uuid":"%s","state":"%s","session_id":"` + adapter.LineID(id, "session", "a") + `"}\n' "$uuid" $state
 				done
 				echo '{"type":"result","subtype":"success","is_error":false}'; : >"$dir/said"; `
 			script = `long=$(head -c 50000 /dev/zero | tr '\0' x); ` + script

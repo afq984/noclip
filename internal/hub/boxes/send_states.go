@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -314,7 +314,7 @@ func readSends(ctx context.Context, db *store.Store, query string, args ...any) 
 }
 
 // promptUID is the uid of the event that shows a message with this line ID.
-func promptUID(line string) string { return claude.UID(line) + ":0" }
+func promptUID(line string) string { return adapter.UID(line) + ":0" }
 
 // sendState judges a message by its request's state (empty if it was refused at
 // once), its input's outcome and what the harness said.

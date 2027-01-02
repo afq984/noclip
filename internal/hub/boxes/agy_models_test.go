@@ -11,8 +11,8 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // What the answer that opens a session has beside the session, as Antigravity sends it.
@@ -265,7 +265,7 @@ func TestAgyWaitingPick(t *testing.T) {
 	tells := func(now pick, send bool) input {
 		t.Helper()
 		q := ofHub("model")
-		line, err := agyLine(agy.ModelLine(claude.LineID(p.k.Box, q.Source, q.Key), now.session, now.use.Model, now.use.Effort))
+		line, err := agyLine(agy.ModelLine(adapter.LineID(p.k.Box, q.Source, q.Key), now.session, now.use.Model, now.use.Effort))
 		check(t, err)
 		told, sends, err := p.saveTold(t.Context(), input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), digest: make([]byte, 32)}, w, now)
 		if err != nil || sends != send {

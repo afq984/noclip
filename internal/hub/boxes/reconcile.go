@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // settleTimeout ends a call that can't settle before the whole attempt runs out,
@@ -190,7 +190,7 @@ func (r *router) reconcile(ctx context.Context, b box) (outputPass, error) {
 			continue
 		}
 		if done == nil || len(w.agents) != 0 {
-			pass, err = r.readBox(ctx, w.agents, pass, nil, func(child, claude.Live) {})
+			pass, err = r.readBox(ctx, w.agents, pass, nil, func(child, adapter.Live) {})
 			if err != nil {
 				return outputPass{}, cmp.Or(context.Cause(ctx), err)
 			}

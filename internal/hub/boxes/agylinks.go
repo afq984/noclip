@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // agyAbove is the last step in the file of an agent whose message w may be written next, as no turn
@@ -45,7 +45,7 @@ const linkAgain = time.Second
 
 // agyBegan keeps what live, some frames within an open turn, says of the turn's message: a step or
 // call to find its row by, as long as that isn't found, or that the question it answers took it.
-func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []claude.Live) error {
+func agyBegan(ctx context.Context, c *sql.Conn, k child, turn string, live []adapter.Live) error {
 	var above int64
 	err := c.QueryRowContext(ctx, `SELECT coalesce(a.above,-1) FROM box_requests r JOIN agy_prompts a USING(box,hub_id)
 		WHERE r.box=? AND r.job=? AND r.line_id=? AND a.line IS NULL`, k.Box, k.Job, turn).Scan(&above)

@@ -15,7 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/coder/websocket"
@@ -599,7 +599,7 @@ func TestAgentModelsAnswers(t *testing.T) {
 		}
 		return string(out)
 	}
-	list := []claude.Model{{Value: "big", Resolved: "big-1", Name: "Big 1.0", Description: "For work", Efforts: []string{"low"}}, {Value: "small", Name: "Small"}}
+	list := []adapter.Model{{Value: "big", Resolved: "big-1", Name: "Big 1.0", Description: "For work", Efforts: []string{"low"}}, {Value: "small", Name: "Small"}}
 	const models = `"models":[{"description":"For work","efforts":["low"],"name":"Big 1.0","value":"big"},{"name":"Small","value":"small"}],"t":"ok"`
 	for _, c := range []struct {
 		box  string
@@ -657,9 +657,9 @@ func TestAskModels(t *testing.T) {
 func TestAgentCommandsAnswers(t *testing.T) {
 	f := newAPI(t)
 	f.s.State.Box(hub.Box{Box: "b-1", Phase: "running", Harnesses: []string{"claude"}})
-	var got []claude.SlashCommand
+	var got []adapter.SlashCommand
 	var failed error
-	f.s.Boxes = &Boxes{Commands: func(_ context.Context, box, agent string) ([]claude.SlashCommand, error) {
+	f.s.Boxes = &Boxes{Commands: func(_ context.Context, box, agent string) ([]adapter.SlashCommand, error) {
 		if box != "b-1" || agent != "a-1" {
 			t.Error("asked for", box, agent)
 		}
@@ -668,14 +668,14 @@ func TestAgentCommandsAnswers(t *testing.T) {
 	c, _ := connectWelcome(t, f)
 	for i, a := range []struct {
 		box  string
-		got  []claude.SlashCommand
+		got  []adapter.SlashCommand
 		err  error
 		want string
 	}{
 		{"b-9", nil, nil, `{"code":"not_found","t":"err"}`},
 		{"b-1", nil, boxes.ErrNoAgent, `{"code":"not_found","t":"err"}`},
-		{"b-1", []claude.SlashCommand{}, nil, `{"commands":[],"t":"ok"}`},
-		{"b-1", []claude.SlashCommand{{Name: "ship", Hint: "[where]", Description: "Ship it", Aliases: []string{"go"}, Own: true}, {Name: "clear"}}, nil,
+		{"b-1", []adapter.SlashCommand{}, nil, `{"commands":[],"t":"ok"}`},
+		{"b-1", []adapter.SlashCommand{{Name: "ship", Hint: "[where]", Description: "Ship it", Aliases: []string{"go"}, Own: true}, {Name: "clear"}}, nil,
 			`{"commands":[{"aliases":["go"],"description":"Ship it","hint":"[where]","name":"ship","own":true},{"name":"clear"}],"t":"ok"}`},
 	} {
 		got, failed = a.got, a.err

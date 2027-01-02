@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // What an agent tells only adds to a harness's list, and nothing once the harness's server told it.
@@ -19,7 +19,7 @@ func TestOfferedModels(t *testing.T) {
 		t.Helper()
 		check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return addOffered(t.Context(), c, k, []byte(payload)) }))
 	}
-	asked := func(server bool, models ...claude.Model) {
+	asked := func(server bool, models ...adapter.Model) {
 		t.Helper()
 		check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error { return saveOffered(t.Context(), c, "claude", models, server) }))
 	}
@@ -40,7 +40,7 @@ func TestOfferedModels(t *testing.T) {
 	told(`{"models":[]}`)
 	told(`{"models":{}}`)
 	is("told by agents", "big:Big 1 old:Old")
-	big, small, late := claude.Model{Value: "big", Name: "Big 2"}, claude.Model{Value: "small", Name: "Small"}, claude.Model{Value: "late", Name: "Late"}
+	big, small, late := adapter.Model{Value: "big", Name: "Big 2"}, adapter.Model{Value: "small", Name: "Small"}, adapter.Model{Value: "late", Name: "Late"}
 	asked(false, small, big)
 	is("a built-in answer", "small:Small big:Big 2 old:Old")
 	told(`{"models":[{"value":"added","name":"Added"}]}`)
@@ -58,9 +58,9 @@ func TestOfferedModels(t *testing.T) {
 }
 
 func TestJoinedModels(t *testing.T) {
-	many := func(from int) (all []claude.Model) {
+	many := func(from int) (all []adapter.Model) {
 		for i := range 200 {
-			all = append(all, claude.Model{Value: fmt.Sprint("m", from+i), Name: strings.Repeat("x", 64)})
+			all = append(all, adapter.Model{Value: fmt.Sprint("m", from+i), Name: strings.Repeat("x", 64)})
 		}
 		return all
 	}

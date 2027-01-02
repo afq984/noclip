@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
@@ -45,7 +45,7 @@ func saveCommands(ctx context.Context, c *sql.Conn, k child, payload []byte) err
 // An agent that began under a hub from before agent_commands has no row until its
 // list changes. Its answer to Initialize was saved with the names alone. Once no
 // such agent runs any more, this can go, with SlashCommand's UnmarshalJSON.
-func (m *Manager) AgentCommands(ctx context.Context, box, agent string) (list []claude.SlashCommand, err error) {
+func (m *Manager) AgentCommands(ctx context.Context, box, agent string) (list []adapter.SlashCommand, err error) {
 	var harness, said string
 	err = m.store.DB.QueryRowContext(ctx, `SELECT d.harness,coalesce(x.list,c.list,
 		(SELECT CAST(e.payload AS TEXT)->'commands' FROM box_requests r
@@ -73,12 +73,12 @@ const maxList = 64 << 10
 // so while the user types, and the hub refuses the others when they come. Should what the agent has
 // now be too much by itself, none of those stay, and skills lose their descriptions, and then go, each
 // from the end.
-func cutList(list []claude.SlashCommand) []claude.SlashCommand {
-	size := func(c claude.SlashCommand) int {
+func cutList(list []adapter.SlashCommand) []adapter.SlashCommand {
+	size := func(c adapter.SlashCommand) int {
 		b, _ := json.Marshal(c)
 		return len(b) + len(",")
 	}
-	skill := func(c claude.SlashCommand) bool { return !c.Gone && (c.Own || c.Files) }
+	skill := func(c adapter.SlashCommand) bool { return !c.Gone && (c.Own || c.Files) }
 	room := maxList - len("[")
 	for _, c := range list {
 		if !c.Gone {
@@ -99,7 +99,7 @@ func cutList(list []claude.SlashCommand) []claude.SlashCommand {
 			list = slices.Delete(list, i, i+1)
 		}
 	}
-	return slices.DeleteFunc(list, func(c claude.SlashCommand) bool {
+	return slices.DeleteFunc(list, func(c adapter.SlashCommand) bool {
 		if !c.Gone {
 			return false
 		}

@@ -22,7 +22,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/uploads"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -96,7 +96,7 @@ func (r *reader) Entry(_ context.Context, id int64) (conv.Entry, error) {
 			return e, nil
 		}
 	}
-	return conv.Entry{}, cmp.Or(r.fail, claude.ErrReplaced)
+	return conv.Entry{}, cmp.Or(r.fail, adapter.ErrReplaced)
 }
 func (r *reader) Close() {
 	time.Sleep(20 * time.Millisecond) // a reader takes a moment to be free
@@ -429,7 +429,7 @@ func TestBoxConversationBack(t *testing.T) {
 	}
 	refused("r1", "box_failed", "unread", errors.New("broken"))
 	refused("r2", "box_unavailable", "recovering", boxes.ErrAway)
-	refused("r3", "not_found", "", claude.ErrReplaced)
+	refused("r3", "not_found", "", adapter.ErrReplaced)
 	var got []string
 	pages := 0
 	for ; !page.FromStart; pages++ {

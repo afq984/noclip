@@ -13,6 +13,7 @@ import (
 	"errors"
 
 	"github.com/afq984/noclip/internal/agentwire"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/store"
 )
@@ -67,7 +68,7 @@ func (r records) replyTo(ctx context.Context, s boxSend, limit int) (a reply, er
 		a.refused = sendError("bad_request")
 	default:
 		q := s.request()
-		a.line, err = claudeLine(asked.AnswerLine(claude.LineID(s.Box, q.Source, q.Key), a.question, with))
+		a.line, err = claudeLine(asked.AnswerLine(adapter.LineID(s.Box, q.Source, q.Key), a.question, with))
 	}
 	return a, err
 }

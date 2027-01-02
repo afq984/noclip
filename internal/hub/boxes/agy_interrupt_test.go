@@ -10,8 +10,8 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // agyInterruptPeer is an interruptPeer whose agent is Antigravity's, with a turn open and a message
@@ -67,7 +67,7 @@ func TestAgyInterrupt(t *testing.T) {
 	p.unread.Store(&unread)
 	got := p.press(t, p.turn)
 	q := <-p.writes
-	line, err := agy.InterruptLine(claude.LineID(p.prompt.Box, "device", "send/"+testRID(p.n)), thread1)
+	line, err := agy.InterruptLine(adapter.LineID(p.prompt.Box, "device", "send/"+testRID(p.n)), thread1)
 	check(t, err)
 	if q.ID != p.prompt.InputID+1 || string(q.Data) != string(line.Bytes) {
 		t.Fatalf("got %d: %s", q.ID, q.Data)

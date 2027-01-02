@@ -43,7 +43,7 @@ go_library(
         "//internal/hub/auth",
         "//internal/hub/blob",
         "//internal/hub/boxes",
-        "//internal/hub/boxes/claude",
+        "//internal/hub/boxes/adapter",
         "//internal/hub/boxes/folder",
         "//internal/hub/history",
         "//internal/hub/notify",

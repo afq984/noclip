@@ -8,11 +8,10 @@ import (
 	"encoding/json"
 
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 type decodedBatch struct {
-	in      claude.Input
+	in      adapter.Input
 	runtime string
 	end     int64 // first frame the decoder refuses, or zero
 	code    string
@@ -22,12 +21,12 @@ type decodedBatch struct {
 	moved   string     // the session that the run goes on in, from the batch's last frame
 	named   string     // the session of a run that had none yet
 	said    map[int64]adapter.Said
-	live    []claude.Live
+	live    []adapter.Live
 }
 
 // Preserve the decoder's fields. Only a known control outcome can
 // establish readiness or fail initialization.
-func (l localRecords) commitOutput(ctx context.Context, k child, in claude.Input, d claude.Output, faults ...streamRange) error {
+func (l localRecords) commitOutput(ctx context.Context, k child, in adapter.Input, d adapter.Output, faults ...streamRange) error {
 	if k.Box != l.id || d.Stdout < 0 || d.Stdout > int64(len(in.Stdout)) || d.Stderr != int64(len(in.Stderr)) {
 		return errStale
 	}

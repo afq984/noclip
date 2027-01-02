@@ -545,3 +545,14 @@ func (r records) admit(ctx context.Context, s boxSend, router *router, limits se
 	}
 	return out, nil
 }
+
+var modelMessage = regexp.MustCompile(`^/model\s+(\S+)\s*$`)
+
+// namedModel is the model that a message chooses, if it takes effect, or "". Claude
+// Code only tells the ID of the model in use, and "opusplan" is two.
+func namedModel(text string) string {
+	if m := modelMessage.FindStringSubmatch(text); m != nil && claude.Word(m[1]) {
+		return m[1]
+	}
+	return ""
+}

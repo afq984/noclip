@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -285,7 +285,7 @@ func TestViewsCodexBegins(t *testing.T) {
 		settle()
 		is(viewRecord{session: thread1, exited: exited})
 		live := func(typ, params string) viewEvent {
-			return viewEvent{kind: evLive, run: a.Run, live: claude.Live{Type: typ, Frame: []byte(`{"method":"` + typ + `","params":` + params + `}`)}}
+			return viewEvent{kind: evLive, run: a.Run, live: adapter.Live{Type: typ, Frame: []byte(`{"method":"` + typ + `","params":` + params + `}`)}}
 		}
 		v := w.m.convs.views[k]
 		v.mu.Lock()

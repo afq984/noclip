@@ -7,13 +7,13 @@ import (
 	"math"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // Observe may end the batch at an earlier offending frame. It saves
 // both prefixes, state and faults together. Reload before publishing
 // live frames or releasing either prefix.
-type commitOutput func(context.Context, child, claude.Input, claude.Output, ...streamRange) error
+type commitOutput func(context.Context, child, adapter.Input, adapter.Output, ...streamRange) error
 
 type streamProgress struct {
 	first   int64 // oldest byte still in the box after a gap
@@ -59,8 +59,8 @@ func (r *router) readTurn(ctx context.Context, process int) (func(), error) {
 	}
 }
 
-func (l localRecords) outputStart(ctx context.Context, k child) (claude.Input, error) {
-	var in claude.Input
+func (l localRecords) outputStart(ctx context.Context, k child) (adapter.Input, error) {
+	var in adapter.Input
 	c := &in.Checkpoint
 	err := l.db.DB.QueryRowContext(ctx, `SELECT s.harness,coalesce(s.session,''),p.stdout_consumed,p.stderr_consumed,
 		coalesce(p.adapter_version,0),p.adapter_state FROM box_starts s
@@ -118,13 +118,13 @@ type outputReader struct {
 	k           child
 	goodThrough int64 // absolute end of publishable stdout
 	scratch     []byte
-	in          claude.Input
+	in          adapter.Input
 	commit      commitOutput
-	publish     func(claude.Live)
+	publish     func(adapter.Live)
 }
 
 // readOutput drains both pipes, including after exit and during recovery.
-func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commit commitOutput, publish func(claude.Live)) (readProgress, error) {
+func (r *router) readOutput(ctx context.Context, k child, unchanged int64, commit commitOutput, publish func(adapter.Live)) (readProgress, error) {
 	ctx, done, err := r.begin(ctx, false)
 	if err != nil {
 		return readProgress{}, err
@@ -176,7 +176,7 @@ func (x *outputReader) feed(out client.Output) []byte {
 		line = append(line, out.Data...)
 	}
 	x.in.Stdout = nil
-	if out.EOF || len(line) >= claude.MaxLine || bytes.IndexByte(out.Data, '\n') >= 0 {
+	if out.EOF || len(line) >= adapter.MaxLine || bytes.IndexByte(out.Data, '\n') >= 0 {
 		x.in.Stdout, line = line, nil
 	}
 	return line
@@ -243,7 +243,7 @@ func (x *outputReader) drain(ctx context.Context, r *router, unchanged int64) er
 			return nil
 		}
 		// Extend a busy visit only to let one split line finish.
-		if round >= 8 && (!x.Partial || len(out.Data) == 0 || round >= claude.MaxLine/(64<<10)+1) {
+		if round >= 8 && (!x.Partial || len(out.Data) == 0 || round >= adapter.MaxLine/(64<<10)+1) {
 			x.More = true
 			return nil
 		}
@@ -295,7 +295,7 @@ func (x *outputReader) consume(ctx context.Context, l localRecords, faults []str
 				x.publish(item)
 			}
 		}
-		in.Checkpoint = claude.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
+		in.Checkpoint = adapter.Checkpoint{Stdout: p.Stdout, Stderr: p.Stderr, Version: p.Version, State: p.State}
 		if d.Moved != "" || in.Session == "" { // unless another agent has that session
 			if err := l.db.DB.QueryRowContext(ctx, "SELECT coalesce(session,'') FROM box_starts WHERE box=? AND job=?", x.k.Box, x.k.Job).Scan(&in.Session); err != nil {
 				return err

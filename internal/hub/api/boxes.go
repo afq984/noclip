@@ -19,7 +19,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/blob"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/state"
 	"github.com/afq984/noclip/internal/transcript"
@@ -59,7 +59,7 @@ type Boxes struct {
 	// AskModels runs models.ask; without it the hub doesn't ask.
 	AskModels func(harness string) error
 	// Commands runs agent.commands.
-	Commands func(ctx context.Context, box, agent string) ([]claude.SlashCommand, error)
+	Commands func(ctx context.Context, box, agent string) ([]adapter.SlashCommand, error)
 	// Configure runs agent.configure, and returns what the agent uses then.
 	Configure func(context.Context, boxes.AgentChoice) (boxes.AgentModels, error)
 	// Rename runs agent.rename for the user.

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -30,12 +30,12 @@ type agyView struct {
 	known   func(context.Context, *agy.Reader) error // tells it what the hub's records say, or is nil
 
 	mu     sync.Mutex
-	frames []claude.Live // that reader hasn't had
-	queued int           // their bytes
-	ended  bool          // the process is gone
-	told   bool          // and reader knows
-	held   int           // what reader holds of live messages
-	next   time.Time     // when it wants to read again
+	frames []adapter.Live // that reader hasn't had
+	queued int            // their bytes
+	ended  bool           // the process is gone
+	told   bool           // and reader knows
+	held   int            // what reader holds of live messages
+	next   time.Time      // when it wants to read again
 
 	gen       string
 	fromStart bool // the first of items that isn't Apart is the conversation's first
@@ -58,7 +58,7 @@ func newAgyView(at ops.Place, session, run string) *agyView {
 }
 
 // Live never says that it added a message: the step has the text, and is read at once.
-func (v *agyView) Live(run any, l claude.Live) bool {
+func (v *agyView) Live(run any, l adapter.Live) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if run == v.run { // what another run said is in the file

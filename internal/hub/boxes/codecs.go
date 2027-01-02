@@ -24,7 +24,7 @@ type codec struct {
 	payload  int                       // the version of an observation's payload
 	turnEnd  string                    // what is in each frame that ends a turn, maybe a subagent's, and in no other; "": only decode tells
 	// began is told all that comes within a turn, or is nil.
-	began func(ctx context.Context, c *sql.Conn, k child, turn string, live []claude.Live) error
+	began func(ctx context.Context, c *sql.Conn, k child, turn string, live []adapter.Live) error
 	// Whether the user and other agents can start, resume and write to its agents. Those of
 	// another are left by a later version of the hub, and only read, listed and ended.
 	offered       bool
@@ -39,7 +39,7 @@ type codec struct {
 	commands      func() []codex.SlashCommand                                    // what an agent takes that has listed none; nil: nothing
 	view          *viewHooks
 	// doing is what a frame says that the agent does, for its line in the list.
-	doing func(l claude.Live, folder string) claude.Activity
+	doing func(l adapter.Live, folder string) adapter.Activity
 	// recent is the end of a session's file, or nil for Claude Code's (remembered.last).
 	recent    func(ctx context.Context, place ops.Place, session string) ([]conv.Entry, error)
 	launch    func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
@@ -49,7 +49,7 @@ type codec struct {
 	turnsDown func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
 	interrupt func(input, string, string) (inputLine, error)
 	inner     func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
-	stop      func(input, claude.Checkpoint, string, string) (inputLine, bool, error)
+	stop      func(input, adapter.Checkpoint, string, string) (inputLine, bool, error)
 	refuse    func(string, permission) (inputLine, error)
 	// setModel has a session use a model from its next turn on, on its own and only as long as its
 	// process runs (tellModel). nil: a prompt can name one, or the harness can't change it so.
@@ -122,7 +122,7 @@ func init() {
 				return g.mayDispatch(ctx, c, *w, turn)
 			},
 			interrupt: func(w input, _, _ string) (inputLine, error) { return interruptLine(w.child, w.request, false) },
-			stop: func(w input, p claude.Checkpoint, session, turn string) (inputLine, bool, error) {
+			stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {
 				cancel, ok := claude.StopFlags(p, session, turn)
 				if !ok {
 					return inputLine{}, false, nil
@@ -153,7 +153,7 @@ func init() {
 				return reason, err
 			},
 			interrupt: codexInterrupt, inner: codex.OpenTurn, commands: codex.Commands,
-			stop: func(w input, p claude.Checkpoint, session, turn string) (inputLine, bool, error) {
+			stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {
 				names, told := codex.OpenTurn(p.State, turn)
 				line, err := codexInterrupt(w, session, names)
 				return line, err == nil && told, nil // without a turn that can be named, just close the input

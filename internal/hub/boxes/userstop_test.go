@@ -10,7 +10,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // driverOf is an agent as the app reads it.
@@ -62,7 +62,7 @@ func TestAgentStoppedByUser(t *testing.T) {
 		"itself":   {"wait go; exit 0", false, false},
 		"crashes":  {"wait go; exit 1", false, false},
 		"segfault": {idles + crash, true, false}, // as the Stop came
-		"turn":     {"sid=" + claude.LineID(id, "session", "turn") + works + "; exit 1", true, true},
+		"turn":     {"sid=" + adapter.LineID(id, "session", "turn") + works + "; exit 1", true, true},
 	}
 	dirs := map[string]string{}
 	for name, a := range agents {

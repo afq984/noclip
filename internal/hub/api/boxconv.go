@@ -15,7 +15,7 @@ import (
 
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
 
@@ -380,7 +380,7 @@ func (v *boxView) envelope(t string) int {
 
 // answer serves conv.before and conv.fetch, for the page the app has.
 func (v *boxView) answer(ctx context.Context, a boxAsk) {
-	err := claude.ErrReplaced
+	err := adapter.ErrReplaced
 	switch {
 	case !v.paged:
 	case a.t == "conv.before":
@@ -390,7 +390,7 @@ func (v *boxView) answer(ctx context.Context, a boxAsk) {
 	}
 	switch {
 	case err == nil:
-	case errors.Is(err, claude.ErrReplaced) || errors.Is(err, context.Canceled): // canceled as the conversation was closed
+	case errors.Is(err, adapter.ErrReplaced) || errors.Is(err, context.Canceled): // canceled as the conversation was closed
 		v.x.fail(a.id, "not_found")
 	case errors.Is(err, boxes.ErrAway):
 		v.x.reply(a.id, v.refusal(conv.Away), 2)
@@ -406,7 +406,7 @@ func (v *boxView) before(ctx context.Context, a boxAsk) error {
 	start, entries := get[string](a.req, "before"), []conv.Entry(nil)
 	first, err := v.pages.From(start)
 	if err != nil {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	fromStart, envelope, began := false, convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.page"), time.Now()
 	for !fromStart && !v.pages.Full(entries, envelope) && (len(entries) == 0 || time.Since(began) < boxFill) {
@@ -422,7 +422,7 @@ func (v *boxView) before(ctx context.Context, a boxAsk) error {
 	}
 	reply, err := v.pages.Earlier(start, entries, fromStart, v.liveness(), envelope)
 	if err != nil {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	v.x.out.push(boxPage{T: "conv.page", Re: a.id, M: v.m, Key: v.pages.Key, Reply: reply}, 2)
 	return nil
@@ -432,7 +432,7 @@ func (v *boxView) fetch(ctx context.Context, a boxAsk) error {
 	handle := get[string](a.req, "handle")
 	id, err := v.pages.Handle(handle)
 	if err != nil {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	e, err := v.r.Entry(ctx, id)
 	if err != nil {
@@ -446,13 +446,13 @@ func (v *boxView) fetch(ctx context.Context, a boxAsk) error {
 	text, err := v.pages.Text(handle, e, get[int](a.req, "offset"), limit,
 		convEnvelopeBytes(a.id, v.m, v.pages.Key, "conv.text"))
 	if err != nil {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	// FetchReply encodes itself, so the address can't be embedded around it.
 	var out map[string]json.RawMessage
 	b, err := json.Marshal(text)
 	if err != nil || json.Unmarshal(b, &out) != nil {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	out["t"], _ = json.Marshal("conv.text")
 	out["m"], _ = json.Marshal(v.m)

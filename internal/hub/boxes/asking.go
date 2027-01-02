@@ -54,7 +54,7 @@ type question struct {
 }
 
 // askID is the ID of a line that asks.
-func askID(n int) string { return claude.LineID("", "models", fmt.Sprint(n)) }
+func askID(n int) string { return adapter.LineID("", "models", fmt.Sprint(n)) }
 
 var questions = map[string]question{
 	"claude": {
@@ -166,7 +166,7 @@ func (m *Manager) askNow(q question, home, harness string) (server bool, err err
 func askHomes(runtime string) string { return filepath.Join(runtime, "noclip", "models") }
 
 // ask runs the harness in a home of its own, and says whether its server told the list.
-func (m *Manager) ask(ctx context.Context, q question, user, harness string) (list []claude.Model, server bool, err error) {
+func (m *Manager) ask(ctx context.Context, q question, user, harness string) (list []adapter.Model, server bool, err error) {
 	login, err := creds.Read(user, creds.Harness(harness))
 	if err != nil { // without one, some tell the models they're built with
 		log.Printf("%s is asked for its models without its login: %v", harness, err)
@@ -258,7 +258,7 @@ func (m *Manager) ask(ctx context.Context, q question, user, harness string) (li
 
 // toldModels reads up to the models in what a harness answers, and gives up after so many answers
 // without one. in is what was read before, and then also what came now.
-func toldModels(out io.Reader, in *adapter.Input, answers int) ([]claude.Model, error) {
+func toldModels(out io.Reader, in *adapter.Input, answers int) ([]adapter.Model, error) {
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := out.Read(buf)
@@ -270,7 +270,7 @@ func toldModels(out io.Reader, in *adapter.Input, answers int) ([]claude.Model, 
 		in.Stdout = in.Stdout[d.Stdout:]
 		in.Checkpoint = adapter.Checkpoint{Stdout: in.Checkpoint.Stdout + d.Stdout, Version: d.Version, State: d.State}
 		for _, o := range d.Observations {
-			var said struct{ Models []claude.Model }
+			var said struct{ Models []adapter.Model }
 			json.Unmarshal(o.Payload, &said) // what is damaged is as if it weren't said
 			if len(said.Models) > 0 {
 				return said.Models, nil

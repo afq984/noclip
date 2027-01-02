@@ -20,7 +20,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -882,7 +882,7 @@ func TestNoticesKilledHub(t *testing.T) {
 	f := liveFleet(t, 2)
 	id := f.ids[1]
 	boss := f.agent(t, id, "boss", takes(id, "boss"))
-	child := f.agent(t, id, "child", `sid=`+claude.LineID(id, "session", "child")+`
+	child := f.agent(t, id, "child", `sid=`+adapter.LineID(id, "session", "child")+`
 	wait begin; n=0
 	until [ -e "$dir/enough" ]; do needed || exit 9; n=$((n+1))
 		printf '{"type":"system","subtype":"init","session_id":"%s"}\n{"type":"result","subtype":"success","is_error":false,"result":"turn %s."}\n' "$sid" $n

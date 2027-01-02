@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
 	"github.com/afq984/noclip/internal/transcript/jsonl"
@@ -172,7 +172,7 @@ func (s *Steps) Entry(ctx context.Context, id int64) (conv.Entry, error) {
 // readError has the error of a page that was replaced as the other readers have it.
 func readError(err error) error {
 	if errors.Is(err, agy.ErrReplaced) || errors.Is(err, agy.ErrInput) {
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	}
 	return err
 }

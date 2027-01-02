@@ -16,7 +16,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // modelUse is a model and an effort, which is empty where the harness named none.
@@ -237,7 +237,7 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		use.Effort = cmp.Or(use.Effort, m.Usual)
 	}
 	q := ofHub("model")
-	line, err := codecs[p.harness].setModel(claude.LineID(w.Box, q.Source, q.Key), p.session, use)
+	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
 	if err != nil {
 		return false, err
 	}
@@ -284,7 +284,7 @@ const pickedSince = `SELECT count(*)>0 FROM box_events e INDEXED BY box_event_ma
 // goesWith is the effort that another model gets where only that is picked: the one that the user
 // picked last, if it has that, or its own default. One without a default goes on with the effort in
 // use. "" says that the user has to pick one.
-func goesWith(m claude.Model, level, inUse string) string {
+func goesWith(m adapter.Model, level, inUse string) string {
 	switch {
 	case slices.Contains(m.Efforts, level):
 		return level
@@ -296,10 +296,10 @@ func goesWith(m claude.Model, level, inUse string) string {
 	return ""
 }
 
-func listedModel(list []claude.Model, value string) (claude.Model, bool) {
-	i := slices.IndexFunc(list, func(m claude.Model) bool { return m.Value == value })
+func listedModel(list []adapter.Model, value string) (adapter.Model, bool) {
+	i := slices.IndexFunc(list, func(m adapter.Model) bool { return m.Value == value })
 	if i < 0 {
-		return claude.Model{}, false
+		return adapter.Model{}, false
 	}
 	return list[i], true
 }

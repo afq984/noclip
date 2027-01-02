@@ -16,8 +16,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // interruptWait is how long an Interrupt waits for another write, and for the hub
@@ -177,13 +177,13 @@ func (r *router) unread(ctx context.Context, k child, enough time.Time) (ended, 
 
 // endsTurn decodes the whole frames of in, keeps what is left, and says whether one of them ended
 // a turn. It says so in doubt too. The end of a turn is one frame, so the checkpoint can stay.
-func endsTurn(in *claude.Input) bool {
+func endsTurn(in *adapter.Input) bool {
 	d, err := codecs[in.Harness].decode(*in)
 	if err != nil || len(d.Faults) > 0 {
 		return true
 	}
 	in.Stdout = in.Stdout[d.Stdout:]
-	return slices.ContainsFunc(d.Observations, func(o claude.Observation) bool { return o.Kind == "result" || o.Kind == "fault" })
+	return slices.ContainsFunc(d.Observations, func(o adapter.Observation) bool { return o.Kind == "result" || o.Kind == "fault" })
 }
 
 // turnOver looks once more, right before the write, whether the turn of a saved

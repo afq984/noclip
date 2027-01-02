@@ -9,10 +9,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // AgentChoice is what the app asks: have the run it saw of an agent use a model,
@@ -71,7 +70,7 @@ func (m *Manager) ConfigureAgent(ctx context.Context, q AgentChoice) (AgentModel
 // offers says whether the harness listed a model, if one is named, and an effort
 // for it, or for the model in use. Claude Code itself takes any word.
 func (a AgentModels) offers(model, effort string) bool {
-	i := slices.IndexFunc(a.Models, func(m claude.Model) bool { return m.Value == cmp.Or(model, a.Value) })
+	i := slices.IndexFunc(a.Models, func(m adapter.Model) bool { return m.Value == cmp.Or(model, a.Value) })
 	return i >= 0 && (effort == "" || slices.Contains(a.Models[i].Efforts, effort))
 }
 
@@ -109,15 +108,4 @@ func chosen(ctx context.Context, db rowReader, box, agent, kind string) (value s
 		return "", nil
 	}
 	return value, err
-}
-
-var modelMessage = regexp.MustCompile(`^/model\s+(\S+)\s*$`)
-
-// namedModel is the model that a message chooses, if it takes effect, or "". Claude
-// Code only tells the ID of the model in use, and "opusplan" is two.
-func namedModel(text string) string {
-	if m := modelMessage.FindStringSubmatch(text); m != nil && claude.Word(m[1]) {
-		return m[1]
-	}
-	return ""
 }

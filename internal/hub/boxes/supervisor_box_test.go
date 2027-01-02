@@ -21,7 +21,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/afq984/noclip/internal/testbin"
 )
@@ -134,12 +134,12 @@ func (f *fleet) onAgents() {
 				tell(a)
 			}
 		},
-		Live: func(a AgentRun, l claude.Live) {
+		Live: func(a AgentRun, l adapter.Live) {
 			if tell := f.events.Load().Live; tell != nil {
 				tell(a, l)
 			}
 		},
-		Activity: func(a AgentRun, now claude.Activity) {
+		Activity: func(a AgentRun, now adapter.Activity) {
 			if tell := f.events.Load().Activity; tell != nil {
 				tell(a, now)
 			}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/blob"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/msgwire"
 	"github.com/afq984/noclip/internal/transcript"
 )
@@ -55,7 +55,7 @@ func (f *fixture) sessions(t *testing.T, box, job string) string {
 // A run goes on in the session that Claude Code names after a /clear. That is saved
 // with the frame that says so, or not at all, wherever the hub ends in between.
 func TestMoveSaved(t *testing.T) {
-	next := claude.LineID("box", "session", "next")
+	next := adapter.LineID("box", "session", "next")
 	frames := []string{startedFrame, clearFrame, sessionFrame(next)}
 	for before := range len(frames) + 1 { // saved by an earlier hub
 		p := newOutputPeer(t)
@@ -117,7 +117,7 @@ func TestMoveTime(t *testing.T) {
 		since := time.Now().UnixMilli()
 		p.feed(t, startedFrame+strings.Replace(clearFrame, `"}`, `"`+said+`}`, 1))
 		p.restart(t)
-		p.feed(t, sessionFrame(claude.LineID("box", "session", "next")))
+		p.feed(t, sessionFrame(adapter.LineID("box", "session", "next")))
 		var at int64
 		check(t, p.db.DB.QueryRow("SELECT at FROM agent_moves").Scan(&at))
 		if want != 0 && at != want || want == 0 && (at < since || at > time.Now().UnixMilli()) {
@@ -544,7 +544,7 @@ func TestClearIntoTakenSession(t *testing.T) {
 func clearIntoTaken(t *testing.T, ended bool) {
 	f := liveFleet(t, 1)
 	id := f.ids[0]
-	taken := claude.LineID(id, "session", "b")
+	taken := adapter.LineID(id, "session", "b")
 	moves := fmt.Sprintf("say 1; wait go; printf '%%s\\n' '%s' '%s' '%s'; say 2; ", strings.TrimSpace(clearFrame), strings.TrimSpace(sessionFrame(taken)), strings.TrimSpace(clearDoneFrame))
 	a, b := f.agent(t, id, "a", moves+idles+"exit 0"), f.agent(t, id, "b", "say 1; wait go; say 2; "+idles+"exit 0")
 	f.ready(t, id, "a")

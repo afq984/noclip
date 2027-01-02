@@ -39,7 +39,7 @@ type remembered struct {
 // Recalled takes what a session's file says of an agent's run: what it did last,
 // when, and when it asked each of its open questions, by their IDs. Times are in
 // ms, and what the file doesn't tell is left out.
-type Recalled func(a AgentRun, what claude.Activity, at int64, asked map[string]int64)
+type Recalled func(a AgentRun, what adapter.Activity, at int64, asked map[string]int64)
 
 // recall tells what each agent that the records have now did last, and returns
 // when all have been read. Each box's agents are read one at a time, apart from
@@ -75,7 +75,7 @@ func (m *Manager) recallBox(left []remembered, tell Recalled) {
 		case err == nil:
 			tell(a.AgentRun, what, pastMilli(at), asked)
 			left = left[1:]
-		case errors.Is(err, claude.ErrNoFile):
+		case errors.Is(err, adapter.ErrNoFile):
 			left = left[1:]
 		case errors.Is(err, ErrAway) || a.Box != launch.HostID && !m.open(a.Box):
 			wait = recallEvery // not the agent's fault
@@ -119,7 +119,7 @@ func (m *Manager) toRecall(ctx context.Context) (out []remembered, err error) {
 
 // lastOf reads the end of a's session. It waits for its turn among the reads of
 // open conversations, and gives it up when it is slow, as they do.
-func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activity, at time.Time, calls map[string]time.Time, err error) {
+func (m *Manager) lastOf(ctx context.Context, a remembered) (what adapter.Activity, at time.Time, calls map[string]time.Time, err error) {
 	var r *router
 	if a.Box != launch.HostID {
 		m.mu.Lock()
@@ -150,7 +150,7 @@ func (m *Manager) lastOf(ctx context.Context, a remembered) (what claude.Activit
 }
 
 // last reads the file at place, in r if the agent is a box's.
-func (a remembered) last(ctx context.Context, r *router, place ops.Place) (claude.Activity, time.Time, map[string]time.Time, error) {
+func (a remembered) last(ctx context.Context, r *router, place ops.Place) (adapter.Activity, time.Time, map[string]time.Time, error) {
 	if recent := codecs[a.harness].recent; recent != nil {
 		entries, err := recent(ctx, place, a.session)
 		var events []transcript.Event
@@ -160,7 +160,7 @@ func (a remembered) last(ctx context.Context, r *router, place ops.Place) (claud
 		what, at, calls := adapter.Last(events, a.folder)
 		return what, at, calls, viewError(err)
 	}
-	return claude.Last(ctx, a.folder, func(off, n int64) (claude.Range, error) {
+	return claude.Last(ctx, a.folder, func(off, n int64) (adapter.Range, error) {
 		if r == nil {
 			return fileRange(a.home, a.session, off, n)
 		}
@@ -168,7 +168,7 @@ func (a remembered) last(ctx context.Context, r *router, place ops.Place) (claud
 			return claude.RangeCommand(home, a.session, off, n)
 		})
 		if err != nil {
-			return claude.Range{}, err
+			return adapter.Range{}, err
 		}
 		return claude.ParseRange(out, off, n)
 	})
@@ -178,25 +178,25 @@ func (a remembered) last(ctx context.Context, r *router, place ops.Place) (claud
 func pastMilli(at time.Time) int64 { return max(0, min(at.UnixMilli(), time.Now().UnixMilli())) }
 
 // fileRange is RangeCommand for a session of this computer's.
-func fileRange(home, session string, off, n int64) (claude.Range, error) {
+func fileRange(home, session string, off, n int64) (adapter.Range, error) {
 	path, err := rows.Find(home, session)
 	if errors.Is(err, os.ErrNotExist) {
-		return claude.Range{}, nil
+		return adapter.Range{}, nil
 	} else if err != nil {
-		return claude.Range{}, err
+		return adapter.Range{}, err
 	}
 	f, err := jsonl.OpenRegular(path)
 	if err != nil {
-		return claude.Range{}, err
+		return adapter.Range{}, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return claude.Range{}, err
+		return adapter.Range{}, err
 	}
 	data := make([]byte, max(0, min(n, info.Size()-off)))
 	if _, err := f.ReadAt(data, off); err != nil && err != io.EOF {
-		return claude.Range{}, err
+		return adapter.Range{}, err
 	}
-	return claude.Range{ID: path, Size: info.Size(), Data: data}, nil
+	return adapter.Range{ID: path, Size: info.Size(), Data: data}, nil
 }

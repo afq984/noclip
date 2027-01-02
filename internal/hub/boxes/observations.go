@@ -17,7 +17,6 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 // Version zero means no state. A version without bytes or bytes without
@@ -86,7 +85,7 @@ const canCutOff = `EXISTS (SELECT 1 FROM box_processes WHERE box=?1 AND instance
 // A decoder's "malformed" includes fields it doesn't understand. Only
 // reject the line itself here, independently of the harness schema.
 // Failed startup requirements are separate.
-func cutoffNote(f streamRange, in claude.Input) string {
+func cutoffNote(f streamRange, in adapter.Input) string {
 	switch f.Code {
 	case "no_resume", "no_append", "malformed", "oversized":
 	default:
@@ -113,7 +112,7 @@ func cutoffNote(f streamRange, in claude.Input) string {
 // logged only where it reads as something printed instead, as why a process
 // failed, which is nowhere else. Something printed without a line end runs into
 // the frame after it, so only what stands before a { or [ of its own is logged.
-func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in claude.Input) {
+func logFault(ctx context.Context, c *sql.Conn, k child, fault streamRange, in adapter.Input) {
 	var known bool
 	if err := c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_stream_ranges
 		WHERE box=? AND instance=? AND process=? AND stream=? AND kind='fault')`,

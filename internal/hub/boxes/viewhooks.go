@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
@@ -17,7 +18,7 @@ import (
 type viewHooks struct {
 	newView             func(c *convs, k viewKey, user, session, run string) view
 	find                func(home, session string) (string, error)
-	frame               func(claude.Live) frameAction
+	frame               func(adapter.Live) frameAction
 	bind, nameSubagents bool
 	// fileFirst says that the file has a text as soon as it comes live, and can change without
 	// a frame or a new size. So the view is of one run, and is read often: as its NextRead says,
@@ -40,7 +41,7 @@ var unbound = viewHooks{
 	newView:       func(*convs, viewKey, string, string, string) view { return claude.NewView() },
 	find:          rows.Find,
 	nameSubagents: true,
-	frame: func(l claude.Live) frameAction {
+	frame: func(l adapter.Live) frameAction {
 		return frameAction{
 			added:  l.Type == "user" || l.Type == "assistant",
 			prompt: l.Type == "user" && !bytes.Contains(l.Frame, []byte(`"type":"tool_result"`)),
@@ -60,7 +61,7 @@ var threadView = viewHooks{
 	},
 	find: threads.FindSession,
 	bind: true,
-	frame: func(l claude.Live) frameAction {
+	frame: func(l adapter.Live) frameAction {
 		return frameAction{
 			added: l.Type == "item/completed",
 			read:  l.Type == "item/started" || l.Type == "item/completed",
@@ -82,7 +83,7 @@ var stepView = viewHooks{
 	},
 	bind:      true,
 	fileFirst: true,
-	frame: func(l claude.Live) frameAction {
+	frame: func(l adapter.Live) frameAction {
 		switch l.Type {
 		case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
 			return frameAction{read: true}

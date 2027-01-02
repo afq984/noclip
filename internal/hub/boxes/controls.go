@@ -8,14 +8,8 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
-
-func interruptLine(k child, q request, cancel bool) (inputLine, error) {
-	l, err := claudeLine(claude.InterruptLine(claude.LineID(k.Box, q.Source, q.Key), cancel))
-	l.CancelQueued = cancel
-	return l, err
-}
 
 type stopPlan struct {
 	runtime      string
@@ -33,7 +27,7 @@ const agentInput = ` FROM box_processes p JOIN box_starts s USING(box,instance,p
 // A free slot alone doesn't rule out a pending input left by a crash.
 func (s *stopPlan) choose(ctx context.Context, c *sql.Conn, w *input) error {
 	var ready bool
-	var p claude.Checkpoint
+	var p adapter.Checkpoint
 	var harness, session, turn string
 	err := c.QueryRowContext(ctx, `SELECT p.input_state='open' AND p.startup='ready' AND p.last_input_id<?7 AND `+noFault+`
 		AND NOT EXISTS (SELECT 1 FROM box_inputs WHERE box=?1 AND instance=?2 AND process=?3 AND outcome='pending'),

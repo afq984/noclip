@@ -11,7 +11,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 )
 
@@ -604,7 +604,7 @@ func TestCodexLongList(t *testing.T) {
 		t.Errorf("the first that has gone is %+v", c)
 	}
 	const unsaid = "gone-4999"
-	if slices.ContainsFunc(list, func(c claude.SlashCommand) bool { return c.Name == unsaid }) {
+	if slices.ContainsFunc(list, func(c adapter.SlashCommand) bool { return c.Name == unsaid }) {
 		t.Fatal("the app gets all")
 	}
 	p.holdFor(t, p.k, "x", "/"+unsaid+" now")
@@ -620,16 +620,16 @@ func TestCodexLongList(t *testing.T) {
 
 // What the agent has now can be too much by itself.
 func TestCutList(t *testing.T) {
-	size := func(list []claude.SlashCommand) int {
+	size := func(list []adapter.SlashCommand) int {
 		b, err := json.Marshal(list)
 		check(t, err)
 		return len(b)
 	}
-	of := func(n, name int) (list []claude.SlashCommand) {
+	of := func(n, name int) (list []adapter.SlashCommand) {
 		for i := range n {
-			list = append(list, claude.SlashCommand{Name: fmt.Sprintf("%0*d", name, i), Description: strings.Repeat("d", 200), Own: true, Files: true})
+			list = append(list, adapter.SlashCommand{Name: fmt.Sprintf("%0*d", name, i), Description: strings.Repeat("d", 200), Own: true, Files: true})
 		}
-		return append(list, claude.SlashCommand{Name: "compact", Description: "D"}, claude.SlashCommand{Name: "went", Gone: true})
+		return append(list, adapter.SlashCommand{Name: "compact", Description: "D"}, adapter.SlashCommand{Name: "went", Gone: true})
 	}
 	// Each of these is one byte below, at and above the limit without what has gone.
 	for over := -1; over <= 1; over++ {

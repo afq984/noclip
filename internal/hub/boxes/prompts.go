@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
@@ -16,8 +17,14 @@ func initialization(k child) input {
 
 func (w input) saveInit(ctx context.Context, db records) (input, bool, error) {
 	return db.saveLine(ctx, w.child, w.request, nil, func() (inputLine, error) {
-		return claudeLine(claude.InitializeLine(claude.LineID(w.Box, w.Source, w.Key)))
+		return claudeLine(claude.InitializeLine(adapter.LineID(w.Box, w.Source, w.Key)))
 	})
+}
+
+func interruptLine(k child, q request, cancel bool) (inputLine, error) {
+	l, err := claudeLine(claude.InterruptLine(adapter.LineID(k.Box, q.Source, q.Key), cancel))
+	l.CancelQueued = cancel
+	return l, err
 }
 
 // whole covers a step of an agent's start from its save until it's written. No later attempt can
@@ -97,7 +104,7 @@ func (r *router) startStep(ctx context.Context, step input, save func(context.Co
 	return loadInput(ctx, r.local.db.DB, step.child, step.request)
 }
 
-func claudeLine(line claude.Line, err error) (inputLine, error) {
+func claudeLine(line adapter.Line, err error) (inputLine, error) {
 	return inputLine{LineID: line.ID, LineVersion: claude.LineVersion, Body: line.Bytes}, err
 }
 
@@ -128,7 +135,7 @@ func (r *router) holdPrompt(ctx context.Context, k child, q request, blocks []pr
 				return inputLine{}, errStale
 			}
 		}
-		return claudeLine(claude.PromptLine(claude.LineID(k.Box, q.Source, q.Key), parts))
+		return claudeLine(claude.PromptLine(adapter.LineID(k.Box, q.Source, q.Key), parts))
 	})
 	return s, err
 }

@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -294,7 +294,7 @@ func TestAgyEarlier(t *testing.T) {
 	if got, err := e.r.Entry(t.Context(), 5*4096); err != nil || got.Events[0].Text.Text != "n4" {
 		t.Error(got, err)
 	}
-	if _, _, err := (e.r.view).Older(t.Context(), "other", 4096, nil); !errors.Is(err, claude.ErrReplaced) {
+	if _, _, err := (e.r.view).Older(t.Context(), "other", 4096, nil); !errors.Is(err, adapter.ErrReplaced) {
 		t.Error("a page that was replaced:", err)
 	}
 }
@@ -422,7 +422,7 @@ func TestViewsAgy(t *testing.T) {
 	move(1500 * time.Millisecond)
 	now("an edit that nothing tells of", "text:six")
 	file.says(0, 3, "few")
-	w.m.convs.live(a, claude.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 0, "few"))})
+	w.m.convs.live(a, adapter.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 0, "few"))})
 	move(500 * time.Millisecond)
 	now("a frame", "text:few")
 
@@ -458,7 +458,7 @@ func TestViewsAgy(t *testing.T) {
 
 	// Resumed, and its first frame comes before the news of that.
 	is("r-2", false)
-	w.m.convs.live(AgentRun{"b", "x", "r-2"}, claude.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 0, "half"))})
+	w.m.convs.live(AgentRun{"b", "x", "r-2"}, adapter.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 0, "half"))})
 	move(2 * time.Second)
 	now("a new run", "text:half")
 }
@@ -474,7 +474,7 @@ func TestAgyViewWaits(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		l := claude.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 1, "text"))}
+		l := adapter.Live{Type: "agent_message_chunk", Frame: []byte(agyChunk(thread1, 1, "text"))}
 		v.Live("before", l)
 		v.Ended("before")
 		if v.Held() != 0 || !v.NextRead().IsZero() {
@@ -500,7 +500,7 @@ func TestAgyViewWaits(t *testing.T) {
 	}
 	v.reading.Unlock()
 	<-done
-	if _, _, err := v.Refresh(context.Background(), nil); !errors.Is(err, claude.ErrNoFile) {
+	if _, _, err := v.Refresh(context.Background(), nil); !errors.Is(err, adapter.ErrNoFile) {
 		t.Error("without a file:", err)
 	}
 	if u, _ := v.Since(0); u.State != conv.Empty || len(u.Gen) != 16 || !u.FromStart {

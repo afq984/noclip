@@ -11,14 +11,14 @@ import (
 	"log"
 	"slices"
 
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 const maxOffered = 24 << 10 // a list as it's saved: a box tells those of three harnesses, and Claude Code's twice
 
 // offered is a harness's list. A damaged one offers nothing, and the log says so: agents start
 // without one.
-func (r records) offered(ctx context.Context, harness string) ([]claude.Model, error) {
+func (r records) offered(ctx context.Context, harness string) ([]adapter.Model, error) {
 	list, _, err := readOffered(ctx, r.db.DB, harness)
 	return list, err
 }
@@ -26,7 +26,7 @@ func (r records) offered(ctx context.Context, harness string) ([]claude.Model, e
 // readOffered also says whether the harness's own server answered when it was last asked.
 func readOffered(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, harness string) (list []claude.Model, asked bool, err error) {
+}, harness string) (list []adapter.Model, asked bool, err error) {
 	var said string
 	err = db.QueryRowContext(ctx, "SELECT list,asked FROM harness_lists WHERE harness=?", harness).Scan(&said, &asked)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -55,7 +55,7 @@ func (r records) usualEffort(ctx context.Context, harness, model string) (string
 // into an older program, or into one without network, and nothing in it says so. So it takes no
 // model out and changes none, and it adds none once the harness's server has told them all.
 func addOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
-	var said struct{ Models []claude.Model }
+	var said struct{ Models []adapter.Model }
 	json.Unmarshal(payload, &said) // what is damaged is as if it weren't said
 	if len(said.Models) == 0 {
 		return nil
@@ -74,8 +74,8 @@ func addOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error
 // saveOffered saves what a harness told when it was asked for its models. Only its server's answer
 // takes one out. Without that it's the list built into the program, which has the newer words for
 // the models that it names.
-func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []claude.Model, server bool) error {
-	var had []claude.Model
+func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []adapter.Model, server bool) error {
+	var had []adapter.Model
 	if !server {
 		var err error
 		if had, _, err = readOffered(ctx, c, harness); err != nil {
@@ -86,7 +86,7 @@ func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []claude
 }
 
 // joined is the first list and after it what only the other one has, as far as there's room.
-func joined(first, other []claude.Model) (list []claude.Model) {
+func joined(first, other []adapter.Model) (list []adapter.Model) {
 	for _, m := range slices.Concat(first, other) {
 		if _, ok := listedModel(list, m.Value); ok {
 			continue
@@ -99,7 +99,7 @@ func joined(first, other []claude.Model) (list []claude.Model) {
 	return list
 }
 
-func writeOffered(ctx context.Context, c *sql.Conn, harness string, list []claude.Model, asked bool) error {
+func writeOffered(ctx context.Context, c *sql.Conn, harness string, list []adapter.Model, asked bool) error {
 	b, err := json.Marshal(list)
 	if err != nil {
 		return err

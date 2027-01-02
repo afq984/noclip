@@ -17,7 +17,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // A new hub reads what each agent did last from the end of its session's file:
@@ -25,7 +25,7 @@ import (
 func TestRecall(t *testing.T) {
 	f := newTalkers(t)
 	box := f.made
-	want := map[string]claude.Activity{}
+	want := map[string]adapter.Activity{}
 	when := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	for i, at := range []string{launch.HostID, box, launch.HostID} {
 		a := f.owner(t, at, fmt.Sprint("a", i))
@@ -48,14 +48,14 @@ func TestRecall(t *testing.T) {
 		file := filepath.Join(f.s.Home, ".claude/projects/-tmp", session+".jsonl")
 		check(t, os.MkdirAll(filepath.Dir(file), 0700))
 		check(t, os.WriteFile(file, []byte(strings.Join(rows, "\n")+"\n"), 0600))
-		want[a.Agent] = claude.Activity{Reply: said}
+		want[a.Agent] = adapter.Activity{Reply: said}
 		if i == 1 {
-			want[a.Agent] = claude.Activity{Reply: said, Step: "Edit docs/a.md"}
+			want[a.Agent] = adapter.Activity{Reply: said, Step: "Edit docs/a.md"}
 		}
 	}
-	got := map[string]claude.Activity{}
+	got := map[string]adapter.Activity{}
 	var mu sync.Mutex
-	f.m.recall(func(a AgentRun, what claude.Activity, at int64, _ map[string]int64) {
+	f.m.recall(func(a AgentRun, what adapter.Activity, at int64, _ map[string]int64) {
 		mu.Lock()
 		defer mu.Unlock()
 		if at != when.UnixMilli() {
@@ -149,7 +149,7 @@ func TestRecallHungBox(t *testing.T) {
 		}
 	}()
 	go func() {
-		f.m.recall(func(a AgentRun, _ claude.Activity, _ int64, _ map[string]int64) { told.Store(a.Box, true) })
+		f.m.recall(func(a AgentRun, _ adapter.Activity, _ int64, _ map[string]int64) { told.Store(a.Box, true) })
 		close(ended)
 	}()
 	var pid int
@@ -207,7 +207,7 @@ func TestRecallAsked(t *testing.T) {
 				`"content":[{"type":"tool_use","id":"toolu_1","name":"`+tool+`","input":{}}]}}`+"\n"), 0600))
 			var mu sync.Mutex
 			var got map[string]int64
-			f.m.recall(func(a AgentRun, _ claude.Activity, _ int64, asked map[string]int64) {
+			f.m.recall(func(a AgentRun, _ adapter.Activity, _ int64, asked map[string]int64) {
 				mu.Lock()
 				defer mu.Unlock()
 				if a.Agent == who.Agent {

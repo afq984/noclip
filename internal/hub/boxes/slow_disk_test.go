@@ -18,7 +18,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // On a slow disk everything waits for the database, longer than a box may take
@@ -196,7 +196,7 @@ func TestSlowDiskRead(t *testing.T) {
 	shortCalls(t, 3*time.Second)
 	p := newOutputPeer(t)
 	var once sync.Once
-	p.save = func(ctx context.Context, k child, in claude.Input, out claude.Output, faults ...streamRange) error {
+	p.save = func(ctx context.Context, k child, in adapter.Input, out adapter.Output, faults ...streamRange) error {
 		once.Do(func() { time.Sleep(callTimeout * 4 / 3) })
 		return p.commit(ctx, k, in, out, faults...)
 	}

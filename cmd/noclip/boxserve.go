@@ -15,7 +15,7 @@ import (
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/api"
 	"github.com/afq984/noclip/internal/hub/boxes"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/folder"
 	"github.com/afq984/noclip/internal/hub/history"
 	"github.com/afq984/noclip/internal/hub/state"
@@ -86,12 +86,12 @@ func (h *hubBoxes) on() (*boxes.Manager, error) {
 		events.Elsewhere = func(a boxes.AgentRun, now *hub.BoxElsewhere) { tell(a.Box, a.Agent, a.Run, now) }
 	}
 	if tell := h.doing; tell != nil {
-		events.Activity = func(a boxes.AgentRun, what claude.Activity) {
+		events.Activity = func(a boxes.AgentRun, what adapter.Activity) {
 			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, what.Done)
 		}
 	}
 	if tell := h.recalled; tell != nil {
-		events.Recalled = func(a boxes.AgentRun, what claude.Activity, at int64, asked map[string]int64) {
+		events.Recalled = func(a boxes.AgentRun, what adapter.Activity, at int64, asked map[string]int64) {
 			tell(a.Box, a.Agent, a.Run, what.Step, what.Reply, at, asked)
 		}
 	}
@@ -381,7 +381,7 @@ func (h *hubBoxes) askModels(harness string) error {
 }
 
 // commands runs the app's agent.commands. It turns nothing on, either.
-func (h *hubBoxes) commands(ctx context.Context, box, agent string) ([]claude.SlashCommand, error) {
+func (h *hubBoxes) commands(ctx context.Context, box, agent string) ([]adapter.SlashCommand, error) {
 	h.mu.Lock()
 	m := h.manager
 	h.mu.Unlock()

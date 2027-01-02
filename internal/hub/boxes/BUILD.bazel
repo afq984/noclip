@@ -299,6 +299,7 @@ go_test(
         "//internal/fileview",
         "//internal/hub",
         "//internal/hub/blob",
+        "//internal/hub/boxes/adapter",
         "//internal/hub/boxes/agy",
         "//internal/hub/boxes/claude",
         "//internal/hub/boxes/codex",

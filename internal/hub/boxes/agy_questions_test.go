@@ -10,7 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 const agyAsking = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + thread1 + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"which","name":"ask_question","status":"pending"}}}` + "\n"
@@ -20,7 +20,7 @@ func (p *codexPeer) holdFrom(t *testing.T, source, text string) (w input) {
 	t.Helper()
 	w = input{State: "held", child: p.k, request: request{Source: source, Key: text, Kind: "message"}, digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})}
 	var err error
-	w.inputLine, err = heldLine("agy", claude.LineID(p.k.Box, source, text), text)
+	w.inputLine, err = heldLine("agy", adapter.LineID(p.k.Box, source, text), text)
 	check(t, err)
 	w.LineBytes = len(w.Body)
 	check(t, p.db.Tx(t.Context(), func(c *sql.Conn) error { return insertRequest(t.Context(), c, &w) }))

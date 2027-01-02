@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/box/client"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
 
 const acpCaps = `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}},"_meta":{"antigravity":{"systemPrompt":{"append":true}}}}}`
@@ -38,7 +38,7 @@ func agyPeer(t *testing.T, f *fixture, b box) *codexPeer {
 func saveAgyStep(t *testing.T, f *fixture, k child, kind string) input {
 	t.Helper()
 	q := stepOf(k, kind)
-	id := claude.LineID(k.Box, q.Source, q.Key)
+	id := adapter.LineID(k.Box, q.Source, q.Key)
 	w, send, err := f.saveLine(t.Context(), k, q, nil, func() (inputLine, error) {
 		if kind == "handshake" {
 			return agyLine(agy.InitializeLine(id))
@@ -114,7 +114,7 @@ func reserveAgy(t *testing.T, f *fixture, k child, session string) input {
 
 func reserveAgyText(t *testing.T, f *fixture, k child, session string, q request, text string) input {
 	t.Helper()
-	line, err := agyLine(agy.PromptLine(claude.LineID(k.Box, q.Source, q.Key), session, text))
+	line, err := agyLine(agy.PromptLine(adapter.LineID(k.Box, q.Source, q.Key), session, text))
 	check(t, err)
 	w := input{child: k, request: q, inputLine: line, State: "dispatched", LineBytes: len(line.Body), digest: promptDigest([]promptBlock{{Kind: "text", Data: []byte(text)}})}
 	ctx := t.Context()
@@ -404,7 +404,7 @@ func TestAgyStartIdentity(t *testing.T) {
 			case "key":
 				q.Key += "-other"
 			}
-			id := claude.LineID(p.k.Box, q.Source, q.Key)
+			id := adapter.LineID(p.k.Box, q.Source, q.Key)
 			if bad == "id" {
 				id = firstLine
 			}

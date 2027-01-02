@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/harness"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // fakeAsked stands for a harness that's asked for its models. In $t it says what it was given, and
@@ -163,7 +163,7 @@ func TestAskModels(t *testing.T) {
 				check(t, os.WriteFile(filepath.Join(a.said, x.told), nil, 0600))
 			}
 			check(t, a.m.store.Tx(t.Context(), func(c *sql.Conn) error {
-				return saveOffered(t.Context(), c, x.kind, []claude.Model{{Value: "gone"}}, false)
+				return saveOffered(t.Context(), c, x.kind, []adapter.Model{{Value: "gone"}}, false)
 			}))
 			was := tree(t, a.home)
 			check(t, a.m.AskModels(a.home, x.kind))
@@ -215,7 +215,7 @@ func TestAskModelsBuiltIn(t *testing.T) {
 	} {
 		a := newAsked(t, kind, "{", x.answers)
 		check(t, a.m.store.Tx(t.Context(), func(c *sql.Conn) error {
-			return saveOffered(t.Context(), c, kind, []claude.Model{{Value: "late"}}, true)
+			return saveOffered(t.Context(), c, kind, []adapter.Model{{Value: "late"}}, true)
 		}))
 		for range 2 {
 			check(t, a.m.AskModels(a.home, kind))
@@ -248,7 +248,7 @@ func TestAskModelsEnds(t *testing.T) {
 		}
 	}
 	check(t, a.m.store.Tx(t.Context(), func(c *sql.Conn) error {
-		return saveOffered(t.Context(), c, "claude", []claude.Model{{Value: "big"}}, true)
+		return saveOffered(t.Context(), c, "claude", []adapter.Model{{Value: "big"}}, true)
 	}))
 	askLimit = time.Second
 	began := time.Now()

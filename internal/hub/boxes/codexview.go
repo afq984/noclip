@@ -6,8 +6,8 @@ import (
 	"errors"
 	"os"
 
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/hub/boxes/codex"
 	"github.com/afq984/noclip/internal/transcript/conv"
 )
@@ -71,15 +71,15 @@ func (v *codexView) OlderEntry(ctx context.Context, gen string, id int64, _ rang
 	return e, viewError(err)
 }
 
-// viewError has the errors that readers know, those of a Claude Code conversation.
+// viewError maps harness-specific view errors to the shared adapter errors readers know.
 func viewError(err error) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, agy.ErrNotReady):
-		return claude.ErrNoFile
+		return adapter.ErrNoFile
 	case errors.Is(err, codex.ErrGone), errors.Is(err, agy.ErrReplaced):
-		return claude.ErrReplaced
+		return adapter.ErrReplaced
 	case errors.Is(err, codex.ErrReplaced):
-		return claude.ErrOtherFile
+		return adapter.ErrOtherFile
 	}
 	return err
 }

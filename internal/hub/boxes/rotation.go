@@ -9,13 +9,13 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // Reserve a whole line, room for the read crossing its end, and
 // one incoming chunk. A visit never waits for space partway through.
 const (
-	lineSpace = claude.MaxLine + 64<<10
+	lineSpace = adapter.MaxLine + 64<<10
 	maxVisits = (256 << 20) / (lineSpace + 64<<10)
 )
 
@@ -106,7 +106,7 @@ func (r *router) failedVisit(ctx context.Context, k child) readProgress {
 // Visit each known child once. At a full journal, any read could
 // release space on another pipe. Require a fresh, idle watch before
 // reporting a stall, even if the last read still saw a full journal.
-func (r *router) readBox(ctx context.Context, known []child, prev outputPass, commit commitOutput, publish func(child, claude.Live)) (outputPass, error) {
+func (r *router) readBox(ctx context.Context, known []child, prev outputPass, commit commitOutput, publish func(child, adapter.Live)) (outputPass, error) {
 	ctx, done, err := r.begin(ctx, false)
 	if err != nil {
 		return outputPass{}, err
@@ -159,7 +159,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 				unchanged = old.Stdout.End
 			}
 		}
-		got, err := r.readOutput(ctx, k, unchanged, commit, func(item claude.Live) { publish(k, item) })
+		got, err := r.readOutput(ctx, k, unchanged, commit, func(item adapter.Live) { publish(k, item) })
 		if err == sql.ErrNoRows && r.released(ctx, k) {
 			delete(pass.status, k)
 			continue

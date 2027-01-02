@@ -82,7 +82,7 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 	w := input{child: k, request: request{Source: "hub", Key: startSteps[kind].key + k.Job, Kind: kind}}
 	return r.startStep(ctx, w, func(ctx context.Context, db records) (input, bool, error) {
 		return db.saveLine(ctx, k, w.request, nil, func() (inputLine, error) {
-			id := claude.LineID(w.Box, w.Source, w.Key)
+			id := adapter.LineID(w.Box, w.Source, w.Key)
 			line, err := codex.InitializeLine(id)
 			if kind == "thread" {
 				var s start
@@ -104,10 +104,10 @@ func (r *router) codexStep(ctx context.Context, k child, kind string) (input, er
 				// In the same write, as no step waits for the answers. The models are there for the
 				// next start. The skills are asked for first: the first message may name one.
 				var skills, list adapter.Line
-				if skills, err = codex.SkillsLine(claude.LineID(w.Box, w.Source, "skills:"+k.Job), with.Folder, 0); err != nil {
+				if skills, err = codex.SkillsLine(adapter.LineID(w.Box, w.Source, "skills:"+k.Job), with.Folder, 0); err != nil {
 					return inputLine{}, err
 				}
-				list, err = codex.ModelsLine(claude.LineID(w.Box, w.Source, "models:"+k.Job))
+				list, err = codex.ModelsLine(adapter.LineID(w.Box, w.Source, "models:"+k.Job))
 				ready, thread, _ := bytes.Cut(line.Bytes, []byte("\n"))
 				line.Bytes = slices.Concat(ready, []byte("\n"), skills.Bytes, thread, list.Bytes)
 			}
@@ -128,7 +128,7 @@ func (x *liveLoop) askSkills(a *liveAgent) {
 	k, name, folder := a.child, a.Agent, a.folder
 	x.beside.Go(func() {
 		q := ofHub("skills")
-		line, err := codexLine(codex.SkillsLine(claude.LineID(k.Box, q.Source, q.Key), folder, changes))
+		line, err := codexLine(codex.SkillsLine(adapter.LineID(k.Box, q.Source, q.Key), folder, changes))
 		if err != nil {
 			log.Printf("box %s: agent %s: can't be asked for its skills: %v", k.Box, name, err)
 			return
@@ -164,7 +164,7 @@ func codexLine(line adapter.Line, err error) (inputLine, error) {
 
 // codexInterrupt is the line of a Stop or an Interrupt w that ends this turn.
 func codexInterrupt(w input, thread, turn string) (inputLine, error) {
-	return codexLine(codex.InterruptLine(claude.LineID(w.Box, w.Source, w.Key), thread, turn))
+	return codexLine(codex.InterruptLine(adapter.LineID(w.Box, w.Source, w.Key), thread, turn))
 }
 
 // codexReceipt is what the answer to a prompt says of it, in the words that the records
@@ -492,7 +492,7 @@ func settleHeld(ctx context.Context, c *sql.Conn, box, job string) error {
 // the agent may not have yet.
 func (s boxSend) lineFor(harness string) (inputLine, error) {
 	q := s.request()
-	return heldLine(harness, claude.LineID(s.Box, q.Source, q.Key), s.Text)
+	return heldLine(harness, adapter.LineID(s.Box, q.Source, q.Key), s.Text)
 }
 
 func heldLine(harness, id, text string) (inputLine, error) {

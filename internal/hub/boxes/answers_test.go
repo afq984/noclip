@@ -13,7 +13,7 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 // twoQuestions is the input of an AskUserQuestion. The words that go back are the
@@ -376,7 +376,7 @@ func TestAnswerIsTheUsers(t *testing.T) {
 
 // takesAnswer is a Claude Code that asks, takes the first answer, and says ok.
 func takesAnswer(id, name string) string {
-	return `printf '%s\n' '{"type":"command_lifecycle","command_uuid":"` + requestID(8) + `","state":"started","session_id":"` + claude.LineID(id, "session", name) + `"}'; ` +
+	return `printf '%s\n' '{"type":"command_lifecycle","command_uuid":"` + requestID(8) + `","state":"started","session_id":"` + adapter.LineID(id, "session", name) + `"}'; ` +
 		`printf '%s\n' '{"type":"control_request","request_id":"` + requestID(1) + `","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",` +
 		`"tool_use_id":"toolu_1","requires_user_interaction":true,"input":` + strings.ReplaceAll(twoQuestions, `\u`, `\\u`) + `}}'` + ` | sed 's/\\\\u/\\u/g'; ` +
 		`took=; while read -r line; do printf '%s\n' "$line" >>"$dir/in"; [ -n "$took" ] || printf '%s\n' "$line"; took=1; done`

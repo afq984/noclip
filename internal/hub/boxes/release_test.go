@@ -12,7 +12,7 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -288,7 +288,7 @@ func TestReleaseCrash(t *testing.T) {
 		check(t, err)
 		k := child{d.startKey, d.Process}
 		r := getRouter(t, m, b)
-		pass, err := r.readBox(ctx, []child{k}, outputPass{}, r.local.commitOutput, func(child, claude.Live) {})
+		pass, err := r.readBox(ctx, []child{k}, outputPass{}, r.local.commitOutput, func(child, adapter.Live) {})
 		check(t, err)
 		if cut != "confirmed" {
 			err = r.release(ctx, k, pass, cut != "clean")

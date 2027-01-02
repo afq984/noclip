@@ -17,13 +17,13 @@ import (
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/journal"
 	"github.com/afq984/noclip/internal/box/wire"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
 func TestRotationMemory(t *testing.T) {
 	p := newOutputPeer(t)
 	pool := p.m.output
-	if cap(pool) < 2 || cap(pool)*(claude.MaxLine+64<<10) > 256<<20 {
+	if cap(pool) < 2 || cap(pool)*(adapter.MaxLine+64<<10) > 256<<20 {
 		t.Fatalf("unsafe visit count %d", cap(pool))
 	}
 	// Hold all but one slot at one byte short of the maximum line.
@@ -39,7 +39,7 @@ func TestRotationMemory(t *testing.T) {
 		}
 		check(t, r.reserveLine(t.Context()))
 		x := &readers[i]
-		for left := claude.MaxLine - 1; left > 0; left -= len(chunk) {
+		for left := adapter.MaxLine - 1; left > 0; left -= len(chunk) {
 			pending := x.feed(client.Output{Data: chunk[:min(len(chunk), left)]})
 			if x.in.Stdout != nil || len(pending) == 0 {
 				t.Fatal("decoder saw a growing incomplete line")
@@ -62,12 +62,12 @@ func TestRotationMemory(t *testing.T) {
 	}
 	for i := range readers {
 		x := &readers[i]
-		if len(x.in.Stdout) != claude.MaxLine-1 {
+		if len(x.in.Stdout) != adapter.MaxLine-1 {
 			t.Fatal("lost line")
 		}
 		if i == 0 {
 			x.feed(client.Output{Data: []byte{' '}})
-			if len(x.in.Stdout) != claude.MaxLine {
+			if len(x.in.Stdout) != adapter.MaxLine {
 				t.Fatal("oversized line never reached the decoder")
 			}
 			<-pool
@@ -75,7 +75,7 @@ func TestRotationMemory(t *testing.T) {
 		}
 		// The chunk that ends the line can contain most of the next one.
 		x.feed(client.Output{Data: append([]byte{'\n'}, chunk[1:]...)})
-		if len(x.in.Stdout) != claude.MaxLine-1+len(chunk) || cap(x.in.Stdout) > lineSpace {
+		if len(x.in.Stdout) != adapter.MaxLine-1+len(chunk) || cap(x.in.Stdout) > lineSpace {
 			t.Fatal("line crossing required another allocation")
 		}
 		<-pool
@@ -151,7 +151,7 @@ func (p *outputPeer) pass(t *testing.T, prev outputPass, kids ...child) <-chan p
 	t.Helper()
 	ch := make(chan passResult, 1)
 	go func() {
-		next, err := p.r.readBox(t.Context(), kids, prev, p.save, func(k child, item claude.Live) {
+		next, err := p.r.readBox(t.Context(), kids, prev, p.save, func(k child, item adapter.Live) {
 			p.live = append(p.live, string(item.Frame))
 		})
 		ch <- passResult{next, err}
@@ -236,7 +236,7 @@ func TestRotationReplacement(t *testing.T) {
 func TestRotationTrickle(t *testing.T) {
 	p := newOutputPeer(t)
 	ch := p.run(t)
-	for i := range int64(claude.MaxLine/(64<<10) + 1) {
+	for i := range int64(adapter.MaxLine/(64<<10) + 1) {
 		p.reply(t, "stdout", i, 0, " ", false)
 		if i == 0 {
 			p.reply(t, "stderr", 0, 0, "", true)
@@ -292,7 +292,7 @@ func TestRotationQuantum(t *testing.T) {
 
 func TestRotationScan(t *testing.T) {
 	p := newOutputPeer(t)
-	p.save = func(ctx context.Context, k child, in claude.Input, out claude.Output, spans ...streamRange) error {
+	p.save = func(ctx context.Context, k child, in adapter.Input, out adapter.Output, spans ...streamRange) error {
 		if out.Stdout == 0 && len(in.Stdout) != 0 {
 			t.Error("rescanning incomplete stdout to decode stderr")
 		}

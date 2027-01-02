@@ -10,6 +10,7 @@ import (
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/filelink"
 	"github.com/afq984/noclip/internal/hub/blob"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 	"github.com/afq984/noclip/internal/transcript/conv"
@@ -45,7 +46,7 @@ func (m *Manager) SessionPicture(ctx context.Context, at transcript.ImageAt) (da
 	if err := m.store.DB.QueryRowContext(ctx, `SELECT home FROM boxes WHERE id=?`, launch.HostID).Scan(&home); err != nil {
 		return nil, "", err
 	}
-	return claude.Picture(ctx, func(off, n int64) (claude.Range, error) { return fileRange(home, at.Session, off, n) }, at)
+	return claude.Picture(ctx, func(off, n int64) (adapter.Range, error) { return fileRange(home, at.Session, off, n) }, at)
 }
 
 func pictureName(path string) bool {
@@ -89,7 +90,7 @@ func seePictures(ctx context.Context, home string, texts []pictureText) {
 		}
 	}
 	session := texts[0].text.Session
-	seen, err := claude.Seen(ctx, func(off, n int64) (claude.Range, error) { return fileRange(home, session, off, n) }, shown)
+	seen, err := claude.Seen(ctx, func(off, n int64) (adapter.Range, error) { return fileRange(home, session, off, n) }, shown)
 	if err != nil {
 		log.Printf("the pictures that texts name: %v", err)
 		return
