@@ -62,6 +62,11 @@ const maxValues = 1 << 20
 // ErrAnswer means that what came back from a box isn't an answer.
 var ErrAnswer = errors.New("noclip-ops: no answer")
 
+// Failure is an error of a Func in a box that isn't one of its Errors. Its text has the box's words.
+type Failure struct{ name, said string }
+
+func (f *Failure) Error() string { return fmt.Sprintf("noclip-ops %s: %.300q", f.name, f.said) }
+
 // At does f at p.
 func (f Func[Q, A]) At(ctx context.Context, p Place, q Q) (a A, err error) {
 	if p.host {
@@ -89,7 +94,7 @@ func (f Func[Q, A]) At(ctx context.Context, p Place, q Q) (a A, err error) {
 	case got.Is > 0 && got.Is <= len(f.Errors):
 		return a, f.Errors[got.Is-1]
 	case got.Failed != "" || got.Is != 0:
-		return a, fmt.Errorf("noclip-ops %s: %.300q", f.Name, got.Failed)
+		return a, &Failure{f.Name, got.Failed}
 	}
 	if json.Unmarshal(got.A, &a) != nil {
 		var none A

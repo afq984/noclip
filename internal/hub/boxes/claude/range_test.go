@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/afq984/noclip/internal/hub/boxes/ops"
+	"golang.org/x/sys/unix"
 )
 
 const rangeSession = "3d113af2-b9be-48b3-9f19-dd8c0c4c5a13"
@@ -227,6 +229,16 @@ func TestRangeFile(t *testing.T) {
 			put(t, p.projects+"/-w/"+name, "data")
 			must0(t, os.Mkdir(p.projects+"/-a", 0100), os.Mkdir(p.projects+"/-z", 0100))
 		}, "data"},
+		"an unlisted home": {func(t *testing.T, p place) { must0(t, os.Chmod(p.home, 0100)) }, "fails"},
+		"an unlisted home with the file": {func(t *testing.T, p place) {
+			put(t, p.projects+"/-w/"+name, "data")
+			must0(t, os.Chmod(p.home, 0100))
+		}, "data"},
+		"an unlisted .claude": {func(t *testing.T, p place) { must0(t, os.Mkdir(p.home+"/.claude", 0100)) }, "fails"},
+		"an unlisted .claude with the file": {func(t *testing.T, p place) {
+			put(t, p.projects+"/-w/"+name, "data")
+			must0(t, os.Chmod(p.home+"/.claude", 0100))
+		}, "data"},
 		"a closed .claude": {func(t *testing.T, p place) { must0(t, os.Mkdir(p.home+"/.claude", 0)) }, "fails"},
 		"a closed file": {func(t *testing.T, p place) {
 			put(t, p.projects+"/-w/"+name, "data")
@@ -321,6 +333,52 @@ func must0(t *testing.T, errs ...error) {
 	}
 }
 
+// The file that was found is the one that's read, whatever has its name by then.
+func TestRangePinned(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"a file":  func(path string) error { return os.WriteFile(path, []byte("other"), 0600) },
+		"a pipe":  func(path string) error { return syscall.Mkfifo(path, 0600) },
+		"a link":  func(path string) error { return os.Symlink("/dev/zero", path) },
+		"nothing": func(string) error { return nil },
+	} {
+		home := t.TempDir()
+		path := home + "/.claude/projects/-w/" + rangeSession + ".jsonl"
+		put(t, path, "data")
+		pin, err := find(home, rangeSession)
+		must0(t, err, os.Rename(path, path+".old"), replace(path))
+		f, err := openPinned(pin)
+		must0(t, err)
+		if data, err := io.ReadAll(f); err != nil || string(data) != "data" {
+			t.Errorf("%s: %q, %v", name, data, err)
+		}
+		must0(t, f.Close(), pin.Close())
+	}
+}
+
+// What isn't a regular file is never opened, which could do something.
+func TestRangeSpecial(t *testing.T) {
+	home := t.TempDir()
+	path := home + "/.claude/projects/-w/" + rangeSession + ".jsonl"
+	must0(t, os.MkdirAll(filepath.Dir(path), 0700), syscall.Mkfifo(path, 0600))
+	watch, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	must0(t, err)
+	defer unix.Close(watch)
+	_, err = unix.InotifyAddWatch(watch, path, unix.IN_OPEN)
+	must0(t, err)
+	opened := func() bool {
+		n, _ := unix.Read(watch, make([]byte, 4096))
+		return n > 0
+	}
+	if r, err := readRange(t, home, 0, 10); err == nil || opened() {
+		t.Errorf("%+v, %v, or it was opened", r, err)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	must0(t, err, f.Close())
+	if !opened() {
+		t.Error("an opening isn't seen")
+	}
+}
+
 // during changes the file halfway through the first read.
 type during struct {
 	*os.File
@@ -389,7 +447,7 @@ func TestRangeSaid(t *testing.T) {
 		}), rangeSession, off, n)
 	}
 	report := func(id string, size int64, body string) string {
-		out, err := json.Marshal(map[string]Range{"A": {ID: id, Size: size, Data: []byte(body)}})
+		out, err := json.Marshal(map[string]rangeIs{"A": {ID: id, Size: &size, Data: []byte(body)}})
 		must0(t, err)
 		return string(out)
 	}
@@ -402,8 +460,24 @@ func TestRangeSaid(t *testing.T) {
 	if r, err := say(report("59:7", 30, ""), 31, 10); err != nil || r.Size != 30 || len(r.Data) != 0 {
 		t.Errorf("past the end: %+v %v", r, err)
 	}
-	if r, err := say(report("", 0, ""), 0, 10); err != nil || r.ID != "" {
+	if r, err := say(`{"A":{"Missing":true,"Data":null}}`, 0, 10); err != nil || r.ID != "" {
 		t.Errorf("missing: %+v %v", r, err)
+	}
+	if r, err := say(report("59:7", 0, ""), 0, 10); err != nil || r.ID != "59:7" {
+		t.Errorf("empty: %+v %v", r, err)
+	}
+	// None of these says that there's no file, or an empty one.
+	for _, said := range []string{`{"A":null}`, `{"A":{}}`, `{}`, `{"A":{"Missing":false}}`, `{"A":{"ID":"","Size":0,"Data":""}}`,
+		`{"A":{"Size":0,"Data":""}}`, `{"A":{"ID":"59:7","Data":""}}`, `{"A":{"ID":"59:7","Size":0}}`, `{"A":{"ID":"59:7","Size":0,"Data":null}}`,
+		`{"A":{"Missing":true,"ID":"59:7","Size":0,"Data":""}}`, `{"A":{"Missing":true,"Size":0}}`, `{"A":{"Missing":true,"Data":""}}`} {
+		if r, err := say(said, 0, 10); !errors.Is(err, ErrRange) && !errors.Is(err, ops.ErrAnswer) || r.ID != "" || r.Data != nil {
+			t.Errorf("%s: %+v %v", said, r, err)
+		}
+	}
+	for _, said := range []string{`{"Failed":"private-sentinel"}`, `{"Failed":"private-sentinel","Is":9}`, `{"Failed":"private-sentinel","Is":2}`} {
+		if _, err := say(said, 0, 10); !errors.Is(err, ErrRange) || strings.Contains(err.Error(), "sentinel") {
+			t.Errorf("%s: %v", said, err)
+		}
 	}
 	for name, c := range map[string]struct {
 		said string

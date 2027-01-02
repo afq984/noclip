@@ -546,7 +546,10 @@ The user can open its session in a terminal at any time. What the app is told, a
   can't be longer than the range that was asked for takes in base64, and 4 KiB. A missing
   file is reported only when every place it could be was looked at: a folder that can't be listed or searched, or a
   folder link that doesn't resolve, is an error unless the file is found. Two folders holding different files for one
-  session, or a file that isn't regular, is an error.
+  session, or a file that isn't regular, is an error. The file found is held before it's opened, so a FIFO or a device
+  never is, and another file that takes its name meanwhile isn't read instead. What a box says went wrong isn't repeated
+  in the hub's errors. Links out of `projects` are followed, on Host too; only the check before Resume on Host
+  (`HasRecord`) and the history still don't take a file there.
 - **The window** (`claude.Window`) is the end of the file as one read found it, whole rows only. A refresh replaces it as a
   whole. It reads from the last message shown, or from 1 MiB before the end of the last whole row if that is earlier, so
   what was written in between can't fall out. If that is over 32 MiB, or the file got shorter, it takes the last 1 MiB
