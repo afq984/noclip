@@ -43,6 +43,20 @@ func (r *router) loggedOut(ctx context.Context, harness string) error {
 	return cmp.Or(err, error(LoggedOut{b.Label, harness}))
 }
 
+// NeedsRestart refuses a start in a box that gets the harness only when it's restarted. The app is
+// shown it.
+type NeedsRestart struct{ Box, Harness string }
+
+func (e NeedsRestart) Error() string {
+	return fmt.Sprintf("Restart box %s to use %s.", e.Box, report(e.Harness).Name)
+}
+
+// needsRestart is NeedsRestart of r's box, or why its name can't be read.
+func (r *router) needsRestart(ctx context.Context, harness string) error {
+	b, err := records{r.local.db}.load(ctx, r.local.id)
+	return cmp.Or(err, error(NeedsRestart{b.Label, harness}))
+}
+
 // CopyLogins copies the host's login files of the named harnesses into a
 // running box again, and says what came of each. Login bytes go to the box's
 // command as its input, and nowhere else: not into records, logs or replies.

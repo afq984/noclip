@@ -607,6 +607,26 @@ func TestHostFolderSettings(t *testing.T) {
 	}
 }
 
+func TestInstalled(t *testing.T) {
+	home := t.TempDir()
+	command, target := filepath.Join(home, ".local/bin/codex"), filepath.Join(home, "codex")
+	is := func(what string, want bool) {
+		t.Helper()
+		if got, err := Installed.At(t.Context(), at(home), struct{}{}); got != want || err != nil {
+			t.Errorf("%s: %v, %v", what, got, err)
+		}
+	}
+	is("nothing", false)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(command), 0700), os.Symlink(target, command)); err != nil {
+		t.Fatal(err)
+	}
+	is("a link to nothing", false)
+	if err := os.WriteFile(target, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	is("a link to a program", true)
+}
+
 func TestLoggedOut(t *testing.T) {
 	for name, tc := range map[string]struct {
 		login  bool

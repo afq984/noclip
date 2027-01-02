@@ -209,6 +209,13 @@ func TestCodexStarts(t *testing.T) {
 		t.Error("starts in a box without a login:", err)
 	}
 	check(t, os.Rename(login+".away", login))
+	command := filepath.Join(f.s.Home, ".local/bin/codex")
+	check(t, os.Rename(command, command+".away"))
+	_, err = r.startCodex(t.Context(), i, msg, in)
+	if old, ok := errors.AsType[NeedsRestart](err); !ok || old.Error() != "Restart box work to use Codex." {
+		t.Error("starts in a box without Codex:", err)
+	}
+	check(t, os.Rename(command+".away", command))
 	if n := count(t, f.db, "box_starts"); n != 0 {
 		t.Fatal(n, "starts saved")
 	}
@@ -426,6 +433,18 @@ func TestCodexInBox(t *testing.T) {
 		t.Errorf("without a login a message is answered with %v", err)
 	}
 	check(t, os.Rename(login+".away", login))
+	// Nor in a box that began before Codex was where the hub starts it.
+	command := filepath.Join(f.s.Home, ".local/bin/codex")
+	check(t, os.Rename(command, command+".away"))
+	_, err = f.m.Send(t.Context(), Send{Device: "dev_phone", RID: testRID(3), Box: id, Agent: a.Agent, Run: a.Run, Kind: "text", Text: "And now?",
+		Resume: func(ctx context.Context, q AgentResume) (string, error) { return f.m.ResumeAgent(ctx, f.s, q) }}, 1<<10, 8)
+	if _, ok := errors.AsType[NeedsRestart](err); !ok || f.driverOf(t, id, a.Agent).Run != a.Run || f.appSays(t, "dev_phone")[testRID(3)].State != "" {
+		t.Errorf("without Codex a message is answered with %v", err)
+	}
+	if _, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "early", Box: id, Agent: a.Agent, Run: a.Run}); !errors.As(err, new(NeedsRestart)) {
+		t.Errorf("without Codex it's resumed: %v", err)
+	}
+	check(t, os.Rename(command+".away", command))
 	if _, err := f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "dev_phone", Key: "again", Box: id, Agent: a.Agent, Run: a.Run}); err != nil {
 		t.Fatal(err)
 	}

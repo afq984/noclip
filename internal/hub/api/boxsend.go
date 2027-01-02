@@ -146,6 +146,9 @@ func (s *Server) sendNotResumed(q boxes.Send, err error) map[string]any {
 	if _, ok := errors.AsType[boxes.LoggedOut](err); ok {
 		return out // which only the user can change
 	}
+	if _, ok := errors.AsType[boxes.NeedsRestart](err); ok {
+		return out // likewise
+	}
 	detail, _ := out["detail"].(map[string]string)
 	if code := out["code"]; code == "outcome_unknown" ||
 		code == "box_unavailable" && (detail["reason"] == "recovering" || detail["reason"] == "starting") {

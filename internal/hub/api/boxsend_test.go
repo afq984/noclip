@@ -580,6 +580,7 @@ func TestBoxSendResumes(t *testing.T) {
 		// The box is running and takes no work: it's recovering.
 		{boxes.ErrNotOpen, `{"code":"box_unavailable","detail":{"reason":"recovering"},"retry":true,"t":"err"}`},
 		{boxes.LoggedOut{Box: "work", Harness: "codex"}, `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
+		{boxes.NeedsRestart{Box: "work", Harness: "codex"}, `{"code":"box_unavailable","detail":{"reason":"recovering"},"t":"err"}`},
 	} {
 		fails = boxes.ResumeRefused{Err: e.err}
 		if got := ask(nil); got != e.want {
@@ -590,6 +591,19 @@ func TestBoxSendResumes(t *testing.T) {
 	fails = boxes.ResumeRefused{Err: boxes.ErrNotOpen}
 	if got := ask(nil); got != `{"code":"box_unavailable","detail":{"reason":"stopped"},"t":"err"}` {
 		t.Error("a stopped box:", got)
+	}
+}
+
+// What only the user can change about a box is said in the hub's words.
+func TestHostSays(t *testing.T) {
+	for want, err := range map[string]error{
+		"Restart box work to use Codex.":                       boxes.NeedsRestart{Box: "work", Harness: "codex"},
+		"box work has no Codex login. Copy it in the box's ⋯.": boxes.LoggedOut{Box: "work", Harness: "codex"},
+		"other words": boxes.ErrNotOpen,
+	} {
+		if got := hostSays(fmt.Errorf("start: %w", err), "other words"); got != want {
+			t.Errorf("%v: %q", err, got)
+		}
 	}
 }
 

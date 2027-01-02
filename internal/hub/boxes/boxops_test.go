@@ -51,6 +51,8 @@ func codexPlaces(t *testing.T, test func(t *testing.T, f *fleet, id string, roll
 		harnesses[slices.IndexFunc(was, func(h Harness) bool { return h.Kind == "codex" })].Places = []string{"host", "box"}
 		f, inside := newFleet(t, 1), t.TempDir()
 		check(t, os.Rename(filepath.Join(f.s.Home, ".codex"), filepath.Join(inside, ".codex"))) // the login
+		check(t, os.MkdirAll(filepath.Join(inside, ".local/bin"), 0700))
+		check(t, os.Symlink(filepath.Join(f.s.Home, ".local/bin/codex"), filepath.Join(inside, ".local/bin/codex")))
 		// The boxes here see this computer's files: what's asked of the home is done in inside.
 		script := filepath.Join(t.TempDir(), "ops")
 		check(t, os.WriteFile(script, fmt.Appendf(nil, "#!/bin/sh\nread -r asked\nprintf '%%s\\n' \"$asked\" | sed 's|\"Home\":\"%s\"|\"Home\":\"%s\"|' | '%s'\n",

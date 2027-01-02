@@ -294,7 +294,9 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   looks for them in `~/.local/bin` (measured with 0.180.0). So that folder is mounted, and the command is a link into it,
   as its installer makes. Nothing else of `~/.codex` is mounted: not the login, and not the release's other folders,
   whose `bwrap` and `rg` a box has only from `/usr`. The folder in the box names no version, so the link stays the same
-  from start to start. A box gets a new release when it restarts.
+  from start to start. A box gets a new release when it restarts. In a box that has been running since noclip started
+  Codex from `/usr/bin`, the link is missing: starting or resuming a Codex agent there is refused with "Restart box …
+  to use Codex." (`codex.Installed`). Those that run go on.
 - **The hub's binary is never mounted.** The box-side programs live in a folder of their own, so the isolation promise
   ("never reaches … the hub's … binary") holds. Each file has a versioned name, and the hub names the exact one to run.
 - **Keep the hub's state out of every mount.** Box state sits beside the hub's (`$XDG_STATE_HOME/noclip/`), so only

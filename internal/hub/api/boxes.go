@@ -671,6 +671,9 @@ func hostSays(err error, fallback string) string {
 	if why, ok := errors.AsType[boxes.LoggedOut](err); ok {
 		return NotSetUp(why.Error()).Error()
 	}
+	if why, ok := errors.AsType[boxes.NeedsRestart](err); ok {
+		return NotSetUp(why.Error()).Error()
+	}
 	return fallback
 }
 

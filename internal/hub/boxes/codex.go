@@ -45,6 +45,11 @@ func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, i
 		with.Programs = msg.programs(s.Box)
 		at := r.place()
 		if s.Box != launch.HostID { // the user can log in there at any time
+			if there, err := codex.Installed.At(ctx, at, struct{}{}); err != nil {
+				return client.Command{}, err
+			} else if !there {
+				return client.Command{}, r.needsRestart(ctx, i.Harness)
+			}
 			if out, err := codex.LoggedOut.At(ctx, at, struct{}{}); err != nil {
 				return client.Command{}, err
 			} else if out {

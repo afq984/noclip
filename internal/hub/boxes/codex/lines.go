@@ -84,7 +84,22 @@ var Project = ops.Func[string, string]{Name: "codex.project", Errors: []error{Er
 	}}
 
 // Ops is all that the hub does in a home with a Codex of its own.
-var Ops = []ops.Served{Project, LoggedOut, since, earlier, Took, Filed}
+var Ops = []ops.Served{Project, Installed, LoggedOut, since, earlier, Took, Filed}
+
+// Installed says whether Codex is where Command starts it. A box that began before it had Codex
+// there, or under a hub that started it elsewhere, gets it when it's restarted.
+var Installed = ops.Func[struct{}, bool]{Name: "codex.installed",
+	Do: func(_ context.Context, home string, _ struct{}) (bool, error) {
+		h, ok := harness.Lookup(harness.Codex)
+		if !ok || !directory(home) {
+			return false, ErrInput
+		}
+		_, err := os.Stat(filepath.Join(home, h.Command))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil, err
+	}}
 
 // LoggedOut says that Codex has no login in this home and needs one: its login isn't there, and its
 // settings name neither another place for that nor another provider. What can't be told isn't said.
