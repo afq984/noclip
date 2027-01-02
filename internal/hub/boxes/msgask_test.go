@@ -83,11 +83,21 @@ func TestMessagesBetweenAgents(t *testing.T) {
 		run(boss, 1, "You can write to agents you started", "news", "send", to)
 	}
 	run(inner, 1, "You can write to agents you started", "news", "send", boss.Agent)
-	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big"}]',0)`)
+	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big","efforts":["low","high"]}]',0)`)
 	run(boss, 1, "can't be used", "news", "start", "--name", "x", "--model", "none")
+	run(boss, 1, "can't be used", "news", "start", "--name", "x", "--model", "big", "--effort", "bogus")
+	out := run(boss, 0, "Started focused (", "Look at it.", "start", "--name", "focused", "--model", "big", "--effort", "high")
+	_, focusedID, _ := strings.Cut(out, "(")
+	focusedID, _, _ = strings.Cut(focusedID, ")")
+	var savedEffort string
+	check(t, f.db.DB.QueryRow("SELECT value FROM agent_choices WHERE box=? AND agent=? AND kind='effort' AND request=0", launch.HostID, focusedID).Scan(&savedEffort))
+	if savedEffort != "high" {
+		t.Fatalf("saved effort %q, want high", savedEffort)
+	}
+	focused := f.up(t, launch.HostID, focusedID)
 
 	second := start(boss, "second")
-	if got, want := run(boss, 0, "", "", "list"), fmt.Sprintf("%s  second  idle\n%s  helper  idle\n", second.Agent, helper.Agent); got != want {
+	if got, want := run(boss, 0, "", "", "list"), fmt.Sprintf("%s  second  idle\n%s  focused  idle\n%s  helper  idle\n", second.Agent, focused.Agent, helper.Agent); got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}
 	f.stop(t, second)

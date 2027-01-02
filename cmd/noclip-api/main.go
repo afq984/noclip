@@ -25,7 +25,7 @@ import (
 
 const usage = `Start agents, send messages and show changes to the user.
 
-  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL]
+  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL]
   noclip-api send AGENT-ID|starter
   noclip-api rename --name NAME [AGENT-ID]
   noclip-api list
@@ -33,7 +33,16 @@ const usage = `Start agents, send messages and show changes to the user.
   noclip-api present --change ID [--title TITLE] [--jj REV | OLD NEW]
 
 Start and send read the message from standard input.
-Run noclip-api present --help for examples.
+Run noclip-api start --help or noclip-api present --help for details.
+`
+
+const startHelp = `Start a new agent with its first message from standard input.
+
+  noclip-api start --name NAME [--harness claude|codex|agy] [--folder DIR] [--model MODEL] [--effort LEVEL]
+
+Omitted options inherit from you where allowed (the same harness, folder and
+chosen model; for Codex and Antigravity, the chosen effort too). When picking
+another harness, its own default model applies unless --model is given.
 `
 
 const presentHelp = `Show a change to the user under Changes.
@@ -76,6 +85,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	}
 	if len(args) == 1 && args[0] == "--help" {
 		fmt.Fprint(stdout, usage)
+		return done
+	}
+	if len(args) == 2 && args[0] == "start" && args[1] == "--help" {
+		fmt.Fprint(stdout, startHelp)
 		return done
 	}
 	if len(args) == 2 && args[0] == "present" && args[1] == "--help" {
@@ -187,6 +200,7 @@ func parseMessage(q msgwire.Request, args []string) (msgwire.Request, error) {
 		f.StringVar(&q.Harness, "harness", "", "")
 		f.StringVar(&q.Folder, "folder", "", "")
 		f.StringVar(&q.Model, "model", "", "")
+		f.StringVar(&q.Effort, "effort", "", "")
 		if err := f.Parse(args); err != nil {
 			return q, err
 		}

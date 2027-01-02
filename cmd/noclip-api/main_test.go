@@ -89,10 +89,10 @@ func TestRequests(t *testing.T) {
 		want msgwire.Request
 		out  string
 	}{
-		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default"},
-			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Text: "<a> & b\nc"},
+		{[]string{"start", "--name", "ui", "--folder", "/d/ui", "--model", "default", "--effort", "high"},
+			msgwire.Request{Op: "start", Name: "ui", Folder: "/d/ui", Model: "default", Effort: "high", Text: "<a> & b\nc"},
 			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
-		{[]string{"start", "--harness", "codex", "--name", "ui"}, msgwire.Request{Op: "start", Name: "ui", Harness: "codex", Text: "<a> & b\nc"},
+		{[]string{"start", "--harness", "codex", "--name", "ui", "--effort", "low"}, msgwire.Request{Op: "start", Name: "ui", Harness: "codex", Effort: "low", Text: "<a> & b\nc"},
 			"Started ui (a-2). You'll get its last message when its turn ends.\n"},
 		{[]string{"send", "starter"}, msgwire.Request{Op: "send", To: "starter", Text: "<a> & b\nc"},
 			"Saved for ui. It goes in as soon as it can.\n"},
@@ -340,7 +340,8 @@ func TestEnds(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	for _, tc := range []struct{ args, words []string }{
-		{[]string{"--help"}, []string{"start --name", "send AGENT-ID", "rename --name", "list", "present --help", "standard input"}},
+		{[]string{"--help"}, []string{"start --name", "--effort LEVEL", "send AGENT-ID", "rename --name", "list", "start --help", "present --help", "standard input"}},
+		{[]string{"start", "--help"}, []string{"--name NAME", "--harness", "--folder DIR", "--model MODEL", "--effort LEVEL", "standard input"}},
 		{[]string{"present", "--help"}, []string{"--jj REV", "OLD NEW", "standard input", "--jj @", "old.toml new.toml", "git diff | noclip-api present", "--change ID to add a revision", "--change c7"}},
 	} {
 		var out, errs strings.Builder

@@ -250,7 +250,7 @@ func stockText(s *start) string {
 		stock += "When available, use noclip-api send to message another agent in this box."
 	} else {
 		stock += "`noclip-api start --name NAME` starts an agent" + otherHarness(s) + ", and `noclip-api send ID` writes to one you started, " +
-			"or to your `starter`; both read the text on stdin. `noclip-api list` shows yours. " +
+			"or to your `starter`; both read the text on stdin. `noclip-api list` shows yours, and `noclip-api start --help` lists start flags. " +
 			"`noclip-api rename --name NAME` renames you, or with an ID after the name one you started. " +
 			"End your turn instead of waiting or polling. noclip wakes you when an agent you started ends its turn."
 		if s.Starter != "owner" {

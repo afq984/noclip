@@ -47,6 +47,7 @@ type Request struct {
 	Harness string `json:"harness,omitempty"`
 	Folder  string `json:"folder,omitempty"`
 	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
 	Text    string `json:"text,omitempty"`
 	// Title, Change and Diff are present's. Change is the ID of the change that
 	// gets a new revision, or "" for a new change, which needs a Title. Diff is

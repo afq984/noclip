@@ -36,7 +36,7 @@ func (x *msgServer) ask(me asker, q msgwire.Request, late <-chan time.Time) msgw
 			return sayNo("not_allowed", "The user started you, not an agent: what you say in your turn reaches them. Nothing was sent.")
 		}
 	case q.Op == "start" && q.Name != "":
-		r.Name, r.Harness, r.Folder, r.Model = q.Name, q.Harness, q.Folder, q.Model
+		r.Name, r.Harness, r.Folder, r.Model, r.Effort = q.Name, q.Harness, q.Folder, q.Model, q.Effort
 	default:
 		return sayNo("bad_request", unreadable)
 	}
@@ -87,7 +87,7 @@ var refusals = []struct {
 	{ErrStopped, "not_running", "That agent isn't running, so nothing was sent. Only a message from the user can start it again."},
 	{ErrNotRunning, "not_running", "That agent isn't running, so nothing was sent."},
 	{ErrQueueFull, "limit", "8 messages from agents already wait for that agent, so this one wasn't sent. End your turn instead of sending it again."},
-	{ErrNotOffered, "bad_request", "That name, harness or model can't be used. Nothing was started."},
+	{ErrNotOffered, "bad_request", "That name, harness, model or effort can't be used. Nothing was started."},
 	{ErrFolder, "bad_request", "An agent can't start in that folder. Nothing was started."},
 	{ErrKeyReused, "bad_request", "This key was used for another request. Nothing was sent."},
 	{ErrCallerGone, "not_allowed", "Your run is over or being stopped. Nothing was sent."},

@@ -193,3 +193,132 @@ func TestAgyBetweenAgents(t *testing.T) {
 		t.Errorf("Claude Code is told %q", text)
 	}
 }
+
+// Explicit --effort is validated and applied for Codex and Antigravity starts,
+// both with --model and when inheriting the starter's chosen model.
+func TestAgentStartEffortCodexAndAgy(t *testing.T) {
+	withCodex(t)
+	f := newPlayers(t)
+	f.hasAgy(t)
+	begins, ends := codexTurn(thread1, "one", "inProgress"), codexTurn(thread1, "one", "completed")
+	codexDir := func(thread string) string {
+		return codexIntent(t, thread, map[string]string{"thread": thread,
+			"says-prompt": strings.ReplaceAll(begins+codexSays(thread1, "one", "Done.")+ends, thread1, thread)}).Requested.Folder
+	}
+	ask := func(who StartedAgent, harness, folder, model, effort string) msgwire.Answer {
+		t.Helper()
+		f.keys++
+		return f.request(t, launch.HostID, who, msgwire.Request{
+			Op: "start", Key: fmt.Sprint("ef", f.keys), Name: "helper",
+			Harness: harness, Folder: folder, Model: model, Effort: effort, Text: "Look.",
+		})
+	}
+	thread := func(n int) string { return fmt.Sprintf("%s%02x", thread1[:len(thread1)-2], n) }
+
+	// Before Codex has a saved list: --effort alone is refused; --model + --effort goes to Codex to judge.
+	d0 := codexDir(thread(10))
+	if a := ask(f.boss, "codex", d0, "", "high"); a.Error != "bad_request" || !strings.Contains(a.Message, "effort") {
+		t.Fatalf("codex effort without model or list: %+v", a)
+	}
+	if a := ask(f.boss, "codex", d0, "vast-9", "high"); !a.OK {
+		t.Fatalf("codex unlisted model+effort before list: %+v", a)
+	} else {
+		f.ready(t, launch.HostID, a.Agent)
+		if p := codexAsked(t, d0, 2); p.Model != "vast-9" || p.Config.Effort != "high" {
+			t.Errorf("before list got %q %q", p.Model, p.Config.Effort)
+		}
+	}
+
+	// With Codex's saved list: validate explicit effort with and without --model.
+	f.exec(t, `INSERT INTO harness_lists VALUES('codex','[{"value":"vast-3","name":"Vast 3","efforts":["low","high"],"usual":"low"},{"value":"swift-3","name":"Swift 3"}]',0)`)
+	d1 := codexDir(thread(11))
+	for name, tc := range map[string][2]string{
+		"effort without model":   {"", "high"},
+		"unlisted effort":        {"vast-3", "highest"},
+		"model without efforts":  {"swift-3", "low"},
+		"unlisted model+effort":  {"vast-9", "high"},
+	} {
+		if a := ask(f.boss, "codex", d1, tc[0], tc[1]); a.Error != "bad_request" {
+			t.Errorf("codex %s: %+v", name, a)
+		}
+	}
+	a := ask(f.boss, "codex", d1, "vast-3", "high")
+	if !a.OK {
+		t.Fatalf("codex vast-3 high: %+v", a)
+	}
+	f.ready(t, launch.HostID, a.Agent)
+	if p := codexAsked(t, d1, 2); p.Model != "vast-3" || p.Config.Effort != "high" {
+		t.Errorf("codex vast-3 high got %q %q", p.Model, p.Config.Effort)
+	}
+
+	// Same-harness Codex starter inherits vast-3 and overrides effort when --effort is explicit,
+	// and validates it against vast-3's offered efforts.
+	codexStarter := StartedAgent{Agent: a.Agent, Run: f.childOf(t, launch.HostID, a.Agent).Job}
+	d2 := codexDir(thread(12))
+	if bad := ask(codexStarter, "", d2, "", "highest"); bad.Error != "bad_request" {
+		t.Errorf("codex inherited model with bogus effort: %+v", bad)
+	}
+	a2 := ask(codexStarter, "", d2, "", "low")
+	if !a2.OK {
+		t.Fatalf("codex inherited model with explicit low effort: %+v", a2)
+	}
+	f.ready(t, launch.HostID, a2.Agent)
+	if p := codexAsked(t, d2, 2); p.Model != "vast-3" || p.Config.Effort != "low" {
+		t.Errorf("codex inherited vast-3 + low got %q %q", p.Model, p.Config.Effort)
+	}
+	// Explicit --model without --effort does not inherit the starter's effort.
+	d3 := codexDir(thread(13))
+	a3 := ask(codexStarter, "", d3, "swift-3", "")
+	if !a3.OK {
+		t.Fatalf("codex explicit swift-3: %+v", a3)
+	}
+	f.ready(t, launch.HostID, a3.Agent)
+	if p := codexAsked(t, d3, 2); p.Model != "swift-3" || p.Config.Effort != "" {
+		t.Errorf("codex swift-3 got %q %q", p.Model, p.Config.Effort)
+	}
+	// Inherited model without efforts refuses explicit --effort.
+	swiftStarter := StartedAgent{Agent: a3.Agent, Run: f.childOf(t, launch.HostID, a3.Agent).Job}
+	if bad := ask(swiftStarter, "", d3, "", "low"); bad.Error != "bad_request" {
+		t.Errorf("codex inherited swift-3 with effort: %+v", bad)
+	}
+
+	// Antigravity: --effort without --model is refused before and after a saved list;
+	// explicit --model + --effort sends session/set_model before the first prompt.
+	agyDir := func(sess string) string {
+		dir := t.TempDir()
+		check(t, os.WriteFile(dir+"/session", []byte(sess), 0600))
+		check(t, os.WriteFile(dir+"/models", []byte(agyModels), 0600))
+		return dir
+	}
+	ad0 := agyDir(thread(20))
+	if bad := ask(f.boss, "agy", ad0, "", "low"); bad.Error != "bad_request" {
+		t.Errorf("agy effort without model or list: %+v", bad)
+	}
+	f.exec(t, `INSERT INTO harness_lists VALUES('agy','[{"value":"vast-3","name":"Vast 3","efforts":["high","low"],"usual":"high"},{"value":"swift-3","name":"Swift 3","efforts":["high","medium"],"usual":"high"},{"value":"plain-1","name":"Plain 1"}]',0)`)
+	for name, tc := range map[string][2]string{
+		"effort without model":  {"", "low"},
+		"wrong effort":          {"swift-3", "low"},
+		"model without efforts": {"plain-1", "high"},
+	} {
+		if bad := ask(f.boss, "agy", ad0, tc[0], tc[1]); bad.Error != "bad_request" {
+			t.Errorf("agy %s: %+v", name, bad)
+		}
+	}
+	ag1 := ask(f.boss, "agy", ad0, "swift-3", "medium")
+	if !ag1.OK {
+		t.Fatalf("agy swift-3 medium: %+v", ag1)
+	}
+	until(t, "agy set_model swift-3-medium", func() bool { return agySent(t, ad0) == "model:swift-3-medium text" })
+
+	// Antigravity starter inheriting swift-3 validates and applies an explicit --effort override.
+	agyStarter := StartedAgent{Agent: ag1.Agent, Run: f.childOf(t, launch.HostID, ag1.Agent).Job}
+	ad1 := agyDir(thread(21))
+	if bad := ask(agyStarter, "", ad1, "", "low"); bad.Error != "bad_request" {
+		t.Errorf("agy inherited swift-3 with unsupported effort: %+v", bad)
+	}
+	ag2 := ask(agyStarter, "", ad1, "", "high")
+	if !ag2.OK {
+		t.Fatalf("agy inherited swift-3 with explicit high: %+v", ag2)
+	}
+	until(t, "agy set_model swift-3-high", func() bool { return agySent(t, ad1) == "model:swift-3-high text" })
+}

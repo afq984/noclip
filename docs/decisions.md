@@ -282,7 +282,7 @@ bundle, download, install or update harnesses.
 
 An agent may start agents only in its own box. The new agent gets the box's settings, in its parent's mode or a
 stricter one; where "stricter" can't be established across two harnesses, noclip refuses. The parent chooses only the
-harness and the model from the box's list, then sends its task as a message. System prompts, harness settings,
+harness, the model and its effort from the box's list, then sends its task as a message. System prompts, harness settings,
 automatic reviewers and relays are never the parent's to set.
 
 Every agent noclip starts, whoever starts it, gets noclip's stock start-up text. It says how to use the box's messaging

@@ -26,12 +26,12 @@ import (
 // AgentRequest is a start or a send. Box, Agent and Run say who asks, from a
 // token the caller has checked, as it has the form of the rest.
 type AgentRequest struct {
-	Box, Agent, Run     string
-	Key                 string // the command's, its own for each request
-	To                  string // send: the receiver's ID; "" for a start
-	Name, Folder, Model string // start
-	Harness             string // start: the new agent's, or "" for that of the one that asks
-	Text                string // as the agent wrote it
+	Box, Agent, Run             string
+	Key                         string // the command's, its own for each request
+	To                          string // send: the receiver's ID; "" for a start
+	Name, Folder, Model, Effort string // start
+	Harness                     string // start: the new agent's, or "" for that of the one that asks
+	Text                        string // as the agent wrote it
 }
 
 // asked is what a start that an agent asked for has beside the app's: who asked,
@@ -80,6 +80,9 @@ func (q AgentRequest) record() (rid, sum string) {
 	asked := []string{"noclip-msg/1", q.To, q.Name, q.Folder, q.Model, q.Text}
 	if q.Harness != "" { // the others keep the digest that is saved with them
 		asked = append(asked, q.Harness)
+	}
+	if q.Effort != "" { // tagged as two fields so it can never collide with Harness or alter digests without Effort
+		asked = append(asked, "effort", q.Effort)
 	}
 	return fmt.Sprintf("b%x", hash("noclip-msg/1", q.Box, q.Agent, q.Key)), string(hash(asked...))
 }
@@ -270,7 +273,8 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 		}
 	}
 	// The start would refuse it too, but as a fault to try again.
-	if q.Name != "" && !agentwire.ValidName(q.Name) || q.Model != "" && !agentwire.ValidModel(q.Model) {
+	if q.Name != "" && !agentwire.ValidName(q.Name) || q.Model != "" && !agentwire.ValidModel(q.Model) ||
+		q.Effort != "" && !agentwire.ValidModel(q.Effort) {
 		return "", ErrNotOffered
 	}
 	other := q.Harness != "" && q.Harness != harness
@@ -280,13 +284,13 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 	if other || len(report(harness).Modes) == 0 {
 		mode = ""
 	}
-	model, effort := q.Model, ""
+	model, effort := q.Model, q.Effort
 	if model == "" && !other {
 		if model, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "model"); err != nil {
 			return "", err
 		}
 		// One of Claude Code's has the effort of the user's settings.
-		if model != "" && harness != "claude" {
+		if effort == "" && model != "" && harness != "claude" {
 			if effort, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "effort"); err != nil {
 				return "", err
 			}

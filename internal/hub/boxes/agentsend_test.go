@@ -2,7 +2,9 @@ package boxes
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,6 +118,9 @@ func TestSaveAgentRequest(t *testing.T) {
 		odd := start
 		odd.Model = model
 		refused(ErrNotOffered, odd, allow)
+		odd = start
+		odd.Effort = model
+		refused(ErrNotOffered, odd, allow)
 	}
 	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"big"}]',0)`)
 	unlisted := start
@@ -159,6 +164,7 @@ func TestSaveAgentRequest(t *testing.T) {
 		func(q *AgentRequest) { q.Text = "another" },
 		func(q *AgentRequest) { q.Name = "other" },
 		func(q *AgentRequest) { q.Model = "default" },
+		func(q *AgentRequest) { q.Effort = "high" },
 		func(q *AgentRequest) { q.Folder = "/tmp" },
 		func(q *AgentRequest) { q.To, q.Name = helper, "" },
 	} {
@@ -481,5 +487,135 @@ func TestAgentQuote(t *testing.T) {
 		if got, ok := unquote(more); ok {
 			t.Errorf("%q has a line without the mark: %q", more, got)
 		}
+	}
+}
+
+// Omitting Effort preserves existing saved digests byte-for-byte; setting Effort
+// changes the digest and cannot collide with Harness for any string.
+func TestAgentRequestRecordEffort(t *testing.T) {
+	legacySum := func(fields ...string) string {
+		h := sha256.New()
+		for _, field := range fields {
+			h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+			h.Write([]byte(field))
+		}
+		return string(h.Sum(nil))
+	}
+	base := AgentRequest{Box: "host", Agent: "a-1", Key: "k1", Name: "helper", Folder: "/tmp", Model: "big", Text: "go"}
+	_, sumPlain := base.record()
+	if want := legacySum("noclip-msg/1", "", "helper", "/tmp", "big", "go"); sumPlain != want {
+		t.Fatal("digest changed when Effort and Harness are omitted")
+	}
+	withHarness := base
+	withHarness.Harness = "codex"
+	_, sumHarness := withHarness.record()
+	if want := legacySum("noclip-msg/1", "", "helper", "/tmp", "big", "go", "codex"); sumHarness != want {
+		t.Fatal("digest changed when Effort is omitted and Harness is set")
+	}
+	withEffort := base
+	withEffort.Effort = "codex"
+	_, sumEffort := withEffort.record()
+	if sumEffort == sumPlain || sumEffort == sumHarness {
+		t.Fatal("Effort collided with omitted Effort or Harness")
+	}
+	for _, tricky := range []string{"effort:high", "effort"} {
+		a, b := base, base
+		a.Harness = tricky
+		b.Effort = "high"
+		_, sa := a.record()
+		_, sb := b.record()
+		if sa == sb {
+			t.Fatalf("Harness %q collided with Effort %q", a.Harness, b.Effort)
+		}
+	}
+	bothA, bothB := withHarness, withHarness
+	bothA.Effort, bothB.Effort = "low", "high"
+	_, sa := bothA.record()
+	_, sb := bothB.record()
+	if sa == sb || sa == sumHarness || sa == sumEffort {
+		t.Fatal("Harness+Effort digest collided")
+	}
+}
+
+// Explicit effort is validated on Claude starts both with and without --model,
+// including when the starter passes on a chosen model, and participates in key retries.
+func TestSaveAgentStartEffort(t *testing.T) {
+	f := hostFleet(t)
+	dir := t.TempDir()
+	cli := filepath.Join(f.s.Home, ".local/bin/claude")
+	check(t, os.MkdirAll(filepath.Dir(cli), 0700))
+	check(t, os.WriteFile(cli, []byte("#!/bin/sh\nargs=\nwhile [ $# -gt 0 ]; do\ncase $1 in --model|--effort) args=\"$args $1 $2\";; esac; shift\ndone\n"+
+		"echo \"run$args\" >>"+dir+"/args\nexec /bin/cat >/dev/null\n"), 0700))
+	boss, err := f.m.StartAgent(t.Context(), f.s, AgentStart{Device: "dev_phone", Key: "boss", Box: launch.HostID,
+		Harness: "claude", Folder: dir})
+	check(t, err)
+	until(t, "boss live", func() (up bool) {
+		check(t, f.db.DB.QueryRow("SELECT disposition='live' FROM box_drivers WHERE agent=?", boss.Agent).Scan(&up))
+		return up
+	})
+	ask := func(key, model, effort string) (string, error) {
+		return f.m.SaveAgentRequest(t.Context(), f.s, AgentRequest{Box: launch.HostID, Agent: boss.Agent, Run: boss.Run,
+			Key: key, Name: "helper", Model: model, Effort: effort, Text: "go"}, func() error { return nil })
+	}
+	lastRun := func() string {
+		t.Helper()
+		var got string
+		until(t, "args", func() bool {
+			b, err := os.ReadFile(dir + "/args")
+			if err != nil {
+				return false
+			}
+			ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+			got = ls[len(ls)-1]
+			return true
+		})
+		return got
+	}
+	// Without a saved list, effort alone is refused.
+	if _, err := ask("nolist", "", "high"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("effort without list: %v", err)
+	}
+	f.exec(t, `INSERT INTO harness_lists VALUES('claude','[{"value":"default","efforts":["low","high"]},{"value":"big","efforts":["low","high"]},{"value":"small"}]',0)`)
+	if _, err := ask("bad-default", "", "highest"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("unlisted effort for default: %v", err)
+	}
+	if _, err := ask("bad-small", "small", "low"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("effort for model without levels: %v", err)
+	}
+	a1, err := ask("def-high", "", "high")
+	check(t, err)
+	until(t, "a1 args", func() bool { return lastRun() == "run --effort high" })
+	// Repeat with same effort returns the saved agent; different effort or omitted effort is ErrKeyReused.
+	if again, err := ask("def-high", "", "high"); err != nil || again != a1 {
+		t.Fatalf("repeat: %q %v", again, err)
+	}
+	if _, err := ask("def-high", "", "low"); !errors.Is(err, ErrKeyReused) {
+		t.Fatalf("changed effort on repeat: %v", err)
+	}
+	if _, err := ask("def-high", "", ""); !errors.Is(err, ErrKeyReused) {
+		t.Fatalf("dropped effort on repeat: %v", err)
+	}
+	_, err = ask("big-high", "big", "high")
+	check(t, err)
+	until(t, "big-high args", func() bool { return lastRun() == "run --model big --effort high" })
+
+	// Starter's inherited model participates in explicit effort validation.
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?,?,'model',1,'big',1)", launch.HostID, boss.Agent)
+	_, err = ask("inherit-big-low", "", "low")
+	check(t, err)
+	until(t, "inherit-big-low args", func() bool { return lastRun() == "run --model big --effort low" })
+	if _, err := ask("inherit-big-bad", "", "highest"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("invalid effort with inherited model: %v", err)
+	}
+	f.exec(t, "UPDATE agent_choices SET value='small' WHERE agent=? AND kind='model'", boss.Agent)
+	if _, err := ask("inherit-small-low", "", "low"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("effort with inherited model lacking levels: %v", err)
+	}
+	f.exec(t, "UPDATE agent_choices SET value='opusplan' WHERE agent=? AND kind='model'", boss.Agent)
+	if _, err := ask("inherit-unlisted-ok", "", ""); err != nil {
+		t.Fatalf("unlisted inherited model without effort: %v", err)
+	}
+	if _, err := ask("inherit-unlisted-effort", "", "high"); !errors.Is(err, ErrNotOffered) {
+		t.Fatalf("unlisted inherited model with explicit effort: %v", err)
 	}
 }

@@ -41,7 +41,7 @@ makes afresh for each invocation and repeats on every retry of it.
 ### `start`
 
 ```json
-{"v":1,"op":"start","token":"j-4f1c.9Qm","key":"MZXW6YTBOI5GQZLSMVXA","name":"ui-author","folder":"/home/u/d/ui","model":"default","text":"Read tasks/x.md and build section 1."}
+{"v":1,"op":"start","token":"j-4f1c.9Qm","key":"MZXW6YTBOI5GQZLSMVXA","name":"ui-author","folder":"/home/u/d/ui","model":"default","effort":"high","text":"Read tasks/x.md and build section 1."}
 ```
 
 ```json
@@ -59,6 +59,11 @@ makes afresh for each invocation and repeats on every retry of it.
   the user, or by the agent that started it. An agent of another harness than its starter's gets that harness's own
   default. Until a harness that takes one has told its list, any name is taken: the harness judges it, and a wrong one
   fails the turn.
+- `effort` is one of the levels listed for the model (or for `default` when no model is named and the harness lists a
+  `default` entry, as Claude Code does), or left out. An explicit `effort` is validated even when `model` is omitted and
+  inherited from the starter; without `effort`, Codex and Antigravity inherit the starter's chosen effort along with its
+  model. When a harness has no saved list yet and `model` is named, the harness judges both `model` and `effort`; an
+  `effort` without a `model` is refused.
 - `ok` means the agent and its first message are saved, however the start then goes.
 
 ### `send`

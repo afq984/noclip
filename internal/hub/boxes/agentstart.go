@@ -84,7 +84,7 @@ type StartedAgent struct{ Agent, Run string }
 
 var (
 	ErrNotOpen    = errors.New("the box takes no new work now")
-	ErrNotOffered = errors.New("the box doesn't offer that harness, mode or model")
+	ErrNotOffered = errors.New("the box doesn't offer that harness, mode, model or effort")
 	ErrFolder     = errors.New("the folder is outside what a box mounts")
 	ErrUnknown    = errors.New("whether the agent is saved is unknown")
 	// ErrNoConversation: this computer has no conversation to go on with.
@@ -190,7 +190,8 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		return none, ErrNotOffered
 	}
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
-	if passed := q.asked != nil && q.asked.Model == ""; !passed && (q.Model != "" || q.Effort != "") {
+	// An explicit effort is always validated, even when the model is inherited or omitted.
+	if passed := q.asked != nil && q.asked.Model == "" && q.asked.Effort == ""; !passed && (q.Model != "" || q.Effort != "") {
 		list, err := r.offered(ctx, q.Harness)
 		if err != nil {
 			return none, err
@@ -198,7 +199,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 		// The harness judges a model that the user picked and the list lacks: it may take it all
 		// the same. What an agent names goes there only while there's no list, as after an update.
 		_, listed := listedModel(list, q.Model)
-		judges := h.Models && (q.asked == nil && q.Model != "" && !listed || q.asked != nil && len(list) == 0)
+		judges := h.Models && q.Model != "" && (q.asked == nil && !listed || q.asked != nil && len(list) == 0)
 		if !judges && !(AgentModels{Models: list, Value: "default"}).offers(q.Model, q.Effort) {
 			return none, ErrNotOffered
 		}

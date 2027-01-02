@@ -511,7 +511,7 @@ resolver, so private names may be visible.
   anew. Interrupt instead ends one turn and leaves the session running.
 - **agent.start.** The hub looks up the key first: a repeat is answered with the agent saved under it. Only a new key
   gets an agent ID, which the hub picks. It begins with the time of creation, so IDs sort oldest first, and that is the
-  order of a box's agents, new ones last. The user chooses harness, folder, mode and model
+  order of a box's agents, new ones last. The user chooses harness, folder, mode, model and effort
   (`docs/decisions.md`). Each harness in `welcome.boxes` whose agents the hub can start lists its `modes`, the default
   first. Only modes that don't ask are listed, as the app can't answer approvals yet: for Claude Code
   `["bypassPermissions"]`. An omitted folder means the home. Resume keeps all choices.
@@ -531,7 +531,8 @@ resolver, so private names may be visible.
   settings say. `default` is said: it's the harness's choice, and may be another model than the settings have (tried
   with 2.1.358). A model with a `defaultEffort` goes with that effort where the start names none: the hub says it to the
   harness, and the app shows it as the one in use. The choices are saved in `agent_choices`, as those of
-  `agent.configure`, with the request 0.
+  `agent.configure`, with the request 0. Agents starting other agents choose models and efforts from the same saved
+  `harness_lists` (`noclip-api start --model --effort`; [agent-messages.md](agent-messages.md)).
 - **Asking a harness for its models** (`internal/hub/boxes/asking.go`). With `welcome.boxes.askModels`, the app sends
   `models.ask{harness}` when somebody is about to pick one, and waits for nothing: the list comes with the boxes. The hub
   starts the host's program as for an agent there, in a new folder below `$XDG_RUNTIME_DIR/noclip/models`, which is the
