@@ -129,6 +129,14 @@ go_library(
     ],
 )
 
+filegroup(
+    name = "prod_sources",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+)
+
 go_test(
     name = "boxes_test",
     timeout = "long",  # On a busy machine a shard comes close to five minutes.
@@ -195,6 +203,7 @@ go_test(
         "history_cost_test.go",
         "host_test.go",
         "hostfolder_test.go",
+        "imports_test.go",
         "initialize_cut_test.go",
         "inputs_test.go",
         "interrupted_test.go",
@@ -269,6 +278,7 @@ go_test(
         "writer_test.go",
     ],
     data = [
+        ":prod_sources",  # keep
         "//cmd/noclip-api",  # keep
         "//cmd/noclip-box",  # keep
         "//cmd/noclip-ops",  # keep
