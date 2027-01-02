@@ -377,4 +377,14 @@ func TestAgentStartEffortCodexAndAgy(t *testing.T) {
 		t.Fatalf("agy inherited swift-3 with explicit high: %+v", ag2)
 	}
 	until(t, "agy set_model swift-3-high", func() bool { return agySent(t, ad1) == "model:swift-3-high text" })
+
+	// A legacy upgraded Antigravity parent with (plain-1, high) does not pass stale effort onto a child.
+	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", launch.HostID, agyStarter.Agent)
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',9,'plain-1',1),(?1,?2,'effort',9,'high',2)", launch.HostID, agyStarter.Agent)
+	adLegacy := agyDir(thread(24))
+	ag3 := ask(agyStarter, "", adLegacy, "", "")
+	if !ag3.OK {
+		t.Fatalf("agy child of legacy plain-1+high parent: %+v", ag3)
+	}
+	until(t, "agy child sends plain-1 without stale effort", func() bool { return agySent(t, adLegacy) == "model:plain-1 text" })
 }

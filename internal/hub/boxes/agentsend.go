@@ -294,6 +294,13 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 			if effort, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "effort"); err != nil {
 				return "", err
 			}
+			if codecs[harness].setModel != nil && effort != "" {
+				if list, err := (records{m.store}).offered(ctx, harness); err != nil {
+					return "", err
+				} else if m, ok := listedModel(list, model); ok && len(m.Efforts) == 0 {
+					effort = ""
+				}
+			}
 		}
 	}
 	source := agentSource + q.Agent

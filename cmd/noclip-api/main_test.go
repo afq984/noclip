@@ -469,7 +469,7 @@ func TestMixedVersionEffort(t *testing.T) {
 		t.Fatalf("expected 1 v2 request without retries, got %+v", got)
 	}
 
-	// Retry path: busy followed by v1 refusal resends the same v2 request once and stops.
+	// Retry path: busy followed by v1 refusal resends the same v2 request once and exits refused (1).
 	h2 := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
 		if i == 0 {
 			return `{"ok":false,"error":"busy","message":"the box is recovering"}` + "\n"
@@ -482,6 +482,27 @@ func TestMixedVersionEffort(t *testing.T) {
 	}
 	if got := h2.got(); len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) || got[0].V != msgwire.EffortVersion {
 		t.Fatalf("expected 2 identical v2 requests, got %+v", got)
+	}
+
+	// Uncertain retry paths: lost answer or unknown on a v2 hub followed by a rolled-back v1
+	// hub's bad_request must exit unsure (4) so the caller checks noclip-api list before retrying.
+	for name, first := range map[string]string{
+		"lost answer then v1 refusal": "",
+		"unknown then v1 refusal":     `{"ok":false,"error":"unknown","message":"noclip is still working on it"}` + "\n",
+	} {
+		hu := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
+			if i == 0 {
+				return first
+			}
+			return v1Reject
+		})
+		code, out, errs := command(hu.path, "task", quick, "start", "--name", "ui", "--effort", "high")
+		if code != unsure || out != "" || !strings.Contains(errs, "noclip-api list") {
+			t.Errorf("%s: code=%d out=%q errs=%q", name, code, out, errs)
+		}
+		if got := hu.got(); len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) || got[0].V != msgwire.EffortVersion {
+			t.Errorf("%s: expected 2 identical v2 requests, got %+v", name, got)
+		}
 	}
 
 	// Ordinary start without --effort still uses v: 1 and works against a v1 hub.

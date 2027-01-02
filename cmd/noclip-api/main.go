@@ -148,9 +148,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			last = errors.New(a.Message)
 		case a.Error == msgwire.Unknown:
 			last, maybe = errors.New(a.Message), true
-		case maybe && a.Error == msgwire.BadToken && !readOnly:
-			// Who asks is checked before the key, so this doesn't say
-			// what became of the earlier attempt.
+		case maybe && !readOnly && (a.Error == msgwire.BadToken || q.V != msgwire.Version && a.Error == "bad_request"):
+			// Who asks (and the protocol version on an older hub after a rollback)
+			// is checked before the key, so this doesn't say what became of the
+			// earlier attempt.
 			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q))
 		default:
 			return fail(refused, "%s", a.Message)

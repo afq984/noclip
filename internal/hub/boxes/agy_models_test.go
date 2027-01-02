@@ -317,3 +317,110 @@ func TestAgyWaitingPick(t *testing.T) {
 	p.writes(t, p.k, acpReply("session/new", told.LineID, `{"sessionId":"`+thread1+`"}`)) // no answer to this
 	p.reads(t, p.k, thread1, "", "unmatched_reply")
 }
+
+// Upgrading from an earlier hub whose pickForTurn carried a previous model's
+// effort onto an effort-less model (plain-1) clears the stale effort for both
+// already-applied and pending choices, while an explicit empty-list start with
+// plain-1 + high is still preserved, refused, and recoverable via ConfigureAgent.
+func TestAgyLegacyEffortUpgrade(t *testing.T) {
+	const id = launch.HostID
+	f := agyFleet(t)
+	dir := t.TempDir()
+	for name, data := range map[string]string{"session": thread1, "models": agyModels} {
+		check(t, os.WriteFile(dir+"/"+name, []byte(data), 0600))
+	}
+	a, err := f.m.StartAgent(t.Context(), f.s, AgentStart{
+		Device: "device", Key: "base", Box: id, Harness: "agy", Folder: dir,
+		Message: StartMessage{RID: randomRID(), Text: "One."},
+	})
+	check(t, err)
+	sent := func(want string) {
+		t.Helper()
+		until(t, want, func() bool { return agySent(t, dir) == want })
+	}
+	sent("text")
+
+	resume := func(key string) {
+		t.Helper()
+		check(t, f.m.StopAgent(t.Context(), AgentStop{Device: "device", Key: "stop-" + key, Box: id, Agent: a.Agent, Run: a.Run}))
+		f.ended(t, id, a.Agent)
+		check(t, os.Remove(dir+"/in"))
+		a.Run, err = f.m.ResumeAgent(t.Context(), f.s, AgentResume{Device: "device", Key: key, Box: id, Agent: a.Agent, Run: a.Run})
+		check(t, err)
+		f.ready(t, id, a.Agent)
+	}
+
+	// 1. Legacy already-applied choice (plain-1 + high saved with request > 0 on pre-upgrade hub).
+	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',7,'plain-1',1),(?1,?2,'effort',7,'high',2)", id, a.Agent)
+	f.exec(t, "UPDATE turn_models SET model='plain-1',effort='high',next_model=NULL,next_effort=NULL,named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
+	resume("applied")
+	f.sendsAgy(t, a, "Two.")
+	sent("model:plain-1 text")
+	if eff, err := chosen(t.Context(), f.db.DB, id, a.Agent, "effort"); err != nil || eff != "" {
+		t.Errorf("healed effort after resume: %q (%v)", eff, err)
+	}
+
+	// When Antigravity's own default is plain-1, legacy already-applied (plain-1, high) matches without set_model.
+	plainDefault := strings.Replace(agyModels, `"currentModelId":"vast-3-high"`, `"currentModelId":"plain-1"`, 1)
+	check(t, os.WriteFile(dir+"/models", []byte(plainDefault), 0600))
+	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
+	f.exec(t, "INSERT INTO agent_choices(box,agent,kind,request,value,took) VALUES(?1,?2,'model',8,'plain-1',1),(?1,?2,'effort',8,'high',2)", id, a.Agent)
+	f.exec(t, "UPDATE turn_models SET model='plain-1',effort='high',next_model=NULL,next_effort=NULL,named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
+	resume("applied-default")
+	f.sendsAgy(t, a, "Three.")
+	sent("text")
+	if eff, err := chosen(t.Context(), f.db.DB, id, a.Agent, "effort"); err != nil || eff != "" {
+		t.Errorf("healed effort matching default: %q (%v)", eff, err)
+	}
+	check(t, os.WriteFile(dir+"/models", []byte(agyModels), 0600))
+
+	// 2a. Legacy pending choice saved before upgrade, dispatched live without resuming.
+	resume("live-pending")
+	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
+	f.exec(t, "UPDATE turn_models SET model='vast-3',effort='high',next_model='plain-1',next_effort='high',named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
+	if got, err := f.m.AgentModels(t.Context(), id, a.Agent); err != nil || got.Value != "plain-1" || got.Next == nil || *got.Next != (hub.ModelUse{Model: "Plain 1"}) {
+		t.Errorf("legacy pending AgentModels: %+v (%v)", got, err)
+	}
+	f.sendsAgy(t, a, "Four.")
+	sent("model:plain-1 text")
+
+	// 2b. Legacy pending choice saved before upgrade, dispatched after a resume.
+	f.exec(t, "DELETE FROM agent_choices WHERE box=? AND agent=?", id, a.Agent)
+	f.exec(t, "UPDATE turn_models SET model='vast-3',effort='high',next_model='plain-1',next_effort='high',named_model=NULL,named_effort=NULL,level='high' WHERE box=? AND agent=?", id, a.Agent)
+	resume("resumed-pending")
+	f.sendsAgy(t, a, "Five.")
+	sent("model:plain-1 text")
+
+	// 3. Explicit empty-list start --model plain-1 --effort high: preserved through dispatch,
+	// refused on set_model error, shown as unselected with its effort, and recoverable by picking plain-1.
+	f.exec(t, "DELETE FROM harness_lists WHERE harness='agy'")
+	dir2 := t.TempDir()
+	for name, data := range map[string]string{"session": thread2, "models": agyModels, "fails-model": ""} {
+		check(t, os.WriteFile(dir2+"/"+name, []byte(data), 0600))
+	}
+	rid := randomRID()
+	b, err := f.m.StartAgent(t.Context(), f.s, AgentStart{
+		Device: "device", Key: "explicit-plain-high", Box: id, Harness: "agy", Folder: dir2,
+		Model: "plain-1", Effort: "high",
+		Message: StartMessage{RID: rid, Text: "Bad."},
+	})
+	check(t, err)
+	until(t, "explicit plain-1-high refused", func() bool {
+		s := f.appSays(t, "device")[rid]
+		return s.State == "done" && s.Outcome == "refused" && s.Reason == noModel
+	})
+	if got := agySent(t, dir2); got != "model:plain-1-high" {
+		t.Fatalf("explicit start sent %q, want model:plain-1-high", got)
+	}
+	if got, err := f.m.AgentModels(t.Context(), id, b.Agent); err != nil || got.Value != "" || got.Next == nil || *got.Next != (hub.ModelUse{Model: "Plain 1", Effort: "high"}) {
+		t.Fatalf("refused explicit AgentModels: %+v (%v)", got, err)
+	}
+	check(t, os.Remove(dir2+"/fails-model"))
+	if got, err := f.m.ConfigureAgent(t.Context(), AgentChoice{Device: "device", Key: "recover", Box: id, Agent: b.Agent, Run: b.Run, Model: "plain-1"}); err != nil ||
+		got.Value != "plain-1" || got.Next == nil || *got.Next != (hub.ModelUse{Model: "Plain 1"}) {
+		t.Fatalf("recover configure plain-1: %+v (%v)", got, err)
+	}
+	f.sendsAgy(t, b, "Recovered.")
+	until(t, "recovered plain-1", func() bool { return agySent(t, dir2) == "model:plain-1-high model:plain-1 text" })
+}

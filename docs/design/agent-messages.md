@@ -38,7 +38,8 @@ The hub gives a connection 10 s. The command waits 15 s for the answer and reads
 Every request has `v` (1, or 2 for a `start` that carries `effort`), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
 makes afresh for each invocation and repeats on every retry of it. Using `v: 2` only when `effort` is set keeps
 ordinary starts compatible with an older hub after a rollback while ensuring an older hub rejects `--effort` instead
-of silently starting an agent without it.
+of silently starting an agent without it. If an earlier `v: 2` attempt had an uncertain outcome and a retry meets a
+`bad_request` (as after a rollback before key lookup), the command exits 4 so the caller checks `noclip-api list`.
 
 ### `start`
 

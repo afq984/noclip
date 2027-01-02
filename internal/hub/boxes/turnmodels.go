@@ -91,6 +91,15 @@ func sessionUses(ctx context.Context, c *sql.Conn, k child, harness string, payl
 			t.next = &last
 		}
 	}
+	if forgets && t.next != nil && t.next.Effort != "" {
+		list, _, err := readOffered(ctx, c, harness)
+		if err != nil {
+			return err
+		}
+		if err := clearLegacyEffort(ctx, c, k.Box, agent, list, t.next); err != nil {
+			return err
+		}
+	}
 	had := t.next != nil && *t.next == said
 	switch {
 	case forgets:
@@ -182,14 +191,14 @@ const noModel = "model_gone"
 // on its own. state is "" if the message can go, "tell" if the harness is to be told first, "told"
 // if it hasn't answered, "turn" if one runs, and "refused" if it said no since the message came.
 type pick struct {
-	use              modelUse
-	state            string
-	harness, session string
-	request          int64 // that told it last
+	use                     modelUse
+	state                   string
+	agent, harness, session string
+	request                 int64 // that told it last
 }
 
 // pickBefore finds that for ?3, a message to ?2 in the box ?1.
-const pickBefore = `SELECT s.harness,coalesce(s.session,''),coalesce(t.next_model,''),coalesce(t.next_effort,''),
+const pickBefore = `SELECT s.agent,s.harness,coalesce(s.session,''),coalesce(t.next_model,''),coalesce(t.next_effort,''),
 		(t.next_model,t.next_effort) IS (t.named_model,t.named_effort),t.request,t.request>?3,d.turn IS NOT NULL,
 		coalesce(i.outcome,'notWritten'),coalesce(e.kind,'')
 	FROM box_starts s JOIN box_drivers d USING(box,job) JOIN turn_models t ON t.box=s.box AND t.agent=s.agent
@@ -201,7 +210,7 @@ const pickBefore = `SELECT s.harness,coalesce(s.session,''),coalesce(t.next_mode
 func waitingPick(ctx context.Context, db rowReader, w input) (p pick, err error) {
 	var named, turn, newer bool
 	var written, answer string
-	err = db.QueryRowContext(ctx, pickBefore, w.Box, w.Job, w.HubID).Scan(&p.harness, &p.session, &p.use.Model, &p.use.Effort,
+	err = db.QueryRowContext(ctx, pickBefore, w.Box, w.Job, w.HubID).Scan(&p.agent, &p.harness, &p.session, &p.use.Model, &p.use.Effort,
 		&named, &p.request, &newer, &turn, &written, &answer)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -219,6 +228,41 @@ func waitingPick(ctx context.Context, db rowReader, w input) (p pick, err error)
 	return p, err
 }
 
+// explicitStartEffort reports whether use is the agent's unapplied initial start
+// choice (request=0 in agent_choices, with no newer choice taken).
+func explicitStartEffort(ctx context.Context, db rowReader, box, agent string, use modelUse) (bool, error) {
+	if use.Model == "" || use.Effort == "" {
+		return false, nil
+	}
+	var mReq, eReq int64
+	var mVal, eVal string
+	err := db.QueryRowContext(ctx, `SELECT
+		coalesce((SELECT request FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='model' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),-1),
+		coalesce((SELECT value FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='model' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),''),
+		coalesce((SELECT request FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='effort' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),-1),
+		coalesce((SELECT value FROM agent_choices WHERE box=?1 AND agent=?2 AND kind='effort' AND took IS NOT NULL ORDER BY took DESC LIMIT 1),'')`,
+		box, agent).Scan(&mReq, &mVal, &eReq, &eVal)
+	return mReq == 0 && eReq == 0 && mVal == use.Model && eVal == use.Effort, err
+}
+
+// clearLegacyEffort clears an effort that an earlier hub carried over onto an
+// effort-less model, while preserving an explicit unapplied start choice.
+func clearLegacyEffort(ctx context.Context, db rowReader, box, agent string, list []claude.Model, use *modelUse) error {
+	if use == nil || use.Effort == "" {
+		return nil
+	}
+	m, ok := listedModel(list, use.Model)
+	if !ok || len(m.Efforts) > 0 {
+		return nil
+	}
+	explicit, err := explicitStartEffort(ctx, db, box, agent, *use)
+	if err != nil || explicit {
+		return err
+	}
+	use.Effort = ""
+	return nil
+}
+
 // tellModel tells the harness what the user picked before the held message w begins a turn, and
 // says whether w can go now. The harness's answer wakes the loop, which looks at w again.
 func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error) {
@@ -231,6 +275,9 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		return false, err
 	}
 	use := p.use
+	if err := clearLegacyEffort(ctx, r.local.db.DB, w.Box, p.agent, list, &use); err != nil {
+		return false, err
+	}
 	if m, ok := listedModel(list, use.Model); ok && use.Effort == "" {
 		use.Effort = m.Usual
 	}
@@ -373,21 +420,28 @@ func (r records) turnModels(ctx context.Context, box, agent, harness string) (Ag
 	if err != nil {
 		return AgentModels{}, err
 	}
-	words := func(use modelUse) (value string, said hub.ModelUse) {
+	words := func(use modelUse, keepInvalid bool) (value string, said hub.ModelUse) {
 		switch m, ok := listedModel(list, use.Model); {
 		case !ok:
 			return "", hub.ModelUse(use)
 		case len(m.Efforts) == 0:
+			if keepInvalid && use.Effort != "" {
+				return "", hub.ModelUse{Model: m.Name, Effort: use.Effort}
+			}
 			return m.Value, hub.ModelUse{Model: m.Name}
 		default:
 			return m.Value, hub.ModelUse{Model: m.Name, Effort: cmp.Or(use.Effort, m.Usual)}
 		}
 	}
 	a := AgentModels{Models: list}
-	value, now := words(t.now)
+	value, now := words(t.now, false)
 	a.Value, a.Name, a.Effort = value, now.Model, now.Effort
 	if t.next != nil {
-		value, next := words(*t.next)
+		keep, err := explicitStartEffort(ctx, r.db.DB, box, agent, *t.next)
+		if err != nil {
+			return AgentModels{}, err
+		}
+		value, next := words(*t.next, keep)
 		a.Value, a.Next = value, &next
 	}
 	return a, nil
