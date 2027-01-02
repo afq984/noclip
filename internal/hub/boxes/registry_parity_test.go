@@ -1,0 +1,242 @@
+package boxes
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/afq984/noclip/internal/box/harness"
+	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/agy"
+	"github.com/afq984/noclip/internal/hub/boxes/agy/agytest"
+	"github.com/afq984/noclip/internal/hub/boxes/codex"
+	"github.com/afq984/noclip/internal/hub/boxes/folder"
+	"github.com/afq984/noclip/internal/hub/boxes/ops"
+	"github.com/afq984/noclip/internal/hub/history"
+	"github.com/afq984/noclip/internal/hub/store"
+	"github.com/afq984/noclip/internal/testbin"
+)
+
+// TestHarnessRegistryParity verifies that harness IDs stay in sync across
+// internal/box/harness.Table, internal/hub/boxes (Harnesses, codecs, records,
+// hostHarnesses, inRuns, model-asking), internal/hub/history, and the built
+// cmd/noclip-ops binary.
+func TestHarnessRegistryParity(t *testing.T) {
+	var tableIDs []string
+	seen := map[string]bool{}
+	for _, e := range harness.Table {
+		if e.Name == "" || seen[e.Name] {
+			t.Fatalf("harness.Table has invalid or duplicate name %q", e.Name)
+		}
+		seen[e.Name] = true
+		tableIDs = append(tableIDs, e.Name)
+	}
+	slices.Sort(tableIDs)
+
+	t.Run("boxes", func(t *testing.T) {
+		listed := Harnesses()
+		var harnessIDs []string
+		var modelIDs []string
+		var wantHost []string
+		for _, h := range listed {
+			harnessIDs = append(harnessIDs, h.Kind)
+			if h.Models {
+				modelIDs = append(modelIDs, h.Kind)
+			}
+			if h.allows(launch.HostID) {
+				wantHost = append(wantHost, h.Kind)
+			}
+		}
+		slices.Sort(harnessIDs)
+		if !slices.Equal(harnessIDs, tableIDs) {
+			t.Errorf("Harnesses() kinds = %v, want %v (harness.Table)", harnessIDs, tableIDs)
+		}
+
+		codecIDs := slices.Sorted(maps.Keys(codecs))
+		if !slices.Equal(codecIDs, tableIDs) {
+			t.Errorf("codecs keys = %v, want %v (harness.Table)", codecIDs, tableIDs)
+		}
+		for _, id := range tableIDs {
+			c := codecs[id]
+			if c.line == "" || c.payload == 0 || c.decode == nil || c.suspends == nil || c.stderr == nil ||
+				c.doing == nil || c.view == nil || c.launch == nil || c.dispatch == nil || c.refuse == nil || len(c.modes) == 0 {
+				t.Errorf("codecs[%q] is missing required fields", id)
+			}
+			if unknownHarness(id) {
+				t.Errorf("unknownHarness(%q) = true, want false", id)
+			}
+			if !runs(id) {
+				t.Errorf("runs(%q) = false, want true", id)
+			}
+		}
+		for _, bad := range []string{"", "unknown"} {
+			if !unknownHarness(bad) {
+				t.Errorf("unknownHarness(%q) = false, want true", bad)
+			}
+			if runs(bad) {
+				t.Errorf("runs(%q) = true, want false", bad)
+			}
+		}
+
+		gotHost := hostHarnesses()
+		slices.Sort(gotHost)
+		slices.Sort(wantHost)
+		if !slices.Equal(gotHost, wantHost) {
+			t.Errorf("hostHarnesses() = %v, want %v", gotHost, wantHost)
+		}
+		for _, id := range gotHost {
+			if !seen[id] {
+				t.Errorf("hostHarnesses() includes %q, absent from harness.Table", id)
+			}
+		}
+
+		// Verify SQL inRuns matches harness.Table exactly (both membership and parsed literal list).
+		db, err := store.Open(filepath.Join(t.TempDir(), "state"))
+		check(t, err)
+		t.Cleanup(func() { db.Close() })
+		for _, id := range tableIDs {
+			var ok bool
+			check(t, db.DB.QueryRow("SELECT ? "+inRuns, id).Scan(&ok))
+			if !ok {
+				t.Errorf("SQL %s rejected %q", inRuns, id)
+			}
+		}
+		var badOK bool
+		check(t, db.DB.QueryRow("SELECT ? "+inRuns, "unknown").Scan(&badOK))
+		if badOK {
+			t.Errorf("SQL %s accepted unknown harness", inRuns)
+		}
+		body, ok := strings.CutPrefix(inRuns, "IN (")
+		body, ok2 := strings.CutSuffix(body, ")")
+		if !ok || !ok2 {
+			t.Fatalf("unexpected inRuns form %q", inRuns)
+		}
+		var sqlIDs []string
+		for part := range strings.SplitSeq(body, ",") {
+			sqlIDs = append(sqlIDs, strings.Trim(strings.TrimSpace(part), "'"))
+		}
+		slices.Sort(sqlIDs)
+		if !slices.Equal(sqlIDs, tableIDs) {
+			t.Errorf("inRuns literals = %v, want %v", sqlIDs, tableIDs)
+		}
+
+		questionIDs := slices.Sorted(maps.Keys(questions))
+		slices.Sort(modelIDs)
+		if !slices.Equal(questionIDs, modelIDs) {
+			t.Errorf("asking questions keys = %v, want %v (Harnesses with Models)", questionIDs, modelIDs)
+		}
+	})
+
+	t.Run("history", func(t *testing.T) {
+		home := t.TempDir()
+		claudePath := filepath.Join(home, ".claude", "projects", "-w", "11111111-1111-4111-8111-111111111111.jsonl")
+		check(t, os.MkdirAll(filepath.Dir(claudePath), 0o700))
+		check(t, os.WriteFile(claudePath, []byte(`{"type":"user","cwd":"/w","message":{"role":"user","content":"Hello Claude"}}`+"\n"), 0o600))
+
+		codexPath := filepath.Join(home, ".codex", "sessions", "2026", "12", "24", "rollout-2026-12-24T10-00-00-22222222-2222-4222-8222-222222222222.jsonl")
+		check(t, os.MkdirAll(filepath.Dir(codexPath), 0o700))
+		check(t, os.WriteFile(codexPath, []byte(
+			`{"type":"session_meta","payload":{"cwd":"/w"}}`+"\n"+
+				`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Hello Codex"}]}}`+"\n"), 0o600))
+
+		const agySession = "33333333-3333-4333-8333-333333333333"
+		ag := agytest.New(t, home, agySession, "/w")
+		ag.Asks("Hello Agy")
+		ag.Close()
+
+		c := history.New(home)
+		found := map[string]bool{}
+		for _, s := range c.Sessions() {
+			if !seen[s.Kind] {
+				t.Errorf("history.Sessions returned unknown kind %q", s.Kind)
+			}
+			if h, ok := c.Head(s); ok && h.Title != "" {
+				found[s.Kind] = true
+			}
+		}
+		historyIDs := slices.Sorted(maps.Keys(found))
+		if !slices.Equal(historyIDs, tableIDs) {
+			t.Errorf("history discovered kinds = %v, want %v (harness.Table)", historyIDs, tableIDs)
+		}
+	})
+
+	t.Run("noclip-ops", func(t *testing.T) {
+		harnessOps := map[string][]ops.Served{
+			harness.Antigravity: agy.Ops,
+			harness.Codex:       codex.Ops,
+		}
+		for kind, list := range harnessOps {
+			if !seen[kind] {
+				t.Errorf("harnessOps includes %q, absent from harness.Table", kind)
+			}
+			if len(list) == 0 {
+				t.Errorf("harnessOps[%q] is empty", kind)
+			}
+		}
+		for kind, c := range codecs {
+			usesOps := c.recent != nil || c.loginRefused != nil || (c.view != nil && c.view.bind)
+			if usesOps && len(harnessOps[kind]) == 0 {
+				t.Errorf("codec %q uses ops.Place but has no registered Ops slice in parity table", kind)
+			}
+		}
+
+		expected := map[string]string{} // op name -> owner
+		addOps := func(owner string, list []ops.Served) {
+			for _, name := range ops.Names(list) {
+				if name == "" {
+					t.Errorf("%s has an op with empty name", owner)
+					continue
+				}
+				if !strings.HasPrefix(name, owner+".") {
+					t.Errorf("%s op %q does not start with %q", owner, name, owner+".")
+				}
+				if prev, dup := expected[name]; dup {
+					t.Errorf("duplicate op name %q in %s and %s", name, prev, owner)
+				}
+				expected[name] = owner
+			}
+		}
+		addOps("folder", folder.Ops)
+		for _, kind := range slices.Sorted(maps.Keys(harnessOps)) {
+			addOps(kind, harnessOps[kind])
+		}
+
+		bin := testbin.RequireBinary(t, "NOCLIP_OPS_BIN")
+		home := t.TempDir()
+		probe := func(name string) string {
+			t.Helper()
+			req, err := json.Marshal(struct {
+				Name, Home string
+				Q          int
+			}{name, home, 0})
+			check(t, err)
+			cmd := exec.CommandContext(t.Context(), bin)
+			cmd.Stdin = bytes.NewReader(append(req, '\n'))
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("noclip-ops %q exited with %v: %s", name, err, out)
+			}
+			var got struct{ Failed string }
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("noclip-ops %q bad JSON %q: %v", name, out, err)
+			}
+			return got.Failed
+		}
+
+		const unknownReply = "not one of this program's"
+		if got := probe("parity.unregistered"); got != unknownReply {
+			t.Fatalf("noclip-ops probe for unregistered op returned Failed=%q, want %q", got, unknownReply)
+		}
+		for _, name := range slices.Sorted(maps.Keys(expected)) {
+			if got := probe(name); got == unknownReply {
+				t.Errorf("noclip-ops binary does not serve %q (from %s)", name, expected[name])
+			}
+		}
+	})
+}

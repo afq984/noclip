@@ -128,6 +128,15 @@ func (f Func[Q, A]) serve(ctx context.Context, home string, asked json.RawMessag
 	return failed
 }
 
+// Names returns the registered operation names of all, in order.
+func Names(all []Served) []string {
+	out := make([]string, len(all))
+	for i, f := range all {
+		out[i] = f.name()
+	}
+	return out
+}
+
 // Serve answers the one request on in, which doesn't end after it.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, all []Served) error {
 	var r request

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,11 @@ func TestPlaces(t *testing.T) {
 				t.Fatalf("%.200s, %v", fmt.Sprintf("%q", got), err)
 			}
 		})
+	}
+}
+
+func TestNames(t *testing.T) {
+	if got := Names([]Served{where}); !slices.Equal(got, []string{"where"}) {
+		t.Fatalf("Names = %v, want [where]", got)
 	}
 }
