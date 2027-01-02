@@ -668,6 +668,110 @@ func TestUnreadLimitLateDiscard(t *testing.T) {
 	p.status(t, p.k, "ready/closing")
 }
 
+// A suspended agent that writes on is paused by the box at its stream's limit.
+// That must let it reach the hub's own limit, even where the last confirmation
+// trails the saved offset, and not cost another suspended agent its output.
+func TestUnreadLimitAtStreamLimit(t *testing.T) {
+	if journal.StreamLimit < unreadLimit {
+		t.Fatalf("the box stops a stream at %d, before the hub's limit of %d", journal.StreamLimit, unreadLimit)
+	}
+	budget := journal.New(t.TempDir(), 256<<20)
+	flood, w := journalPipe(t, budget)
+	beside, besideWriter := journalPipe(t, budget)
+	const diag = "saved, not confirmed"
+	fillPipe(t, flood, w, diag)
+	fillPipe(t, beside, besideWriter, diag)
+
+	p := readyPeer(t)
+	k, other := p.k, p.claude(t, p.b, secondLine, 2)
+	p.exec(t, "UPDATE box_processes SET adapter_version=90, adapter_state=x'61'") // suspends both
+	ch := p.pass(t, outputPass{}, k, other)
+	watch := startPeer(t, p.l, p.b.Instance)
+	list := func(full bool) {
+		t.Helper()
+		a, b := flood.Status(), beside.Status()
+		a.Full, b.Full = a.Full || full, b.Full || full
+		listed(t, watch, wire.Process{Number: k.Process, Stdout: wire.Stream{End: 1}, Stderr: a},
+			wire.Process{Number: other.Process, Stdout: wire.Stream{End: 1}, Stderr: b})
+	}
+	list(false)
+	p.c = startPeer(t, p.l, p.b.Instance)
+	for _, k := range []child{k, other} {
+		p.k = k
+		p.reply(t, "stdout", 0, 0, "x", false)
+		p.reply(t, "stderr", 0, 0, diag, false)
+	}
+	prev := finishPass(t, ch, false)
+	for _, k := range []child{k, other} {
+		if got := prev.seen[k]; !got.Capped || got.automatic || got.savedErr != int64(len(diag)) {
+			t.Fatalf("not suspended with its stderr saved: %+v", got)
+		}
+	}
+
+	go func() {
+		chunk := make([]byte, 1<<20)
+		for { // until the pipe is closed
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	until(t, "the stream to pause", func() bool { return flood.Status().Paused })
+	if got := flood.Status(); got.Full || got.End != journal.StreamLimit {
+		t.Fatalf("paused at %+v", got)
+	}
+	fillPipe(t, beside, besideWriter, "more")
+	if got := beside.Status(); got.Full || got.Paused {
+		t.Fatalf("the neighbour is at %+v", got)
+	}
+	// The box counts what was saved and not confirmed. The hub confirms it, and the
+	// stream goes on to the hub's own limit. The neighbour isn't asked for anything.
+	n := int64(len(diag))
+	confirm := func() {
+		t.Helper()
+		p.k = k
+		p.reply(t, "stdout", 1, 0, "", false)
+		end := flood.Status().End
+		p.wantRead(t, "stderr", end, n)
+		check(t, wire.Write(p.c, flood.Read(end, n)))
+	}
+	ch = p.pass(t, prev, k, other)
+	list(false)
+	confirm()
+	prev = finishPass(t, ch, true)
+	p.status(t, k, "ready/open")
+	until(t, "the stream to pause again", func() bool { return flood.Status().End == journal.StreamLimit+n })
+	ch = p.pass(t, prev, k, other)
+	list(false)
+	confirm()
+	prev = finishPass(t, ch, false)
+	for _, c := range []struct{ agent, cutOff string }{{firstLine, "limit"}, {secondLine, ""}} {
+		a, err := readAgent(t.Context(), p.db, p.b.ID, c.agent)
+		check(t, err)
+		if a.Driver.CutOff != c.cutOff {
+			t.Errorf("%s: %+v, want cut off by %q", c.agent, a.Driver, c.cutOff)
+		}
+	}
+
+	// A full box still has what both hold discarded.
+	ch = p.pass(t, prev, k, other)
+	list(true)
+	for _, want := range []wire.Request{
+		{Process: k.Process, Stream: "stdout", Offset: 1},
+		{Process: k.Process, Stream: "stderr", Offset: flood.Status().End},
+		{Process: other.Process, Stream: "stdout", Offset: 1},
+		{Process: other.Process, Stream: "stderr", Offset: beside.Status().End},
+	} {
+		var q wire.Request
+		check(t, wire.Read(p.c, &q))
+		if q.Op != "read" || q.Process != want.Process || q.Stream != want.Stream || q.Offset != want.Offset || q.Consumed != want.Offset {
+			t.Fatalf("got %+v, want all of %+v confirmed", q, want)
+		}
+		check(t, wire.Write(p.c, wire.Reply{First: q.Consumed}))
+	}
+	finishPass(t, ch, true)
+}
+
 // A restored database can be many journal lengths behind both pipes.
 // Count only retained bytes, even when reopening an existing suspension.
 func TestUnreadLimitAfterGap(t *testing.T) {

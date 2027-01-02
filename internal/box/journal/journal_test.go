@@ -226,3 +226,69 @@ func TestConsumptionNotifications(t *testing.T) {
 		t.Fatalf("ordinary confirmation changed counter from %d to %d", freed, after)
 	}
 }
+
+func awaitStatus(t *testing.T, s *Stream, want wire.Stream) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Status() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("got %+v, want %+v", s.Status(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A stream at its own cap pauses alone, and isn't reported as full.
+func TestStreamCap(t *testing.T) {
+	b := New(t.TempDir(), 10)
+	if b.perStream != 64<<20 {
+		t.Fatalf("a stream may hold %d bytes, want 64 MiB", b.perStream)
+	}
+	b.perStream = 4
+	s, w := pipe(t, b, "abcdefghi")
+	defer s.Forget()
+	awaitStatus(t, s, wire.Stream{End: 4, Paused: true})
+	if n, err := unix.IoctlGetInt(int(w.Fd()), unix.TIOCINQ); err != nil || n != 5 {
+		t.Fatalf("want five bytes left in pipe, got %d, err %v", n, err)
+	}
+	other, otherWriter := pipe(t, b, "xy")
+	defer other.Forget()
+	awaitStatus(t, other, wire.Stream{End: 2})
+
+	// A read releases nothing. A confirmation makes room for as much.
+	if r := s.Read(4, 0); r.Error != "" || r.Full || s.Status().End != 4 {
+		t.Fatalf("%+v %+v", r, s.Status())
+	}
+	before := b.Wait(0, 0)
+	if r := s.Read(4, 3); r.Error != "" || b.Wait(before, 0) <= before {
+		t.Fatalf("no notification when the pause ended: %+v", r)
+	}
+	awaitStatus(t, s, wire.Stream{End: 7, Paused: true})
+
+	// The cap of all streams still stops and reports every one.
+	if _, err := otherWriter.WriteString("z"); err != nil {
+		t.Fatal(err)
+	}
+	awaitStatus(t, other, wire.Stream{End: 3}) // leaves three
+	third, _ := pipe(t, b, "123456")
+	defer third.Forget()
+	awaitStatus(t, third, wire.Stream{End: 3, Full: true})
+	awaitStatus(t, other, wire.Stream{End: 3, Full: true})
+	awaitStatus(t, s, wire.Stream{End: 7, Full: true, Paused: true})
+	if r := s.Read(7, 7); r.Error != "" {
+		t.Fatal(r)
+	}
+	w.Close()
+	awaitStatus(t, s, wire.Stream{End: 9, EOF: true})
+	awaitStatus(t, third, wire.Stream{End: 4, Paused: true}) // now at its own
+}
+
+func TestEOFAtStreamCap(t *testing.T) {
+	b := New(t.TempDir(), 10)
+	b.perStream = 4
+	s, w := pipe(t, b, "abcd")
+	defer s.Forget()
+	awaitStatus(t, s, wire.Stream{End: 4, Paused: true})
+	w.Close()
+	awaitStatus(t, s, wire.Stream{End: 4, EOF: true, Paused: true})
+}

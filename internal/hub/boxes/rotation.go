@@ -226,6 +226,7 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 // A suspended agent must not consume the shared journal indefinitely.
 // Gaps and emergency acknowledgements can outrun the saved offsets.
 // Keep those offsets intact for admission and loss accounting.
+// The box stops reading a stream at journal.StreamLimit, never below this.
 const unreadLimit = 64 << 20
 
 // held is how much of a suspended agent's unread output the box has, as far as it has said.

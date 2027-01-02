@@ -527,11 +527,25 @@ box stops reading and reports that the journals are full. A child blocks when it
 quota and memory shortages also pause reading and trigger retries. Persistent I/O errors report a gap.
 The hub drains and confirms both streams even after a child exits.
 
+Each stream also has a limit of 64 MiB, so that one runaway child doesn't take its neighbours' space. There the
+box stops reading that stream alone, until the hub confirms some of it. This limit is never below the unread
+output at which the hub ends a suspended agent ([box-hub.md](box-hub.md)).
+
 A stream at a limit of its own is reported as paused, not full. Full is about the whole box, and a stream can be
 both. The box counts from the last confirmation, which can trail what the hub saved. So for a suspended agent's
 paused stream the hub confirms what it saved, and the stream goes on. Only 64 MiB of unread output ends the agent,
 after the box has said where that begins. An ended agent's paused stream may have more in its pipe, so the hub
 doesn't take its end as known.
+
+A hub that doesn't know the pause can leave a suspended agent stuck and lose the end of an ended agent's output.
+Boxes and `noclip-host` keep their box program across a hub rollback. So the order is:
+
+1. Install a hub that knows the pause, and keep it as the oldest one to roll back to.
+2. Only then install a box program that pauses streams. Each box, and `noclip-host`, uses it from its next start.
+3. Going back to a hub that doesn't know the pause takes a restart of every box, and of `noclip-host`, whose box
+   program pauses streams. Stop each before going back, and start it from the older hub, which then publishes
+   settings that name its own box program. Restarting a unit directly reuses the settings published last, and so
+   can run the newer program again.
 
 The box advances a change counter for output, status changes, starts, exits and removals. The first list page
 can wait for a higher counter or a timeout. It takes the counter before scanning. Each process entry includes

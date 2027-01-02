@@ -229,9 +229,12 @@ func TestOpenFullJournal(t *testing.T) {
 	for name, scripts := range map[string][2]string{"its own stderr": {part + "( " + flood + " ) >&2", "read -r line"},
 		"another's stdout": {part + "read -r line", flood}} {
 		t.Run(name, func(t *testing.T) {
-			f := liveFleet(t, 1)
-			f.paired(t, "device")
+			f := newFleet(t, 1)
+			f.flags = []string{"--journal-bytes", "33554432"} // less than one stream may hold
+			f.hear()
 			id := f.ids[0]
+			check(t, f.m.SetRunning(t.Context(), id, f.s, true))
+			f.paired(t, "device")
 			var dirs []string
 			for i, agent := range []string{"a", "b"} {
 				dirs = append(dirs, f.agent(t, id, agent, scripts[i]))

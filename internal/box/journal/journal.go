@@ -12,10 +12,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// StreamLimit is the most unconfirmed output one stream may hold, so that it
+// can't fill the space that all streams share. The hub ends a suspended agent at
+// its own limit, which must not be above this one.
+const StreamLimit = 64 << 20
+
 type Budget struct {
 	dir       string
 	space     *sync.Cond // protects the counter, budget and all streams
 	free      int64
+	perStream int64
 	counter   uint64
 	splice    func(int, int, int) (int64, error)
 	fallocate func(int, uint32, int64, int64) error
@@ -23,7 +29,7 @@ type Budget struct {
 
 func New(dir string, limit int64) *Budget {
 	return &Budget{
-		dir: dir, free: limit, space: sync.NewCond(new(sync.Mutex)),
+		dir: dir, free: limit, perStream: StreamLimit, space: sync.NewCond(new(sync.Mutex)),
 		splice: transfer, fallocate: unix.Fallocate,
 	}
 }
@@ -173,11 +179,14 @@ func (s *Stream) drain(r *os.File) {
 	}
 }
 
+// paused says that the stream is at its own limit. Call it with the lock held.
+func (s *Stream) paused() bool { return s.end-s.first >= s.perStream }
+
 func (s *Stream) appendFrom(fd int) (int64, error) {
 	s.space.L.Lock()
 	defer s.space.L.Unlock()
-	for s.free == 0 && !s.discarded {
-		// Notice EOF even at the cap. Wait for space only if bytes remain.
+	for (s.free == 0 || s.paused()) && !s.discarded {
+		// Notice EOF even at a cap. Wait for space only if bytes remain.
 		p := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 		if _, err := unix.Poll(p, 0); err != nil {
 			return 0, err
@@ -193,7 +202,7 @@ func (s *Stream) appendFrom(fd int) (int64, error) {
 	if s.discarded {
 		return 0, nil
 	}
-	n, err := s.splice(fd, int(s.file.Fd()), int(min(s.free, 65536)))
+	n, err := s.splice(fd, int(s.file.Fd()), int(min(s.free, s.perStream-(s.end-s.first), 65536)))
 	full := err == unix.ENOSPC || err == unix.EDQUOT || err == unix.ENOMEM || err == unix.EIO && !s.retryIO
 	s.retryIO = err == unix.EIO
 	if n > 0 {
@@ -213,7 +222,8 @@ func (s *Stream) appendFrom(fd int) (int64, error) {
 func (s *Stream) Status() wire.Stream {
 	s.space.L.Lock()
 	defer s.space.L.Unlock()
-	return wire.Stream{End: s.end, EOF: s.done && s.gap == nil, Gap: s.gap != nil, Full: s.free == 0 || s.full}
+	return wire.Stream{End: s.end, EOF: s.done && s.gap == nil, Gap: s.gap != nil,
+		Full: s.free == 0 || s.full, Paused: s.paused()}
 }
 
 func (s *Stream) Read(offset, consumed int64) wire.Reply {
@@ -232,7 +242,7 @@ func (s *Stream) Read(offset, consumed int64) wire.Reply {
 		if err := s.fallocate(int(s.file.Fd()), punch, s.first, consumed-s.first); err != nil {
 			return wire.Reply{Error: err.Error()}
 		}
-		if s.free == 0 {
+		if s.free == 0 || s.paused() {
 			s.advance()
 		}
 		s.free += consumed - s.first
