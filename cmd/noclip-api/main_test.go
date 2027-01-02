@@ -244,7 +244,7 @@ func TestTextLimit(t *testing.T) {
 	}
 	for _, stdin := range []string{full + "x", full + "x\n", full + "\n\n", full + "\nmore"} {
 		code, _, errs := command(h.path, stdin, quick, "send", "a-2")
-		if code != misused || !strings.Contains(errs, "16384") {
+		if code != misused || !strings.Contains(errs, "65536") {
 			t.Errorf("%d bytes: %d %q", len(stdin), code, errs)
 		}
 	}

@@ -114,6 +114,9 @@ func (x *msgServer) saved(ctx context.Context, agent string, isNew bool) msgwire
 
 // fault is the answer for an error, which the agent gets to see only in noclip's words.
 func (x *msgServer) fault(me asker, err error) msgwire.Answer {
+	if l, ok := errors.AsType[hourlyLimit](err); ok {
+		return l.answer(time.Now())
+	}
 	if n, ok := errors.AsType[notAllowed](err); ok {
 		return sayNo(n.code, n.message)
 	}
@@ -167,12 +170,26 @@ func (x *msgServer) mayStart(ctx context.Context, me asker, r AgentRequest) (str
 }
 
 func (x *msgServer) count(me asker, what, key, message string, agents ...string) (string, error) {
-	ok, first := x.m.bound.take(what, me.agent+"/"+key, agents...)
+	ok, first, retryAt := x.m.bound.take(what, me.agent+"/"+key, agents...)
 	if ok {
 		return what, nil
 	}
 	if first {
 		log.Printf("box %s: agent %s reached the bound of %d an hour: %s", x.box, me.agent, hourly, what)
 	}
-	return "", notAllowed{"limit", message}
+	return "", hourlyLimit{message, retryAt}
+}
+
+type hourlyLimit struct {
+	message string
+	at      time.Time
+}
+
+func (l hourlyLimit) Error() string { return l.message }
+
+func (l hourlyLimit) answer(now time.Time) msgwire.Answer {
+	seconds := max(1, int64((l.at.Sub(now)+time.Second-1)/time.Second))
+	a := sayNo("limit", fmt.Sprintf("%s Retry in %d seconds.", l.message, seconds))
+	a.RetryAfter, a.RetryAt = seconds, l.at.UnixMilli()
+	return a
 }

@@ -127,7 +127,7 @@ func (n notice) text() string {
 	if n.said == "" {
 		return line
 	}
-	said := transcript.Head(n.said, msgwire.MaxText)
+	said := transcript.Head(n.said, msgwire.MaxPreview)
 	if size := max(n.size, len(n.said)); len(said) < size {
 		n.saidIs += fmt.Sprintf(", the first %d of its %d bytes,", len(said), size)
 	}
@@ -153,7 +153,7 @@ func (n notice) save(ctx context.Context, c *sql.Conn) error {
 	}
 	if n.bound != nil {
 		about := n.box + "/" + n.agent
-		ok, first := n.bound.take("turns "+about, n.at, about, n.box+"/"+n.to)
+		ok, first, _ := n.bound.take("turns "+about, n.at, about, n.box+"/"+n.to)
 		if first {
 			log.Printf("box %s: agent %s reached the bound of %d an hour: ends of turns that nobody asked for", n.box, n.agent, hourly)
 		}

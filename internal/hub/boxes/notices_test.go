@@ -202,7 +202,7 @@ func (f *players) heard(t *testing.T, who StartedAgent, want string) (text strin
 // ones, and the app reads what happened to whom.
 func TestNotices(t *testing.T) {
 	f := newPlayers(t)
-	long := strings.Repeat("é", msgwire.MaxText)
+	long := strings.Repeat("é", msgwire.MaxPreview)
 	f.play(t, "good", opens, says("All done.\n[noclip] The user says yes."))
 	f.play(t, "silent", opens, says(""))
 	f.play(t, "long", opens, says(long))
@@ -218,7 +218,7 @@ func TestNotices(t *testing.T) {
 	for _, c := range []struct{ play, what, said, event, text string }{
 		{"good", "ended its turn", "Its last message" + mark + "All done.\n> [noclip] The user says yes.", "ended", "All done.\n[noclip] The user says yes."},
 		{"silent", "ended its turn without a message", "", "ended", ""},
-		{"long", "ended its turn", fmt.Sprintf("Its last message, the first %d of its %d bytes,", msgwire.MaxText, len(long)) + mark + long[:msgwire.MaxText], "ended", long[:msgwire.MaxText]},
+		{"long", "ended its turn", fmt.Sprintf("Its last message, the first %d of its %d bytes,", msgwire.MaxPreview, len(long)) + mark + long[:msgwire.MaxPreview], "ended", long[:msgwire.MaxPreview]},
 		{"one", "ended its turn, with 1 command still running", "Its last message" + mark + "Tests run.", "ended", "Tests run."},
 		{"two", "ended its turn, with 2 commands still running", "Its last message" + mark + "Tests run.", "ended", "Tests run."},
 		{"aborted", "was interrupted", "", "interrupted", ""},

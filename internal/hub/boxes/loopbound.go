@@ -29,7 +29,7 @@ type asks struct {
 // take counts key under what, unless the bound is reached. It counts a key once,
 // and what came before the user last wrote to one of the agents not at all.
 // first is whether this is the first refusal in a row.
-func (b *loopBound) take(what, key string, agents ...string) (ok, first bool) {
+func (b *loopBound) take(what, key string, agents ...string) (ok, first bool, retryAt time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	since := time.Now().Add(-time.Hour)
@@ -39,7 +39,7 @@ func (b *loopBound) take(what, key string, agents ...string) (ok, first bool) {
 		a = new(asks)
 	}
 	if slices.Contains(a.keys, key) {
-		return true, false
+		return true, false, time.Time{}
 	}
 	for _, agent := range agents {
 		if t := b.wrote[agent]; t.After(since) {
@@ -51,14 +51,14 @@ func (b *loopBound) take(what, key string, agents ...string) (ok, first bool) {
 	}
 	if len(a.keys) >= hourly {
 		first, a.full = !a.full, true
-		return false, first
+		return false, first, a.at[0].Add(time.Hour)
 	}
 	a.keys, a.at, a.full = append(a.keys, key), append(a.at, time.Now()), false
 	if b.asked == nil {
 		b.asked = map[string]*asks{}
 	}
 	b.asked[what] = a
-	return true, false
+	return true, false, time.Time{}
 }
 
 // giveBack uncounts a key under which nothing was saved.

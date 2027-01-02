@@ -51,7 +51,7 @@ func (s *state) says(id, text string) {
 		s.Failed = false
 	}
 	if len(s.Said) == s.SaidBytes { // else its start is full
-		s.Said = append(s.Said, transcript.Head(text, msgwire.MaxText-len(s.Said))...)
+		s.Said = append(s.Said, transcript.Head(text, msgwire.MaxPreview-len(s.Said))...)
 	}
 	s.SaidBytes += len(text)
 }

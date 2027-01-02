@@ -152,8 +152,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			// Who asks is checked before the key, so this doesn't say
 			// what became of the earlier attempt.
 			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q))
-		case maybe && !readOnly && q.V != msgwire.Version && a.Error == "bad_request":
-			// An older hub after a rollback rejects v2 before looking up the key,
+		case maybe && !readOnly && (q.V != msgwire.Version || len(q.Text) > 16<<10) && a.Error == "bad_request":
+			// An older hub after a rollback rejects v2 or a large prompt before looking up the key,
 			// so qualify its refusal instead of printing "Nothing was sent." bare.
 			return fail(unsure, "the retry was refused (%s)\n%s", a.Message, mayBeSaved(q))
 		default:

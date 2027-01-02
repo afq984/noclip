@@ -21,10 +21,11 @@ const (
 
 // Limits, in bytes.
 const (
-	MaxText  = 16 << 10 // as for the user's own messages
-	MaxName  = 64       // as at agent.start
-	MaxDiff  = 1 << 20  // a presented change's diff
-	MaxTitle = 200      // its title, one line, in code points
+	MaxText    = 64 << 10
+	MaxPreview = 16 << 10 // reply previews also live in bounded checkpoints
+	MaxName    = 64       // as at agent.start
+	MaxDiff    = 1 << 20  // a presented change's diff
+	MaxTitle   = 200      // its title, one line, in code points
 	// MaxRequest holds a diff of MaxDiff, which goes as base64, or any text of
 	// MaxText however JSON escapes it.
 	MaxRequest = 1536 << 10
@@ -73,15 +74,17 @@ type Answer struct {
 	More      int       `json:"more,omitempty"`      // list: how many were left out
 	Harnesses []Harness `json:"harnesses,omitempty"` // models
 	// What present made.
-	Change   string `json:"change,omitempty"`
-	Revision int    `json:"revision,omitempty"`
-	Files    int    `json:"files,omitempty"`
-	Added    int    `json:"added,omitempty"`
-	Removed  int    `json:"removed,omitempty"`
-	Others   []int  `json:"others,omitempty"`  // earlier revisions that another agent presented
-	Several  bool   `json:"several,omitempty"` // Others are from more than one agent
-	Error    string `json:"error,omitempty"`
-	Message  string `json:"message,omitempty"` // for the agent to act on
+	Change     string `json:"change,omitempty"`
+	Revision   int    `json:"revision,omitempty"`
+	Files      int    `json:"files,omitempty"`
+	Added      int    `json:"added,omitempty"`
+	Removed    int    `json:"removed,omitempty"`
+	Others     []int  `json:"others,omitempty"`  // earlier revisions that another agent presented
+	Several    bool   `json:"several,omitempty"` // Others are from more than one agent
+	Error      string `json:"error,omitempty"`
+	Message    string `json:"message,omitempty"`     // for the agent to act on
+	RetryAfter int64  `json:"retry_after,omitempty"` // whole seconds
+	RetryAt    int64  `json:"retryAt,omitempty"`     // Unix milliseconds
 }
 
 // Agent is one the caller started.

@@ -282,6 +282,9 @@ func TestMessageBound(t *testing.T) {
 		if a.Error != code || a.OK != (code == "") {
 			t.Fatalf("%v, want %q", a, code)
 		}
+		if code == "limit" && (a.RetryAfter < 1 || a.RetryAfter > 3600 || a.RetryAt <= time.Now().UnixMilli()) {
+			t.Fatalf("missing retry time: %+v", a)
+		}
 		return a.Agent
 	}
 	start := msgwire.Request{Op: "start", Name: "x"}
@@ -340,7 +343,7 @@ func TestLoopBound(t *testing.T) {
 		var b loopBound
 		take := func(key string, want, first bool) {
 			t.Helper()
-			if ok, f := b.take("w", key, "a", "b"); ok != want || f != first {
+			if ok, f, _ := b.take("w", key, "a", "b"); ok != want || f != first {
 				t.Fatal(key, ok, f)
 			}
 		}
@@ -350,7 +353,7 @@ func TestLoopBound(t *testing.T) {
 		var all sync.WaitGroup
 		for i := range 4 * hourly {
 			all.Go(func() {
-				ok, _ := b.take("w", fmt.Sprint(i))
+				ok, _, _ := b.take("w", fmt.Sprint(i))
 				mu.Lock()
 				defer mu.Unlock()
 				if ok {
@@ -371,7 +374,7 @@ func TestLoopBound(t *testing.T) {
 		take("x", true, false)
 		take("y", false, true)
 		take("y", false, false)
-		if ok, _ := b.take("other", "y"); !ok {
+		if ok, _, _ := b.take("other", "y"); !ok {
 			t.Fatal("another count is full")
 		}
 		time.Sleep(time.Hour - time.Second)
@@ -420,5 +423,26 @@ func TestMessageStartNeedsRestart(t *testing.T) {
 	a := f.request(t, f.made, boss, msgwire.Request{Op: "start", Key: "k", Name: "x", Harness: "codex", Text: "hello"})
 	if a.OK || a.Error != "bad_request" || a.Message != "Restart box work to use Codex. Nothing was started." || f.saved(t) != before {
 		t.Fatal(a, f.saved(t), before)
+	}
+}
+
+func TestRetryTime(t *testing.T) {
+	var b loopBound
+	for i := range hourly {
+		b.take("pair", fmt.Sprint(i), "a")
+	}
+	_, _, at := b.take("pair", "extra", "a")
+	if !at.Equal(b.asked["pair"].at[0].Add(time.Hour)) {
+		t.Fatal(at)
+	}
+	for left, want := range map[time.Duration]int64{0: 1, time.Millisecond: 1, time.Second: 1, time.Second + 1: 2, time.Hour: 3600} {
+		a := (hourlyLimit{"full", at}).answer(at.Add(-left))
+		if a.RetryAfter != want || a.RetryAt != at.UnixMilli() {
+			t.Fatal(left, a)
+		}
+	}
+	b.userWrote("a")
+	if ok, _, at := b.take("pair", "extra", "a"); !ok || !at.IsZero() {
+		t.Fatal(ok, at)
 	}
 }

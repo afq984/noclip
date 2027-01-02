@@ -367,7 +367,7 @@ func (s *state) hear(params json.RawMessage, finished bool) {
 	if !finished || !said || strings.TrimSpace(p.Item.Text) == "" {
 		return
 	}
-	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxText)), len(p.Item.Text)
+	s.Said, s.SaidBytes = []byte(head(p.Item.Text, msgwire.MaxPreview)), len(p.Item.Text)
 }
 
 // begin follows the open turn by the item that begins, and returns the steered message that

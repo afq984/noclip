@@ -32,7 +32,7 @@ bytes of a socket's address.
 ## One request, one answer
 
 A connection carries one request and one answer, each a JSON object on one line, ending in a newline. A request is at
-most 1.5 MiB, which holds a 1 MiB diff and any 16 KiB text however JSON escapes it, and an answer at most 256 KiB.
+most 1.5 MiB, which holds a 1 MiB diff and any 64 KiB text however JSON escapes it, and an answer at most 256 KiB.
 The hub gives a connection 10 s. The command waits 15 s for the answer and reads nothing after its first line.
 
 Every request has `v` (1, or 2 for a `start` that carries `effort`), `op` and `token`. `start`, `send` and `present` also have `key`, at most 64 bytes, which the command
@@ -175,7 +175,7 @@ Names the caller, or with `to` an agent that it started. No `key` and no `text`:
   which the command doesn't repeat.
 - Messages go by the ID, so a rename breaks none on its way.
 
-`text` is UTF-8, not only white space, at most 16384 bytes. The command drops one final newline, the heredoc's.
+`text` is UTF-8, not only white space, at most 65536 bytes. The command drops one final newline, the heredoc's.
 
 ## Refusals
 
@@ -224,6 +224,8 @@ repeat with the same key gets the saved answer.
 one agent of the user's sets off, directly or through others. A message from the user to either agent, or for starts to
 that first one or the one that asks, starts the count anew, and so does an answer to a question of that agent's. What
 isn't saved isn't counted. The count is in memory, so a new hub starts anew.
+An hourly refusal gives `retry_after` in seconds rounded up and `retryAt` in Unix milliseconds, when the oldest
+counted request leaves the window. The separate queue limit has no predictable retry time.
 
 **The notice.** An agent hears from noclip what became of one it started, as a message that wakes it
 (`internal/hub/boxes/notices.go`):
