@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
@@ -830,4 +831,154 @@ func TestPersistedListsThroughListed(t *testing.T) {
 			t.Errorf("Listed box emptied harness %q", h)
 		}
 	}
+}
+
+// Verify Manager.changed fits models only once after final router/bind metadata is assembled:
+// a running box whose preliminary records.view output (with Router:"recovering") exceeds
+// maxBoxBytes by a few bytes must keep all selectable models intact once Router is cleared
+// for an open router, while Listed still fits the recovering startup view within maxBoxBytes.
+func TestChangedDoesNotTrimPrematurely(t *testing.T) {
+	m, f := manager(t)
+	dir := t.TempDir()
+	id := "b-01234567890123456789012345"
+	home, conf, data, runtime, stateDir := filepath.Join(dir, "home"), filepath.Join(dir, "config"), filepath.Join(dir, "data"), filepath.Join(dir, "runtime"), filepath.Join(dir, "state")
+
+	f.exec(t, `INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,create_device,create_key,create_label,create_harnesses)
+		VALUES(?,'Heavy Box',1,?,?,?,?,?,'creating','dev','k-b3','Heavy Box','["claude","codex","agy"]')`,
+		id, home, conf, data, runtime, stateDir)
+	f.exec(t, `INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+		VALUES(?,1,'p','["claude","codex","agy"]','[]',?,'[]')`, id, stateDir)
+	f.exec(t, `UPDATE boxes SET phase='running',desired_revision=1,launch_revision=1 WHERE id=?`, id)
+	f.exec(t, `INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES(?,'i-b3',1,1,1)`, id)
+
+	var configured []launch.Bind
+	var reported []launch.BindMount
+	for i := range launch.MaxBinds {
+		p := fmt.Sprintf("/work/%02d/%s", i, strings.Repeat("a", 246))
+		configured = append(configured, launch.Bind{Path: p, Write: true})
+		r := fmt.Sprintf("/old/%02d/%s", i, strings.Repeat("b", 247))
+		reported = append(reported, launch.BindMount{Bind: launch.Bind{Path: r}, Given: true})
+	}
+	check(t, launch.WriteBindMounts(conf, id, configured))
+	reportPath := launch.BindReportPath(runtime, id)
+	check(t, os.MkdirAll(filepath.Dir(reportPath), 0o700))
+	reportJSON, err := json.Marshal(launch.BindReport{Invocation: "inv-b3", Mounts: reported})
+	check(t, err)
+	check(t, os.WriteFile(reportPath, reportJSON, 0o600))
+
+	makeList := func(prefix string, n, idLen, nameLen int, efforts []string, usual string) []adapter.Model {
+		out := make([]adapter.Model, n)
+		for i := range n {
+			out[i] = adapter.Model{
+				Value:   fmt.Sprintf("%s-%03d-%s", prefix, i, strings.Repeat("v", max(0, idLen-len(prefix)-5))),
+				Name:    fmt.Sprintf("%s %03d %s", prefix, i, strings.Repeat("N", max(0, nameLen-len(prefix)-5))),
+				Efforts: efforts,
+				Usual:   usual,
+			}
+		}
+		return out
+	}
+	claudeEfforts := []string{
+		"effort-level-1", "effort-level-2", "effort-level-3", "effort-level-4",
+		"effort-level-5", "effort-level-6", "effort-level-7", "effort-level-8",
+	}
+	codexEfforts := []string{"low", "medium", "high", "xhigh"}
+	claudeList := makeList("c", 60, 128, 64, claudeEfforts, "effort-level-1")
+	codexList := makeList("x", 100, 100, 56, codexEfforts, "high")
+	agyList := makeList("a", 100, 128, 64, nil, "")
+
+	saveAll := func() {
+		t.Helper()
+		check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+			if err := saveOffered(t.Context(), c, "claude", claudeList, true); err != nil {
+				return err
+			}
+			if err := saveOffered(t.Context(), c, "codex", codexList, true); err != nil {
+				return err
+			}
+			return saveOffered(t.Context(), c, "agy", agyList, true)
+		}))
+	}
+	saveAll()
+	for h, wantN := range map[string]int{"claude": 60, "codex": 100, "agy": 100} {
+		saved, _, err := readOffered(t.Context(), f.db.DB, h)
+		check(t, err)
+		if len(saved) != wantN {
+			t.Fatalf("%s saved %d models, want %d within maxOffered", h, len(saved), wantN)
+		}
+	}
+
+	// Tune the final Agy model's display name so the preliminary recovering view exceeds
+	// maxBoxBytes by ~5 bytes while the final open-router view (which clears Router:"recovering",
+	// saving 22 bytes) fits intact within maxBoxBytes.
+	prelim, err := records{f.db}.view(t.Context(), id, nil)
+	check(t, err)
+	prelimRaw, err := json.Marshal(prelim)
+	check(t, err)
+	if delta := len(prelimRaw) - (maxBoxBytes + 5); delta > 0 {
+		for _, list := range [][]adapter.Model{agyList, codexList} {
+			for i := len(list) - 1; i >= 0 && delta > 0; i-- {
+				cut := min(delta, len(list[i].Name)-1)
+				list[i].Name = list[i].Name[:len(list[i].Name)-cut]
+				delta -= cut
+			}
+		}
+		saveAll()
+		prelim, err = records{f.db}.view(t.Context(), id, nil)
+		check(t, err)
+		prelimRaw, err = json.Marshal(prelim)
+		check(t, err)
+	}
+	if len(prelimRaw) <= maxBoxBytes || len(prelimRaw) > maxBoxBytes+15 {
+		t.Fatalf("preliminary recovering view = %d bytes, want in (%d, %d]", len(prelimRaw), maxBoxBytes, maxBoxBytes+15)
+	}
+	// Confirm premature fitting on the preliminary view would have dropped a selectable model.
+	premature := prelim
+	fitBoxModels(&premature)
+	if len(premature.ModelsOf["claude"]) == 60 && len(premature.ModelsOf["codex"]) == 100 && len(premature.ModelsOf["agy"]) == 100 {
+		t.Fatalf("expected premature fitBoxModels on preliminary view (%d bytes) to drop at least one model", len(prelimRaw))
+	}
+
+	// With an open router, Manager.changed clears Router:"recovering" before fitting once,
+	// so all 260 selectable models survive intact within maxBoxBytes.
+	var published []hub.Box
+	m.OnChange(func(b hub.Box) { published = append(published, b) })
+	open := &router{ctx: t.Context(), client: client.New("", "")}
+	m.routers[id] = open
+	defer delete(m.routers, id)
+	m.changed(id, nil)
+	if len(published) != 1 {
+		t.Fatalf("Manager.changed published %d boxes, want 1", len(published))
+	}
+	got := published[0]
+	gotRaw, err := json.Marshal(got)
+	check(t, err)
+	if got.Router != "" {
+		t.Fatalf("published Router = %q, want empty", got.Router)
+	}
+	if len(gotRaw) > maxBoxBytes {
+		t.Fatalf("published box = %d bytes, exceeds maxBoxBytes %d", len(gotRaw), maxBoxBytes)
+	}
+	if len(got.ModelsOf["claude"]) != 60 || len(got.ModelsOf["codex"]) != 100 || len(got.ModelsOf["agy"]) != 100 {
+		t.Fatalf("Manager.changed prematurely trimmed models: claude=%d codex=%d agy=%d (want 60/100/100)",
+			len(got.ModelsOf["claude"]), len(got.ModelsOf["codex"]), len(got.ModelsOf["agy"]))
+	}
+	if !reflect.DeepEqual(got.Models, got.ModelsOf["claude"]) {
+		t.Fatal("published Models diverged from ModelsOf[\"claude\"]")
+	}
+
+	// Listed (startup view, where Router:"recovering" is final) still fits within maxBoxBytes.
+	listedBoxes, err := Listed(t.Context(), f.db)
+	check(t, err)
+	idx := slices.IndexFunc(listedBoxes, func(b hub.Box) bool { return b.Box == id })
+	if idx < 0 {
+		t.Fatalf("box %s missing from Listed", id)
+	}
+	listedRaw, err := json.Marshal(listedBoxes[idx])
+	check(t, err)
+	if len(listedRaw) > maxBoxBytes {
+		t.Fatalf("Listed recovering box = %d bytes, exceeds maxBoxBytes %d", len(listedRaw), maxBoxBytes)
+	}
+	t.Logf("B3 single-pass fitting: preliminary recovering=%dB -> open published=%dB (all 260 models kept); Listed recovering=%dB",
+		len(prelimRaw), len(gotRaw), len(listedRaw))
 }

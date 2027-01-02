@@ -40,6 +40,7 @@ func Listed(ctx context.Context, db *store.Store) ([]hub.Box, error) {
 		if out[i], err = (records{db}).view(ctx, id, nil); err != nil {
 			return nil, err
 		}
+		fitBoxModels(&out[i])
 	}
 	return out, ctx.Err()
 }
@@ -102,9 +103,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 	}
 	if last != nil {
 		v.Reason, v.Agent, v.Why = last.Reason, last.Agent, last.Why
-		v, err = r.withExit(ctx, b, v)
-		fitBoxModels(&v)
-		return v, err
+		return r.withExit(ctx, b, v)
 	}
 	switch b.Phase {
 	case "creating":
@@ -122,9 +121,7 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			}
 		}
 	}
-	v, err = r.withExit(ctx, b, v)
-	fitBoxModels(&v)
-	return v, err
+	return r.withExit(ctx, b, v)
 }
 
 // kind marks the host in the app's list. A box has none.
