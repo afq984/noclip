@@ -52,9 +52,6 @@ var allowedSharedImports = map[string][]string{
 	},
 	"views.go": {boxesImportPrefix + "claude"},
 
-	// A3.2: adapter-owned SQL boundary
-	"send_states.go": {boxesImportPrefix + "agy"},
-
 	// A2.5: optional harness capabilities
 	"cleared.go":   {boxesImportPrefix + "claude"},
 	"elsewhere.go": {boxesImportPrefix + "claude", transcriptImportPrefix + "claude"},
@@ -73,11 +70,23 @@ type permanentLiteral struct {
 }
 
 // permanentSharedLiterals are intentional, permanent harness-name literals in
-// shared files required for host bootstrap or legacy wire JSON compatibility.
+// shared files required for host bootstrap, legacy wire JSON or companion tables.
 var permanentSharedLiterals = map[string]map[permanentLiteral]int{
-	"agents.go": {{fn: "readAgent", value: "claude"}: 1},      // legacy a.Session wire field
-	"host.go":   {{fn: "RecordHost", value: `["claude"]`}: 1}, // host bootstrap initial harnesses JSON
-	"list.go":   {{fn: "view", value: "claude"}: 1},           // legacy v.Models wire field
+	// Council 055 retains the rollback-compatible companion tables in
+	// ext_0015, ext_0017 and ext_0022. Pin only these predicates and erase names.
+	"agents.go": {
+		{fn: "readAgent", value: "claude"}:                                                                         1, // legacy a.Session wire field
+		{value: `EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=d.box AND q.job=d.job)`}:                        1,
+		{value: `EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn)`}: 1,
+	},
+	"send_states.go": {
+		{value: `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer))`}: 1,
+		{value: `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL)`}:                    1,
+	},
+	"prompts.go": {{value: `SELECT 1 FROM agy_questions q WHERE q.box=h.box AND q.job=h.job`}: 1},
+	"records.go": {{fn: "remove", value: "codex_commands"}: 1, {fn: "remove", value: "codex_lists"}: 1},
+	"host.go":    {{fn: "RecordHost", value: `["claude"]`}: 1}, // host bootstrap initial harnesses JSON
+	"list.go":    {{fn: "view", value: "claude"}: 1},           // legacy v.Models wire field
 }
 
 // debtSharedLiterals is the exact shrinking ratchet of temporary harness token
@@ -88,12 +97,6 @@ var permanentSharedLiterals = map[string]map[permanentLiteral]int{
 var debtSharedLiterals = map[string]map[string]int{
 	// A2.3b: history view seam
 	"agentresume.go": {"agy": 1, "claude": 1, "codex": 1},
-
-	// A3.2: adapter-owned SQL boundary
-	"prompts.go":     {"agy": 3},
-	"agents.go":      {"agy": 1, "codex": 3}, // turnOpened, keptThread, agy_questions, codex_commands
-	"records.go":     {"codex": 2},           // codex_commands, codex_lists cleanup
-	"send_states.go": {"agy": 2},             // agy_prompts
 
 	// A2.5: optional harness capabilities
 	"cleared.go":   {"claude": 1},
@@ -493,6 +496,17 @@ func readAgent(harness string) { if harness == "claude" {} }
 		errs := checkSharedLiterals([]scannedFile{base}, perm, debt)
 		if len(errs) == 0 || !strings.Contains(errs[0], "grok:1") {
 			t.Fatalf("expected grok token failure, got %v", errs)
+		}
+	})
+
+	t.Run("companion predicate expanded with another table", func(t *testing.T) {
+		f := parse(t, "prompts.go", `package boxes
+const heldQuestion = "SELECT 1 FROM agy_questions q JOIN grok_questions USING(box,job) WHERE q.box=h.box AND q.job=h.job"
+`)
+		perm := map[string]map[permanentLiteral]int{"prompts.go": permanentSharedLiterals["prompts.go"]}
+		joined := strings.Join(checkSharedLiterals([]scannedFile{f}, perm, nil), "\n")
+		if !strings.Contains(joined, "missing 1 permanent compatibility literal") || !strings.Contains(joined, "grok:1") {
+			t.Fatalf("expected companion predicate mismatch and new harness failure, got %s", joined)
 		}
 	})
 

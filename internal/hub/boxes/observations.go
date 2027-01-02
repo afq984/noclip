@@ -256,6 +256,10 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			return errStale
 		}
 	}
+	var h codec
+	if batch != nil {
+		h = codecs[batch.in.Harness]
+	}
 	last, ordinal := from, 0
 	for _, e := range events {
 		if e.End <= from || e.End < last || e.End > to || e.Kind == "" || !replay && limit >= 0 && e.End > limit && e.End != to {
@@ -278,7 +282,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 		decision := "recorded"
 		var match sql.NullInt64
 		var key, asked string
-		promptResult := e.Kind == "result" && batch != nil && codecs[batch.in.Harness].match != nil
+		promptResult := e.Kind == "result" && h.match != nil
 		messageReply := promptResult || slices.Contains([]string{"receipt", "untaken", "listed"}, e.Kind)
 		switch {
 		case messageReply || e.Kind == "control_ok" || e.Kind == "control_error":
@@ -321,8 +325,10 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 				return err
 			}
 			if e.Kind == "receipt" || e.Kind == "untaken" {
-				if err := settleSteer(ctx, c, k, uint64(match.Int64)); err != nil {
-					return err
+				if h.settleSteer != nil {
+					if err := h.settleSteer(ctx, c, k, uint64(match.Int64)); err != nil {
+						return err
+					}
 				}
 				if err := commandBegan(ctx, c, k, e); err != nil {
 					return err
@@ -331,7 +337,7 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 					return err
 				}
 			}
-			if e.Kind == "control_ok" && (batch == nil || codecs[batch.in.Harness].setModel == nil) {
+			if e.Kind == "control_ok" && h.setModel == nil {
 				if err := saveModels(ctx, c, k, asked, match.Int64, e.Payload); err != nil {
 					return err
 				}
@@ -363,8 +369,18 @@ func recordPrefix(ctx context.Context, c *sql.Conn, k child, stream string, from
 			}
 		}
 		if decision == "applied" && promptResult {
-			if err := errors.Join(tellAll(ctx, c, k, e.Turn, cancels), crossedCancel(ctx, c, k, e.Turn), agyAsked(ctx, c, k, e.Payload)); err != nil {
+			if h.cancelByResult {
+				if err := tellAll(ctx, c, k, e.Turn, cancels); err != nil {
+					return err
+				}
+			}
+			if err := crossedCancel(ctx, c, k, e.Turn); err != nil {
 				return err
+			}
+			if h.onPromptResult != nil {
+				if err := h.onPromptResult(ctx, c, k, e.Payload); err != nil {
+					return err
+				}
 			}
 		}
 		if decision == "applied" && e.Kind == "result" {

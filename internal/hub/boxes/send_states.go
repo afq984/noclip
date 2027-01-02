@@ -10,7 +10,6 @@ import (
 
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
 	"github.com/afq984/noclip/internal/hub/store"
 )
 
@@ -168,17 +167,28 @@ var receipts = []string{"acknowledged", "started", "refused", "cancelled", "disc
 
 const saidStarted, saidRefused = 1 << 1, 1 << 2
 
+const linkedPromptStarted = `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer))`
+const linkedPromptAnswer = `EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL)`
+
 // sentReceipts is what the harness said of a request r. An ID it only lists as
 // in a turn is no receipt. A turn's result that names the message which opened it is, and so is
 // that message's row in Antigravity's file, or the end of the question it answers.
-const sentReceipts = `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)|coalesce(` + cancelled + `,0)
-	|2*EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND (a.line IS NOT NULL OR a.call=a.answer)))`
+var sentReceipts string
 
-// cancelled says of an Interrupt r of Antigravity's, whose input is i, whether it ended the turn that
+func sentReceiptsSQL() string {
+	return `((SELECT coalesce(sum(DISTINCT ` + receiptBit + `),0) ` + receiptEvents + `)|coalesce(` + cancelled + `,0)
+	|2*` + linkedPromptStarted + `)`
+}
+
+// cancelled says of an Interrupt r, whose input is i, whether it ended the turn that
 // it names, or is NULL while that goes on and if it wasn't written. It gets no answer of its own.
-const cancelled = `CASE WHEN r.kind='interrupt' AND i.outcome<>'notWritten' AND r.line_version='` + agy.LineVersion + `' THEN (SELECT CAST(t.payload AS TEXT)->>'stopReason' IS 'cancelled'
+var cancelled string
+
+func cancelledSQL() string {
+	return `CASE WHEN r.kind='interrupt' AND i.outcome<>'notWritten' AND r.line_version ` + inCancelByResult + ` THEN (SELECT CAST(t.payload AS TEXT)->>'stopReason' IS 'cancelled'
 	FROM box_events t INDEXED BY box_event_turn WHERE t.box=i.box AND t.instance=i.instance AND t.process=i.process
 	AND t.turn=r.turn AND t.kind='result' AND t.decision='applied') END`
+}
 
 const receiptBit = `CASE e.kind||' '||CASE WHEN json_valid(CAST(e.payload AS TEXT))
 		THEN coalesce(CAST(e.payload AS TEXT)->>'state',CAST(e.payload AS TEXT)->>'list','') ELSE '' END
@@ -231,14 +241,18 @@ const hitLines = `(SELECT group_concat(s.correlation,' ' ORDER BY s.end_offset) 
 	WHERE s.box=i.box AND s.instance=i.instance AND s.process=i.process AND s.kind='receipt' AND s.turn=` + hitTurn + `
 	AND s.decision='applied' AND s.matched_hub_id IS NOT NULL AND instr(CAST(s.payload AS TEXT),'"state":"started"')>0)`
 
-const sendStates = `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
+var sendStates string
+
+func sendStatesSQL() string {
+	return `SELECT m.rid,m.kind,m.version,m.at,coalesce(m.reason,''),coalesce(r.state,''),coalesce(i.outcome,''),
 	` + sentReceipts + `,` + runGoing + ` AND (r.kind IS NOT 'answer' OR ` + turnGoing + `),
-	CASE WHEN EXISTS (SELECT 1 FROM agy_prompts a WHERE a.box=r.box AND a.hub_id=r.hub_id AND a.answer IS NOT NULL) THEN '' ELSE coalesce(r.line_id,'') END,
+	CASE WHEN ` + linkedPromptAnswer + ` THEN '' ELSE coalesce(r.line_id,'') END,
 	r.kind IS 'interrupt' AND (` + tookLate + ` OR i.outcome NOT IN ('pending','notWritten') AND ` + cancelled + ` IS 0),
 	CASE WHEN r.kind='interrupt' AND ` + tookLate + ` THEN coalesce(` + hitLines + `,'') ELSE '' END
 	FROM box_sends m LEFT JOIN box_requests r ON r.box=m.box AND r.hub_id=m.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key
 	WHERE m.device_id=? AND m.box IS NOT NULL AND `
+}
 
 // ReadSend returns what a device's message says now, and false if it saved none
 // under the rid. A hub that never served boxes saved none.

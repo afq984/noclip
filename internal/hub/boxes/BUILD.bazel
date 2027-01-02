@@ -248,6 +248,7 @@ go_test(
         "records_test.go",
         "refuse_test.go",
         "registry_parity_test.go",
+        "registry_sql_test.go",
         "registry_test.go",
         "release_test.go",
         "removal_test.go",

@@ -260,7 +260,10 @@ func recordSend(ctx context.Context, c *sql.Conn, s boxSend, hubID uint64, reaso
 // counts them. Of the written ones only the last 100 are looked at. A send's
 // request key begins "send/". The kind is the source up to its colon: "" for the
 // user's devices, which have none.
-const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
+var openSends string
+
+func openSendsSQL() string {
+	return `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_request_held
 	WHERE box=?1 AND job=?2 AND state='held' AND request_key GLOB 'send/*'
 	AND substr(source,1,instr(source,':'))=?5) +
 	(SELECT count(*) FROM (SELECT i.outcome,` + sentReceipts + ` AS said
@@ -269,6 +272,7 @@ const openSends = `SELECT (SELECT count(*) FROM box_requests INDEXED BY box_requ
 		AND substr(i.source,1,instr(i.source,':'))=?5
 		ORDER BY i.input_id DESC LIMIT 100)
 	WHERE outcome='pending' OR outcome='written' AND said=0)`
+}
 
 // sendChanged gives an app's message a new version in the transaction that
 // changed its state, so that the app reads it again. Only a discarded one has a

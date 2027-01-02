@@ -41,7 +41,9 @@ func agyCodec() codec {
 			return agyLine(agy.InterruptLine(adapter.LineID(w.Box, w.Source, w.Key), session))
 		},
 		linkPrompt: (*liveLoop).link, undoOpening: undoOpening,
-		singleCancelPerTurn:   true,
+		singleCancelPerTurn: true, cancelByResult: true,
+		onPromptResult:        agyAsked,
+		beforeDispatch:        func(r *router, ctx context.Context, g *gate, w input) { g.above = r.agyAbove(ctx, w) },
 		forgetsModelOnRestart: true, forgetsEffortOnRestart: true,
 		setModel: func(id, session string, use modelUse) (inputLine, error) {
 			return agyLine(agy.ModelLine(id, session, use.Model, use.Effort))
@@ -137,6 +139,24 @@ func agyAsked(ctx context.Context, c *sql.Conn, k child, p []byte) error {
 	}
 	return changeOne(ctx, c, "INSERT INTO agy_questions(box,job,call,since) SELECT id,?,?,last_request_id FROM boxes WHERE id=?",
 		k.Job, asked.Question, k.Box)
+}
+
+// unseen has a question wait for a later message than w, if whoever wrote w hadn't seen it: they
+// had seen that many of the agent's turns end. An answer that still waits then goes on waiting too.
+func unseen(ctx context.Context, c *sql.Conn, w input, seen int64) error {
+	_, err := c.ExecContext(ctx, `UPDATE agy_questions AS q SET since=? WHERE box=? AND job=?
+		AND EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=q.box AND d.job=q.job AND d.completions<>?)`, w.HubID, w.Box, w.Job, seen)
+	return err
+}
+
+// awaits says that a run waits for the answer to a question, which no open turn took yet, and that
+// source may give it, saw it (as in unseen, nil if it doesn't say) and has none on hold. So there's
+// room for that one behind a full queue.
+func awaits(ctx context.Context, c *sql.Conn, k child, source string, seen *int64) (ok bool, err error) {
+	return ok, c.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=?1 AND q.job=?2 AND `+mayAnswer("?3")+`
+		AND EXISTS (SELECT 1 FROM box_drivers d WHERE d.box=q.box AND d.job=q.job AND d.turn IS NULL AND d.completions=coalesce(?4,d.completions))
+		AND NOT EXISTS (SELECT 1 FROM box_requests h INDEXED BY box_request_held
+			WHERE h.box=?1 AND h.job=?2 AND h.state='held' AND h.source=?3 AND h.hub_id>q.since))`, k.Box, k.Job, source, seen).Scan(&ok)
 }
 
 // agyTakesNext makes the next message on hold the next prompt, if no turn is open. Antigravity

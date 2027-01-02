@@ -97,12 +97,16 @@ func boxDrivers(ctx context.Context, db *store.Store, box string) ([]boxDriver, 
 // process p has open. Codex's can open with the receipt of a prompt, and nothing that
 // names it later changes that. A turn opened at reservation has no opening
 // event. Its handle comes from the input allocated to the prompt.
-const turnOpened = `coalesce(CASE d.harness WHEN 'codex' THEN (SELECT min(t.end_offset) FROM box_events t WHERE t.box=p.box
+var turnOpened string
+
+func turnOpenedSQL() string {
+	return `coalesce(CASE WHEN d.harness ` + inReceipt + ` THEN (SELECT min(t.end_offset) FROM box_events t WHERE t.box=p.box
 		AND t.instance=p.instance AND t.process=p.process AND t.kind IN ('turn','receipt') AND t.turn=d.turn AND t.decision='applied')
 	ELSE (SELECT max(t.end_offset) FROM box_events t WHERE t.box=p.box AND t.instance=p.instance
 		AND t.process=p.process AND t.kind='turn' AND t.turn=d.turn AND t.decision='applied') END,
 	(SELECT i.input_id FROM box_requests r JOIN box_inputs i USING(box,source,request_key)
 		WHERE r.box=d.box AND r.job=d.job AND r.kind='message' AND r.line_id=d.turn AND i.instance=p.instance AND i.process=p.process),0)`
+}
 
 // userStopped holds where the user's Stop ended the run that driver d's row
 // speaks of: the one whose turn has no result, which a Resume keeps until the
@@ -121,10 +125,63 @@ const userStopped = `EXISTS (SELECT 1 FROM box_starts us LEFT JOIN box_processes
 
 // keptThread says that Codex has the thread of driver d with start s: it keeps none that
 // never had a turn (measured). Claude Code's case is settled as it is resumed.
-const keptThread = `(d.harness<>'codex' OR d.completions>0 OR d.resume_turn IS NOT NULL OR s.operation='resume')`
+var keptThread string
+
+func keptThreadSQL() string {
+	return `(d.harness NOT ` + inDropsEmptySession + ` OR d.completions>0 OR d.resume_turn IS NOT NULL OR s.operation='resume')`
+}
 
 // turnHandle names a turn to the app: the hub's own handle, not the harness's ID.
 func turnHandle(job string, opened int64) string { return fmt.Sprintf("t-%s-%d", job, opened) }
+
+const pendingQuestion = `EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=d.box AND q.job=d.job)`
+const commandTurn = `EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn)`
+
+func readAgentSQL() string {
+	return `SELECT d.job,d.harness,d.disposition,` + ShownName + `,
+		d.name,coalesce((SELECT by FROM agent_names n WHERE n.box=d.box AND n.agent=d.agent),''),coalesce(s.starter,''),coalesce(s.session,''),
+		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
+		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL AND ` + keptThread + `,d.resume_turn IS NOT NULL,
+		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
+			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
+		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
+		` + turnOpened + `,
+		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
+			AND q.process=p.process AND q.turn=d.turn AND ` + openQuestion + `),
+		` + pendingQuestion + `,
+		d.completions,(SELECT home FROM boxes WHERE id=d.box),
+		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
+		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
+		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN coalesce(json_extract(CAST(p.adapter_state AS TEXT),'$.init.mode')='plan',0) ELSE 0 END,
+		CASE WHEN p.startup='ready' AND json_valid(CAST(p.adapter_state AS TEXT))
+			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.context') END,
+		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
+			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
+				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
+		` + userStopped + `,
+		d.completions>0
+			OR EXISTS (SELECT 1 FROM box_starts o WHERE o.box=d.box AND o.agent=d.agent AND o.operation='attach')
+			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
+				JOIN box_starts o USING(box,instance,process)
+				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten'),coalesce(s.operation,''),
+		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0),
+		coalesce((SELECT reason FROM box_stream_ranges f
+			WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process)
+			AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1),
+			CASE WHEN p.startup IS NOT 'ready' AND d.resume_job IS NOT NULL THEN
+				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
+				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
+			END,''),
+		coalesce(lr.first_at,0),coalesce(lr.last_at,0),
+		` + commandTurn + `,
+		` + isRemoved + `
+		FROM box_drivers d JOIN ` + starts + ` s USING(box,job)
+		LEFT JOIN box_processes p USING(box,instance,process)
+		LEFT JOIN login_rejections lr ON lr.box=d.box AND lr.agent=d.agent
+		WHERE d.box=? AND d.agent=?`
+}
 
 func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Agent, error) {
 	var job, harness, session, starter, turn, home, started, by string
@@ -142,49 +199,7 @@ func readAgent(ctx context.Context, db *store.Store, box, agent string) (hub.Age
 	var asked bool // a question ended its last turn, and the next message answers it
 	var told bool  // something was said in its session
 	a := hub.Agent{M: "box:" + box, Term: agent, Box: &hub.BoxRef{Box: box, Agent: agent}, Status: "unknown"}
-	if err := db.DB.QueryRowContext(ctx, `SELECT d.job,d.harness,d.disposition,`+ShownName+`,
-		d.name,coalesce((SELECT by FROM agent_names n WHERE n.box=d.box AND n.agent=d.agent),''),coalesce(s.starter,''),coalesce(s.session,''),
-		coalesce(s.folder,''),s.outcome,coalesce(p.startup,''),coalesce(p.input_state,'open'),p.exit_code IS NOT NULL,
-		coalesce(p.exit_unknown,0),coalesce(p.bad_move,0),d.resume_job IS NOT NULL AND `+keptThread+`,d.resume_turn IS NOT NULL,
-		coalesce((SELECT f.code FROM box_stream_ranges f WHERE f.box=p.box AND f.instance=p.instance
-			AND f.process=p.process AND f.kind='fault' ORDER BY f.code IN ('reset','session_change') DESC LIMIT 1),''),
-		CASE d.disposition WHEN 'live' THEN coalesce(d.turn,'') ELSE '' END,
-		`+turnOpened+`,
-		EXISTS (SELECT 1 FROM box_events q INDEXED BY box_event_turn WHERE q.box=p.box AND q.instance=p.instance
-			AND q.process=p.process AND q.turn=d.turn AND `+openQuestion+`),
-		EXISTS (SELECT 1 FROM agy_questions q WHERE q.box=d.box AND q.job=d.job),
-		d.completions,(SELECT home FROM boxes WHERE id=d.box),
-		CASE WHEN d.disposition='ended' AND p.startup<>'ready' THEN p.adapter_state END,
-		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
-			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.background') END,
-		CASE WHEN d.disposition='live' AND json_valid(CAST(p.adapter_state AS TEXT))
-			THEN coalesce(json_extract(CAST(p.adapter_state AS TEXT),'$.init.mode')='plan',0) ELSE 0 END,
-		CASE WHEN p.startup='ready' AND json_valid(CAST(p.adapter_state AS TEXT))
-			THEN json_extract(CAST(p.adapter_state AS TEXT),'$.context') END,
-		EXISTS (SELECT 1 FROM box_stream_ranges l WHERE l.box=p.box AND l.instance=p.instance
-			AND l.process=p.process AND l.kind='loss' AND (l.code IN ('unused','cut') OR EXISTS (SELECT 1 FROM box_stream_ranges f
-				WHERE f.box=l.box AND f.instance=l.instance AND f.process=l.process AND f.stream=l.stream AND f.kind='fault'))),
-		`+userStopped+`,
-		d.completions>0
-			OR EXISTS (SELECT 1 FROM box_starts o WHERE o.box=d.box AND o.agent=d.agent AND o.operation='attach')
-			OR EXISTS (SELECT 1 FROM box_inputs i JOIN box_requests q USING(box,source,request_key)
-				JOIN box_starts o USING(box,instance,process)
-				WHERE i.box=d.box AND o.agent=d.agent AND q.kind='message' AND i.outcome<>'notWritten'),coalesce(s.operation,''),
-		coalesce((SELECT at FROM run_starts WHERE box=d.box AND job=d.job),0),
-		coalesce((SELECT reason FROM box_stream_ranges f
-			WHERE (f.box,f.instance,f.process)=(p.box,p.instance,p.process)
-			AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1),
-			CASE WHEN p.startup IS NOT 'ready' AND d.resume_job IS NOT NULL THEN
-				(SELECT f.reason FROM box_starts z JOIN box_stream_ranges f USING(box,instance,process)
-				WHERE z.box=d.box AND z.job=d.resume_job AND f.kind='fault' AND f.reason GLOB 'auto:*' LIMIT 1)
-			END,''),
-		coalesce(lr.first_at,0),coalesce(lr.last_at,0),
-		EXISTS (SELECT 1 FROM codex_commands c WHERE c.box=d.box AND c.agent=d.agent AND c.turn=d.turn),
-		`+isRemoved+`
-		FROM box_drivers d JOIN `+starts+` s USING(box,job)
-		LEFT JOIN box_processes p USING(box,instance,process)
-		LEFT JOIN login_rejections lr ON lr.box=d.box AND lr.agent=d.agent
-		WHERE d.box=? AND d.agent=?`, box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
+	if err := db.DB.QueryRowContext(ctx, readAgentSQL(), box, agent).Scan(&job, &harness, &r.disposition, &a.Name,
 		&started, &by, &starter, &session, &a.Cwd, &r.outcome, &r.startup,
 		&r.input, &r.exited, &r.exitUnknown, &r.moved, &resume, &lost, &r.fault, &turn, &opened, &asks, &asked, &a.CompletionSeq, &home, &saved, &background, &plans, &full, &r.unread, &stopped, &told, &operation, &begun, &note,
 		&a.LoginRejectedSince, &a.LoginRejectedAt, &alone, &a.Removed); err != nil {

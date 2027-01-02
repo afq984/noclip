@@ -78,6 +78,11 @@ type codec struct {
 	rehold           func(input) (inputLine, error)
 	settleSteer      func(context.Context, *sql.Conn, child, uint64) error
 
+	cancelByResult    bool // an interrupt's outcome comes with the turn result
+	dropsEmptySession bool // a new session needs a turn before it can be resumed
+	onPromptResult    func(context.Context, *sql.Conn, child, []byte) error
+	beforeDispatch    func(*router, context.Context, *gate, input)
+
 	unsaved    func(state []byte, session string) bool
 	encodeHeld func(id, text string) (inputLine, error) // nil stores plain text until dispatch
 	endedTurns func(context.Context, *sql.Conn, child, []event) (map[string]bool, error)
@@ -158,26 +163,39 @@ func hostHarnesses() []string {
 // codecs has the harnesses that the hub can run agents of, which inRuns names too.
 // Launchers themselves consult the registry when preparing instructions.
 var (
-	codecs            map[string]codec
-	inInitOnAdmission string
-	inContext         string
-	inSingleCancel    string
+	codecs              map[string]codec
+	inInitOnAdmission   string
+	inContext           string
+	inSingleCancel      string
+	inCancelByResult    string
+	inReceipt           string
+	inDropsEmptySession string
 )
 
 // sqlHarnesses builds a SQL "IN (...)" list for every registered harness matching match.
 func sqlHarnesses(match func(codec) bool) string {
+	return sqlCodecValues(match, func(c codec) string { return c.harness.Kind })
+}
+
+// sqlLines matches saved input versions for the selected codecs.
+func sqlLines(match func(codec) bool) string {
+	return sqlCodecValues(match, func(c codec) string { return c.line })
+}
+
+func sqlCodecValues(match func(codec) bool, value func(codec) string) string {
 	var b strings.Builder
 	b.WriteString("IN (")
 	n := 0
 	for _, h := range harnesses {
-		if !match(codecs[h.Kind]) {
+		c := codecs[h.Kind]
+		if !match(c) {
 			continue
 		}
 		if n > 0 {
 			b.WriteByte(',')
 		}
 		b.WriteByte('\'')
-		b.WriteString(strings.ReplaceAll(h.Kind, "'", "''"))
+		b.WriteString(strings.ReplaceAll(value(c), "'", "''"))
 		b.WriteByte('\'')
 		n++
 	}
@@ -223,6 +241,9 @@ func register(all ...codec) {
 		if c.steers != nil && (c.rehold == nil || c.settleSteer == nil) {
 			panic("boxes: incomplete steering hooks for " + c.harness.Kind)
 		}
+		if c.cancelByResult && c.interrupt == nil {
+			panic("boxes: result cancellation without interrupt for " + c.harness.Kind)
+		}
 		lines[c.line] = true
 	}
 	codecs = make(map[string]codec, len(all))
@@ -245,6 +266,16 @@ func register(all ...codec) {
 	inRuns = sqlHarnesses(func(codec) bool { return true })
 	inContext = sqlHarnesses(func(c codec) bool { return c.tracksContext })
 	inInitOnAdmission = sqlHarnesses(func(c codec) bool { return c.initOnAdmission })
+	inCancelByResult = sqlLines(func(c codec) bool { return c.cancelByResult })
+	inReceipt = sqlHarnesses(func(c codec) bool { return c.receipt != nil })
+	inDropsEmptySession = sqlHarnesses(func(c codec) bool { return c.dropsEmptySession })
+	turnOpened = turnOpenedSQL()
+	keptThread = keptThreadSQL()
+	// Both send queries embed the receipts, which include cancellation.
+	cancelled = cancelledSQL()
+	sentReceipts = sentReceiptsSQL()
+	sendStates = sendStatesSQL()
+	openSends = openSendsSQL()
 	HostConversations = hostConversationsSQL()
 	agentInput = agentInputSQL()
 	selectInput = selectInputSQL()

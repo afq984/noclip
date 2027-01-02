@@ -35,7 +35,7 @@ func codexCodec() codec {
 		line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
 		payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, inheritsEffort: true,
 		view: &threadView, doing: codex.ActivityOf, recent: codex.Recent, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
-		first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
+		first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt, dropsEmptySession: true,
 		onIdle: (*liveLoop).askSkills,
 		steers: codex.Steers, settleSteer: settleSteer,
 		rehold: func(w input) (inputLine, error) {
