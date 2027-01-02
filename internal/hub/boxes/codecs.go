@@ -55,16 +55,17 @@ type codec struct {
 	// doing is what a frame says that the agent does, for its line in the list.
 	doing func(l adapter.Live, folder string) adapter.Activity
 	// recent is the end of a session's file, or nil for Claude Code's (remembered.last).
-	recent              func(ctx context.Context, place ops.Place, session string) ([]conv.Entry, error)
-	launch              func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
-	modes               []string // those that an agent of it can be saved in
-	noAsk               string   // the resolved mode that can start another harness
-	dispatch            func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
-	turnsDown           func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
-	interrupt           func(input, string, string) (inputLine, error)
-	inner               func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
-	stop                func(input, adapter.Checkpoint, string, string) (inputLine, bool, error)
-	refuse              func(string, permission) (inputLine, error)
+	recent    func(ctx context.Context, place ops.Place, session string) ([]conv.Entry, error)
+	launch    func(*router, context.Context, startIntent, registryScan, messaging, startIn) (start, error)
+	modes     []string // those that an agent of it can be saved in
+	noAsk     string   // the resolved mode that can start another harness
+	dispatch  func(context.Context, *sql.Conn, *gate, *input, string) (bool, error)
+	turnsDown func(context.Context, *sql.DB, *input) (reason string, err error) // why a held message can't go at all, or ""; nil: each can
+	interrupt func(input, string, string) (inputLine, error)
+	inner     func(state []byte, turn string) (names string, told bool) // what an Interrupt of the open turn names, and whether the harness has said it; nil: that turn
+	stop      func(input, adapter.Checkpoint, string, string) (inputLine, bool, error)
+	refuse    func(string, permission) (inputLine, error)
+
 	readAsked           func([]byte) adapter.Asked
 	answerLine          func(asked adapter.Asked, id, request string, with adapter.Answer) (inputLine, error)
 	singleCancelPerTurn bool // a second cancel could end the following turn
@@ -147,10 +148,6 @@ var (
 
 // sqlHarnesses builds a SQL "IN (...)" list for every registered harness matching match.
 func sqlHarnesses(match func(codec) bool) string {
-	return sqlCodecValues(match, func(c codec) string { return c.harness.Kind })
-}
-
-func sqlCodecValues(match func(codec) bool, value func(codec) string) string {
 	var b strings.Builder
 	b.WriteString("IN (")
 	n := 0
@@ -162,7 +159,7 @@ func sqlCodecValues(match func(codec) bool, value func(codec) string) string {
 			b.WriteByte(',')
 		}
 		b.WriteByte('\'')
-		b.WriteString(strings.ReplaceAll(value(codecs[h.Kind]), "'", "''"))
+		b.WriteString(strings.ReplaceAll(h.Kind, "'", "''"))
 		b.WriteByte('\'')
 		n++
 	}
@@ -197,6 +194,13 @@ func validSQLTable(name string) bool {
 }
 
 func register(all ...codec) {
+	lines := make(map[string]bool, len(all))
+	for _, c := range all {
+		if c.line == "" || lines[c.line] {
+			panic("boxes: empty or duplicate line version for " + c.harness.Kind)
+		}
+		lines[c.line] = true
+	}
 	codecs = make(map[string]codec, len(all))
 	harnesses = make([]Harness, 0, len(all))
 	for _, c := range all {
@@ -213,7 +217,7 @@ func register(all ...codec) {
 		codecs[kind] = c
 		harnesses = append(harnesses, c.harness)
 	}
-	inSingleCancel = sqlCodecValues(func(c codec) bool { return c.singleCancelPerTurn }, func(c codec) string { return c.line })
+	inSingleCancel = sqlHarnesses(func(c codec) bool { return c.singleCancelPerTurn })
 	inRuns = sqlHarnesses(func(codec) bool { return true })
 	inInitOnAdmission = sqlHarnesses(func(c codec) bool { return c.initOnAdmission })
 	HostConversations = hostConversationsSQL()

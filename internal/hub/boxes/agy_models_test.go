@@ -267,7 +267,7 @@ func TestAgyWaitingPick(t *testing.T) {
 		q := ofHub("model")
 		line, err := agyLine(agy.ModelLine(adapter.LineID(p.k.Box, q.Source, q.Key), now.session, now.use.Model, now.use.Effort))
 		check(t, err)
-		told, sends, err := p.saveTold(t.Context(), input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), digest: make([]byte, 32)}, w, now)
+		told, sends, err := p.saveTold(t.Context(), input{child: p.k, request: q, inputLine: line, LineBytes: len(line.Body), digest: make([]byte, 32)}, w, now, now.use)
 		if err != nil || sends != send {
 			t.Fatalf("sends it: %v (%v)", sends, err)
 		}

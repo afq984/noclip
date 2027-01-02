@@ -238,7 +238,8 @@ func crossedCancel(ctx context.Context, c *sql.Conn, k child, turn string) error
 	var at int64
 	err := c.QueryRowContext(ctx, `SELECT t.end_offset FROM box_events t INDEXED BY box_event_turn
 		WHERE t.box=?1 AND t.instance=?2 AND t.process=?3 AND t.turn=?4 AND t.kind='result' AND t.decision='applied'
-		AND CAST(t.payload AS TEXT)->>'stopReason' IS NOT 'cancelled' AND EXISTS (`+cancels+` AND r.line_version `+inSingleCancel+` AND i.outcome='written')`,
+		AND CAST(t.payload AS TEXT)->>'stopReason' IS NOT 'cancelled' AND EXISTS (`+cancels+` AND i.outcome='written')
+		AND EXISTS (SELECT 1 FROM box_starts s WHERE s.box=?1 AND s.job=?5 AND s.harness `+inSingleCancel+`)`,
 		k.Box, k.Instance, k.Process, turn, k.Job).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -321,7 +322,7 @@ func (r records) admitAtOnce(ctx context.Context, s boxSend, a *reply, open, slo
 			if err := c.QueryRowContext(ctx, `SELECT coalesce(d.turn,''),p.startup='ready',s.harness,coalesce(s.session,''),p.adapter_state,`+turnOpened+`,
 				EXISTS (SELECT 1 FROM box_requests r JOIN box_sends m USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
 					WHERE r.box=d.box AND r.job=d.job AND r.kind='interrupt' AND r.turn=d.turn AND i.outcome<>'notWritten'
-					AND (m.at BETWEEN ?3 AND ?5 OR r.line_version `+inSingleCancel+`) AND NOT `+sentReceipts+`&?4)
+					AND (m.at BETWEEN ?3 AND ?5 OR s.harness `+inSingleCancel+`) AND NOT `+sentReceipts+`&?4)
 				FROM box_drivers d JOIN box_starts s USING(box,job) JOIN box_processes p USING(box,instance,process)
 				WHERE d.box=?1 AND d.job=?2`, k.Box, k.Job, now.Add(-interruptAgain).UnixMilli(), saidRefused, now.UnixMilli()).
 				Scan(&w.Turn, &ready, &harness, &session, &state, &opened, &ending); err != nil {

@@ -685,7 +685,7 @@ func (r records) finishInput(ctx context.Context, w input, outcome client.Outcom
 			}
 			return settleSteer(ctx, c, w.child, w.HubID)
 		}
-		if outcome == client.Written && saved.Kind == "interrupt" && codecForLine(saved.LineVersion).singleCancelPerTurn {
+		if outcome == client.Written && saved.Kind == "interrupt" {
 			if err := crossedCancel(ctx, c, w.child, w.Turn); err != nil {
 				return err
 			}

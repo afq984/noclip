@@ -85,7 +85,7 @@ func (a reply) check(ctx context.Context, c *sql.Conn, k child) (reason string, 
 		return "question_gone", nil
 	}
 	var open, taken, answered bool
-	if err := c.QueryRowContext(ctx, `SELECT s.harness,q.turn IS d.turn AND `+openQuestion+`,EXISTS (SELECT 1 `+claimed+`),
+	if err := c.QueryRowContext(ctx, `SELECT q.turn IS d.turn AND `+openQuestion+`,EXISTS (SELECT 1 `+claimed+`),
 		EXISTS (SELECT 1 FROM box_events a INDEXED BY box_event_turn WHERE a.box=q.box AND a.instance=q.instance AND a.process=q.process
 			AND a.turn=q.turn AND a.question=q.question AND a.kind='answer' AND a.decision='applied')
 		FROM box_events q JOIN box_drivers d ON d.box=q.box AND d.job=?

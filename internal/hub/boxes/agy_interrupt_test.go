@@ -250,3 +250,16 @@ func TestAgyInterruptLateLive(t *testing.T) {
 		t.Errorf("heard %q", got)
 	}
 }
+
+// A result can arrive after the hub has changed its line encoder.
+func TestAgyInterruptLateOldVersion(t *testing.T) {
+	p := newAgyInterruptPeer(t)
+	got := p.press(t, p.turn)
+	<-p.writes
+	p.want(t, got, "sending")
+	p.reply <- "written"
+	p.settled(t)
+	p.exec(t, "UPDATE box_requests SET line_version='previous' WHERE kind='interrupt'")
+	p.c.writes(t, p.c.k, p.result("end_turn"))
+	p.goesOn(t, false, "late_cancel")
+}

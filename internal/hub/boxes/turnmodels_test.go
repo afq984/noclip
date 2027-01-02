@@ -430,10 +430,13 @@ func TestRestartSettings(t *testing.T) {
 		{"pending and unchanged effort", true, false, pending, modelUse{"2", "low"}, pending, "1 low"},
 		{"pending and newer effort", true, false, pending, modelUse{"2", "high"}, &modelUse{"3", "high"}, "1 high"},
 		{"pending already applied", true, false, pending, *pending, nil, "3 medium"},
+		{"no levels on default", true, false, nil, modelUse{"2", ""}, &before, "1 low"},
+		{"pending across default without levels", true, false, pending, modelUse{"2", ""}, pending, "1 low"},
 		{"both forgotten", true, true, nil, modelUse{}, &before, "1 low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newTurnPeer(t, "")
+			p.resumed(t, "vast", "null") // leave the resume request unclaimed for the synthetic reply
 			h := codec{forgetsModelOnRestart: tc.forgetModel, forgetsEffortOnRestart: tc.forgetEffort,
 				setModel: func(string, string, modelUse) (inputLine, error) { panic("unexpected delivery at resume") }}
 			ctx := t.Context()
@@ -443,7 +446,7 @@ func TestRestartSettings(t *testing.T) {
 				if err := chooseUsed(ctx, c, p.k.Box, "x", before); err != nil {
 					return err
 				}
-				was := turnModel{now: before, next: tc.pick}
+				was := turnModel{now: before, next: tc.pick, level: before.Effort}
 				return was.save(ctx, c, p.k.Box, "x", true)
 			}))
 			p.reopened(t)
@@ -455,7 +458,122 @@ func TestRestartSettings(t *testing.T) {
 			if !found || got.now != tc.said || (got.next == nil) != (tc.want == nil) || got.next != nil && *got.next != *tc.want {
 				t.Errorf("now %+v next %+v, want %+v next %+v", got.now, got.next, tc.said, tc.want)
 			}
+			wantLevel := before.Effort
+			if !tc.forgetEffort && tc.said.Effort != "" {
+				wantLevel = tc.said.Effort
+			}
+			if got.level != wantLevel {
+				t.Errorf("level %q, want %q", got.level, wantLevel)
+			}
 			p.passesOn(t, tc.inherited)
 		})
+	}
+}
+
+func TestInitialSettings(t *testing.T) {
+	for _, model := range []bool{true, false} {
+		for _, effort := range []bool{true, false} {
+			t.Run(fmt.Sprintf("forgetModel=%t/forgetEffort=%t", model, effort), func(t *testing.T) {
+				p := newTurnPeer(t, "low")
+				p.exec(t, "DELETE FROM turn_models")
+				p.exec(t, "UPDATE agent_choices SET value='1',took=0 WHERE kind='model' AND request=0")
+				p.exec(t, "UPDATE agent_choices SET took=0 WHERE kind='effort' AND request=0")
+				h := codec{forgetsModelOnRestart: model, forgetsEffortOnRestart: effort, setModel: func(string, string, modelUse) (inputLine, error) { panic("early delivery") }}
+				ctx := t.Context()
+				check(t, p.db.Tx(ctx, func(c *sql.Conn) error { return h.resumeModels(ctx, c, p.k, []byte(`{"model":"2","effort":"high"}`)) }))
+				got, _, err := readTurnModel(ctx, p.db.DB, p.b.ID, "x")
+				check(t, err)
+				if got.level != "low" || got.next == nil || *got.next != (modelUse{"1", "low"}) {
+					t.Errorf("level %q, next %+v", got.level, got.next)
+				}
+			})
+		}
+	}
+}
+
+func TestRestartMissingModel(t *testing.T) {
+	for _, forgetModel := range []bool{false, true} {
+		p := newTurnPeer(t, "")
+		p.resumed(t, "1", `"low"`)
+		h := codec{forgetsModelOnRestart: forgetModel, forgetsEffortOnRestart: !forgetModel}
+		ctx := t.Context()
+		check(t, p.db.Tx(ctx, func(c *sql.Conn) error {
+			if err := chooseUsed(ctx, c, p.k.Box, "x", modelUse{"1", "low"}); err != nil {
+				return err
+			}
+			if forgetModel {
+				if _, err := c.ExecContext(ctx, "UPDATE turn_models SET model=''"); err != nil {
+					return err
+				}
+			}
+			return h.resumeModels(ctx, c, p.k, []byte(`{"effort":"high"}`))
+		}))
+		got, _, err := readTurnModel(ctx, p.db.DB, p.b.ID, "x")
+		check(t, err)
+		want := "low"
+		if forgetModel {
+			want = "high"
+		}
+		if got.next == nil || *got.next != (modelUse{"1", want}) {
+			t.Errorf("forget model %t, next %+v", forgetModel, got.next)
+		}
+	}
+}
+
+func TestTellModelEffort(t *testing.T) {
+	for _, tc := range []struct{ model, level, want string }{
+		{"wide", "high", "wide-medium"}, {"plain", "high", "plain"}, {"odd", "high", "odd-low"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			p := newAgyInterruptPeer(t)
+			p.c.writes(t, p.k, p.result("end_turn"))
+			p.exec(t, "INSERT INTO harness_lists VALUES('agy',?,0)", turnList)
+			p.exec(t, "INSERT INTO turn_models VALUES(?,'x','vast','high',?,?,'high',0,NULL,NULL)", p.b.ID, tc.model, tc.level)
+			ctx := t.Context()
+			heads, err := p.holdHeads(ctx, p.b)
+			check(t, err)
+			done := attempt(func() error { _, err := p.r.tellModel(ctx, heads[0]); return err })
+			q := receive(t, p.writes)
+			p.reply <- "written"
+			check(t, receive(t, done))
+			if !strings.Contains(string(q.Data), `"modelId":"`+tc.want+`"`) {
+				t.Errorf("got %s, want %s", q.Data, tc.want)
+			}
+			got, _, err := readTurnModel(ctx, p.db.DB, p.b.ID, "x")
+			check(t, err)
+			if got.level != "high" || got.named == nil || got.next == nil || *got.named != *got.next || tc.model != "plain" && got.named.Model+"-"+got.named.Effort != tc.want {
+				t.Errorf("level %q named %+v next %+v", got.level, got.named, got.next)
+			}
+		})
+	}
+}
+
+func TestPickUsedSetting(t *testing.T) {
+	p := newAgyInterruptPeer(t)
+	p.exec(t, "INSERT INTO harness_lists VALUES('agy',?,0)", turnList)
+	p.exec(t, "INSERT INTO turn_models VALUES(?,'x','vast','high','wide','medium','medium',0,NULL,NULL)", p.b.ID)
+	ctx := t.Context()
+	check(t, p.m.pickForTurn(ctx, AgentChoice{Box: p.b.ID, Agent: "x", Run: p.k.Job, Model: "vast", Effort: "high"}, "agy"))
+	got, _, err := readTurnModel(ctx, p.db.DB, p.b.ID, "x")
+	check(t, err)
+	level, err := chosen(ctx, p.db.DB, p.b.ID, "x", "effort")
+	check(t, err)
+	if got.next != nil || level != "high" || got.level != level {
+		t.Errorf("choice %q settings %+v", level, got)
+	}
+}
+
+func TestRegisterLineVersions(t *testing.T) {
+	for _, line := range []string{"", claudeCodec().line} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("registered invalid line version", line)
+				}
+			}()
+			other := agyCodec()
+			other.line = line
+			register(claudeCodec(), other)
+		}()
 	}
 }

@@ -71,25 +71,38 @@ func (h codec) forgetsSettings() bool {
 
 func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload []byte) error {
 	var said modelUse
-	if json.Unmarshal(payload, &said); said.Model == "" && !h.forgetsModelOnRestart {
+	if json.Unmarshal(payload, &said); said.Model == "" && h.setModel == nil && !h.forgetsSettings() {
 		return nil
 	}
+	var create bool
 	var agent, level string
 	var request int64
-	if err := c.QueryRowContext(ctx, `SELECT agent,coalesce((SELECT value FROM agent_choices c WHERE (c.box,c.agent,c.kind,c.request)=(s.box,s.agent,'effort',0)),''),
-		(SELECT max(hub_id) FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.source='hub') FROM box_starts s WHERE box=? AND job=?`,
-		k.Box, k.Job).Scan(&agent, &level, &request); err != nil {
+	if err := c.QueryRowContext(ctx, `SELECT operation IS 'create',agent,coalesce((SELECT value FROM agent_choices c WHERE (c.box,c.agent,c.kind,c.request)=(s.box,s.agent,'effort',0)),''),
+		(SELECT max(hub_id) FROM box_requests r WHERE r.box=s.box AND r.job=s.job AND r.source='hub') FROM `+starts+` s WHERE box=? AND job=?`,
+		k.Box, k.Job).Scan(&create, &agent, &level, &request); err != nil {
 		return err
 	}
 	t, found, err := readTurnModel(ctx, c, k.Box, agent)
 	if err != nil {
 		return err
 	}
+	// A fresh session has no saved settings. A separate setter must deliver
+	// both initial choices even if the session will keep them on resume.
+	if create && h.setModel != nil {
+		h.forgetsModelOnRestart, h.forgetsEffortOnRestart = true, true
+	} else if !h.forgetsModelOnRestart && said.Model == "" {
+		said.Model = t.now.Model
+		if said.Model == "" && h.forgetsEffortOnRestart {
+			if said.Model, err = chosen(ctx, c, k.Box, agent, "model"); err != nil {
+				return err
+			}
+		}
+	}
 	had := t.next != nil && *t.next == said
 	switch {
 	case h.forgetsSettings():
 		t.level = cmp.Or(t.level, level)
-		if err := h.restoreSettings(ctx, c, k, agent, request, &t, said); err != nil {
+		if err := h.restoreSettings(ctx, c, k, agent, request, &t, said, found); err != nil {
 			return err
 		}
 	case !found:
@@ -110,7 +123,7 @@ func (h codec) resumeModels(ctx context.Context, c *sql.Conn, k child, payload [
 
 // restoreSettings keeps an outstanding pick ahead of the last accepted choice.
 // A change to a persistent setting supersedes that part of the pick alone.
-func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent string, request int64, t *turnModel, said modelUse) error {
+func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent string, request int64, t *turnModel, said modelUse, found bool) error {
 	if t.next == nil {
 		last := said
 		var err error
@@ -118,6 +131,9 @@ func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent 
 			if last.Model, err = chosen(ctx, c, k.Box, agent, "model"); err != nil {
 				return err
 			}
+		}
+		if !h.forgetsEffortOnRestart && said.Effort == "" && said.Model != t.now.Model {
+			last.Effort = cmp.Or(t.now.Effort, t.level)
 		}
 		if h.forgetsEffortOnRestart {
 			if last.Effort, err = chosen(ctx, c, k.Box, agent, "effort"); err != nil {
@@ -129,7 +145,7 @@ func (h codec) restoreSettings(ctx context.Context, c *sql.Conn, k child, agent 
 		}
 	}
 	modelChanged := !h.forgetsModelOnRestart && t.now.Model != "" && t.now.Model != said.Model
-	effortChanged := !h.forgetsEffortOnRestart && t.now.Model != "" && t.now.Effort != said.Effort
+	effortChanged := !h.forgetsEffortOnRestart && found && t.now.Effort != said.Effort && (said.Effort != "" || said.Model == t.now.Model)
 	if effortChanged {
 		t.level = said.Effort
 	}
@@ -268,10 +284,17 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		return false, err
 	}
 	use := p.use
-	if m, ok := listedModel(list, use.Model); ok && len(m.Efforts) == 0 {
-		use.Effort = ""
-	} else {
-		use.Effort = cmp.Or(use.Effort, m.Usual)
+	if m, ok := listedModel(list, use.Model); ok {
+		switch {
+		case len(m.Efforts) == 0:
+			use.Effort = ""
+		case !slices.Contains(m.Efforts, use.Effort):
+			// A retained setting may not be offered by the restored model.
+			use.Effort = m.Usual
+			if !slices.Contains(m.Efforts, use.Effort) {
+				use.Effort = m.Efforts[0]
+			}
+		}
 	}
 	q := ofHub("model")
 	line, err := codecs[p.harness].setModel(adapter.LineID(w.Box, q.Source, q.Key), p.session, use)
@@ -284,13 +307,13 @@ func (r *router) tellModel(ctx context.Context, w input) (ready bool, err error)
 		if err := begin(); err != nil {
 			return input{}, false, err
 		}
-		return db.saveTold(ctx, told, w, p)
+		return db.saveTold(ctx, told, w, p, use)
 	})
 	return false, err
 }
 
 // saveTold saves the request that tells it, unless another pass did or the user picked something else.
-func (r records) saveTold(ctx context.Context, told, w input, was pick) (input, bool, error) {
+func (r records) saveTold(ctx context.Context, told, w input, was pick, use modelUse) (input, bool, error) {
 	send := false
 	err := r.db.Tx(ctx, func(c *sql.Conn) error {
 		if now, err := waitingPick(ctx, c, w); err != nil || now != was {
@@ -298,6 +321,13 @@ func (r records) saveTold(ctx context.Context, told, w input, was pick) (input, 
 		}
 		if err := allocate(ctx, c, &told, &send, false, nil, nil); err != nil || !send {
 			return err
+		}
+		// Keep the named pair in sync with the supported effort sent. A model
+		// without levels retains the user's effort for the next model.
+		if was.use.Effort != "" && use.Effort != "" && use.Effort != was.use.Effort {
+			if err := changeOne(ctx, c, "UPDATE turn_models SET next_effort=?3"+ofAgent, w.Box, w.Job, use.Effort); err != nil {
+				return err
+			}
 		}
 		_, err := forTurn(ctx, c, told)
 		return err
