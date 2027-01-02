@@ -1,10 +1,6 @@
 package boxes
 
-import (
-	"slices"
-
-	"github.com/afq984/noclip/internal/hub/boxes/codex"
-)
+import "slices"
 
 // Harness is what the app is told of a harness: its name, and what noclip can do with its
 // agents. The app offers what is said here, and what isn't said, not (docs/decisions.md,
@@ -53,13 +49,8 @@ type Harness struct {
 	Continues bool `json:"continues,omitempty"`
 }
 
-var harnesses = []Harness{
-	{Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true), MidTurn: true, Files: true,
-		Commands: []string{"clear", "new", "reset", "compact", "model", "effort"}, Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true},
-	{Kind: "codex", Name: "Codex", Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true), ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
-		Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact}, Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly, Terminal: []string{"codex", "resume"}},
-	{Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"}, Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true, TerminalOnly: []string{"clear", "new", "reset"}, FolderPrograms: true, Files: true},
-}
+// harnesses holds every registered harness in app display order, populated by register.
+var harnesses []Harness
 
 // Harnesses are all that the hub knows. Of one whose agents this hub doesn't offer it says
 // only the name.

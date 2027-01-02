@@ -16,12 +16,16 @@ type stopPlan struct {
 	final, fresh bool
 }
 
-const agentInput = ` FROM box_processes p JOIN box_starts s USING(box,instance,process)
+var agentInput string
+
+func agentInputSQL() string {
+	return ` FROM box_processes p JOIN box_starts s USING(box,instance,process)
 	JOIN box_drivers d USING(box,job,agent,harness) JOIN box_instances i USING(box,instance)
 	JOIN boxes b ON b.id=s.box
 	WHERE s.box=?1 AND s.instance=?2 AND s.process=?3 AND s.job=?4 AND s.start_id=?5
 	AND b.runtime_dir=?6 AND i.retired_at IS NULL AND s.harness ` + inRuns + ` AND s.kind='agent'
 	AND d.disposition='live' AND d.session IS s.session AND p.forget_state='kept'`
+}
 
 // Choose inside the reservation transaction, after checking the key.
 // A free slot alone doesn't rule out a pending input left by a crash.

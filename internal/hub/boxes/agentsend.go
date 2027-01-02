@@ -290,7 +290,7 @@ func (m *Manager) saveAgentStart(ctx context.Context, s Setup, q AgentRequest, r
 			return "", err
 		}
 		// One of Claude Code's has the effort of the user's settings.
-		if effort == "" && model != "" && harness != "claude" {
+		if effort == "" && model != "" && codecs[harness].inheritsEffort {
 			if effort, err = chosen(ctx, m.store.DB, q.Box, q.Agent, "effort"); err != nil {
 				return "", err
 			}

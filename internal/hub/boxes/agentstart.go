@@ -21,8 +21,6 @@ import (
 	"github.com/afq984/noclip/internal/agentwire"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
-	"github.com/afq984/noclip/internal/hub/boxes/agy"
-	"github.com/afq984/noclip/internal/hub/boxes/claude"
 	"github.com/afq984/noclip/internal/transcript"
 )
 
@@ -100,13 +98,14 @@ func (t Taken) Error() string { return "the session is agent " + t.Agent + "'s" 
 // HostConversations is, as SQL from FROM on, the host's drivers that have a
 // conversation whose file history.Computer lists. One that failed to take a session over before it
 // was ready doesn't have it: it can be taken over again.
-const HostConversations = `FROM box_drivers d JOIN ` + starts + ` s USING(box,job)
-	LEFT JOIN box_processes p USING(box,instance,process)
-	WHERE d.box='` + launch.HostID + `' AND d.harness IN ('claude','codex','agy') AND d.session<>''
-	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
+var HostConversations string
 
-// ClaudeModes are what a Claude Code agent can be started in, the default first.
-var ClaudeModes = []string{claude.ModeNoAsk}
+func hostConversationsSQL() string {
+	return `FROM box_drivers d JOIN ` + starts + ` s USING(box,job)
+	LEFT JOIN box_processes p USING(box,instance,process)
+	WHERE d.box='` + launch.HostID + `' AND d.harness ` + inRuns + ` AND d.session<>''
+	AND NOT (s.operation='attach' AND d.disposition='ended' AND coalesce(p.startup,'')<>'ready')`
+}
 
 // starterFolder, under a box's home, is where the app offers to start its
 // first agent.
@@ -128,7 +127,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	if !s.Unboxed && q.Folder != "" && !bound && !mounted(s.Home, q.Folder) {
 		return none, ErrFolder
 	}
-	if q.Session != "" && q.Harness != "claude" { // whose conversations alone can be taken over
+	if q.Session != "" && !report(q.Harness).Continues {
 		return none, ErrNotOffered
 	}
 	ctx, done, err := m.startTurn(ctx, q.Box)
@@ -193,7 +192,7 @@ func (m *Manager) StartAgent(ctx context.Context, all Setup, q AgentStart) (Star
 	// What an agent passes on of its own needn't be in the list, as "opusplan".
 	// An explicit effort is always validated, even when the model is inherited or omitted.
 	if passed := q.asked != nil && q.asked.Model == "" && q.asked.Effort == ""; !passed && (q.Model != "" || q.Effort != "") {
-		if q.Harness == "agy" && !agy.ValidModel(q.Model, q.Effort) {
+		if check := codecs[q.Harness].validModel; check != nil && !check(q.Model, q.Effort) {
 			return none, ErrNotOffered
 		}
 		// On harnesses without a "default" model entry (AsSet: Codex, Antigravity),

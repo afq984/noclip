@@ -82,7 +82,10 @@ type input struct {
 
 // Check a linked send against the original job even after a Resume.
 // A broken link must fail the scan so recovery sees the error.
-const selectInput = `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source,r.request_key,r.kind,
+var selectInput string
+
+func selectInputSQL() string {
+	return `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source,r.request_key,r.kind,
 	coalesce(r.turn,''),coalesce(r.question,''),CASE WHEN i.instance=s.instance AND i.process=s.process THEN i.input_id ELSE 0 END,
 	r.state,coalesce(i.outcome,''),r.body,r.body_sha,r.hub_id,
 	coalesce(r.line_id,''),coalesce(r.line_version,''),coalesce(r.line_bytes,0),coalesce(r.cancel_queued,0),
@@ -94,6 +97,7 @@ const selectInput = `SELECT r.box,r.job,s.instance,s.start_id,s.process,r.source
 	FROM box_requests r JOIN box_starts s USING(box,job)
 	LEFT JOIN box_sends m ON m.box=r.box AND m.hub_id=r.hub_id
 	LEFT JOIN box_inputs i ON i.box=r.box AND i.source=r.source AND i.request_key=r.request_key`
+}
 
 func scanInput(row interface{ Scan(...any) error }) (input, error) {
 	var w input

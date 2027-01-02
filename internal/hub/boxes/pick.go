@@ -8,8 +8,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/launch"
 	"golang.org/x/sys/unix"
 )
@@ -30,8 +32,37 @@ type BindFolder struct {
 	Keys   []string // known places of login keys that it is, holds or lies in
 }
 
-// loginPlaces are the folders known to hold logins.
-var loginPlaces = []string{".ssh", ".aws", ".config/gh", ".claude", ".codex", ".gemini"}
+// baseLoginPlaces are general non-harness folders known to hold logins.
+var baseLoginPlaces = []string{".ssh", ".aws", ".config/gh"}
+
+// loginPlaces returns baseLoginPlaces followed by each harness's login folder
+// derived from harness.Table in table order.
+func loginPlaces() []string {
+	places := slices.Clone(baseLoginPlaces)
+	for _, h := range harness.Table {
+		if len(h.LoginFiles) == 0 {
+			continue
+		}
+		if dir := loginRoot(h.LoginFiles[0]); dir != "" && !slices.Contains(places, dir) {
+			places = append(places, dir)
+		}
+	}
+	return places
+}
+
+// loginRoot maps a home-relative login file path to the folder warned about:
+// its top-level folder, or the full parent under shared XDG roots (.config, .local).
+func loginRoot(p string) string {
+	dir := filepath.Dir(p)
+	if dir == "." || dir == "" {
+		return ""
+	}
+	first, _, ok := strings.Cut(dir, "/")
+	if !ok || first == ".config" || first == ".local" {
+		return dir
+	}
+	return first
+}
 
 // CheckBind checks that a box could have folder bind-mounted, with its links
 // followed. It refuses with a *FolderError, as a list does.
@@ -70,7 +101,7 @@ func bindable(rules BindRules, fd int, real string, refusal *FolderError, short 
 		return refuse("holds")
 	}
 	p := &BindFolder{Path: real, Folder: short(real)}
-	for _, place := range loginPlaces {
+	for _, place := range loginPlaces() {
 		path := filepath.Join(rules.Config.Home, place)
 		if to, err := filepath.EvalSymlinks(path); err == nil {
 			path = to

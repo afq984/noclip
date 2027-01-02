@@ -52,7 +52,7 @@ func (i startIntent) valid() bool {
 		return false
 	}
 	if i.Kind == "agent" && runs(i.Harness) {
-		if i.AcceptIncompleteScan && i.Harness != "claude" { // whose sessions no other harness's scan is for
+		if i.AcceptIncompleteScan && !codecs[i.Harness].needsSessionScan {
 			return false
 		}
 		switch i.Operation {
@@ -103,7 +103,7 @@ type start struct {
 // runs says whether the hub can run agents of a harness. In SQL that is inRuns.
 func runs(harness string) bool { _, ok := codecs[harness]; return ok }
 
-const inRuns = `IN ('claude','codex','agy')`
+var inRuns string
 
 // starts is box_starts with all that is saved of a start. A part of it is in
 // agent_starts for a harness other than Claude Code, so read these columns here.
@@ -259,7 +259,7 @@ func (r records) saveStart(ctx context.Context, s start, p client.Pending) error
 			return err
 		}
 		row := s
-		if s.Operation != "" && s.Harness != "claude" {
+		if s.Operation != "" && !codecs[s.Harness].legacyStartRow {
 			row = s.withoutDetails()
 		}
 		if err := changeOne(ctx, c, `INSERT INTO box_starts

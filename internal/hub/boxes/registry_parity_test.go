@@ -126,6 +126,71 @@ func TestHarnessRegistryParity(t *testing.T) {
 		if !slices.Equal(sqlIDs, tableIDs) {
 			t.Errorf("inRuns literals = %v, want %v", sqlIDs, tableIDs)
 		}
+		if !strings.Contains(HostConversations, "d.harness "+inRuns) {
+			t.Errorf("HostConversations does not derive harness filter from inRuns: %q", HostConversations)
+		}
+
+		// Verify inInitOnAdmission matches codec.initOnAdmission in SQL.
+		var wantInit []string
+		for _, id := range tableIDs {
+			var got bool
+			check(t, db.DB.QueryRow("SELECT ? "+inInitOnAdmission, id).Scan(&got))
+			if got != codecs[id].initOnAdmission {
+				t.Errorf("SQL %s for %q = %v, want %v", inInitOnAdmission, id, got, codecs[id].initOnAdmission)
+			}
+			if codecs[id].initOnAdmission {
+				wantInit = append(wantInit, id)
+			}
+		}
+		var badInit bool
+		check(t, db.DB.QueryRow("SELECT ? "+inInitOnAdmission, "unknown").Scan(&badInit))
+		if badInit {
+			t.Errorf("SQL %s accepted unknown harness", inInitOnAdmission)
+		}
+		if !slices.Equal(wantInit, []string{harness.ClaudeCode}) {
+			t.Errorf("initOnAdmission harnesses = %v, want [%s]", wantInit, harness.ClaudeCode)
+		}
+
+		// Verify capability flags and unified codec metadata.
+		for _, id := range tableIDs {
+			c := codecs[id]
+			if c.harness.Kind != id {
+				t.Errorf("codecs[%q].harness.Kind = %q", id, c.harness.Kind)
+			}
+			wantClaude := id == harness.ClaudeCode
+			if c.needsSessionScan != wantClaude || c.legacyStartRow != wantClaude || c.initOnAdmission != wantClaude {
+				t.Errorf("codecs[%q] claude-legacy flags = (scan:%v legacyRow:%v init:%v), want all %v",
+					id, c.needsSessionScan, c.legacyStartRow, c.initOnAdmission, wantClaude)
+			}
+			if c.inheritsEffort != !wantClaude {
+				t.Errorf("codecs[%q].inheritsEffort = %v, want %v", id, c.inheritsEffort, !wantClaude)
+			}
+			if (c.validModel != nil) != (id == harness.Antigravity) {
+				t.Errorf("codecs[%q].validModel set = %v, want %v", id, c.validModel != nil, id == harness.Antigravity)
+			}
+			if id == harness.Codex {
+				if c.commands == nil || len(c.commands()) == 0 {
+					t.Errorf("codecs[%q].commands returned no built-in commands", id)
+				}
+			}
+		}
+
+		// Verify loginPlaces derives harness folders from harness.Table in exact order.
+		wantPlaces := []string{".ssh", ".aws", ".config/gh", ".claude", ".codex", ".gemini"}
+		if got := loginPlaces(); !slices.Equal(got, wantPlaces) {
+			t.Errorf("loginPlaces() = %v, want %v", got, wantPlaces)
+		}
+		wasTable := harness.Table
+		t.Cleanup(func() { harness.Table = wasTable })
+		harness.Table = append(slices.Clone(wasTable),
+			harness.Entry{Name: "sample", Command: ".local/bin/sample", LoginFiles: []string{".sample/auth.json"}},
+			harness.Entry{Name: "xdgtool", Command: ".local/bin/xdgtool", LoginFiles: []string{".config/xdgtool/token.json"}},
+		)
+		wantExtended := append(slices.Clone(wantPlaces), ".sample", ".config/xdgtool")
+		if got := loginPlaces(); !slices.Equal(got, wantExtended) {
+			t.Errorf("extended loginPlaces() = %v, want %v", got, wantExtended)
+		}
+		harness.Table = wasTable
 
 		questionIDs := slices.Sorted(maps.Keys(questions))
 		slices.Sort(modelIDs)

@@ -24,6 +24,57 @@ import (
 // (start.codex).
 const codexFullAccess = "default"
 
+func codexCodec() codec {
+	return codec{
+		harness: Harness{
+			Kind: "codex", Name: "Codex", Places: []string{"host", "box"}, Models: true, RereadsLogin: new(true),
+			ModelNextTurn: true, FolderPrograms: true, AsSet: true, MidTurn: true, Files: true,
+			Commands: []string{codex.Compact, codex.Review}, Bare: []string{codex.Compact},
+			Alone: []string{codex.Compact, codex.Review}, TerminalOnly: codex.TerminalOnly,
+			Terminal: []string{"codex", "resume"},
+		},
+		line: codex.LineVersion, text: codex.PromptText, decode: codex.DecodeRead, suspends: codex.Suspends, stderr: codex.Stderr, unready: codex.Unready,
+		payload: codex.PayloadVersion, turnEnd: codex.TurnEnd, offered: true, inheritsEffort: true,
+		view: &threadView, doing: codex.ActivityOf, recent: codex.Recent, modes: []string{codexFullAccess}, noAsk: codexFullAccess,
+		first: "handshake", last: "thread", step: (*router).codexStep, assigns: true, receipt: codexReceipt,
+		launch: func(r *router, ctx context.Context, i startIntent, _ registryScan, msg messaging, in startIn) (start, error) {
+			return r.startCodex(ctx, i, msg, in)
+		},
+		dispatch: func(ctx context.Context, c *sql.Conn, _ *gate, w *input, turn string) (bool, error) {
+			ok, err := takesNext(ctx, c, *w, turn)
+			if err != nil || !ok {
+				return false, err
+			}
+			return encodeHeld(ctx, c, w, turn)
+		},
+		turnsDown: func(ctx context.Context, db *sql.DB, w *input) (string, error) {
+			_, _, reason, err := codexSkill(ctx, db, w)
+			return reason, err
+		},
+		interrupt: codexInterrupt, inner: codex.OpenTurn, commands: codexCommands,
+		stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {
+			names, told := codex.OpenTurn(p.State, turn)
+			line, err := codexInterrupt(w, session, names)
+			return line, err == nil && told, nil // without a turn that can be named, just close the input
+		},
+		refuse: func(id string, p permission) (inputLine, error) {
+			return codexLine(codex.RefuseLine(id, p.request, p.method))
+		},
+	}
+}
+
+func codexCommands() []adapter.SlashCommand {
+	raw := codex.Commands()
+	out := make([]adapter.SlashCommand, len(raw))
+	for i, c := range raw {
+		out[i] = adapter.SlashCommand{
+			Name: c.Name, Hint: c.Hint, Description: c.Description,
+			Own: c.Own, Files: c.Files, Bare: c.Bare, Alone: c.Alone, Gone: c.Gone,
+		}
+	}
+	return out
+}
+
 // startCodex starts a Codex agent, as startClaude does. The live loop then takes it
 // through its steps. No other program can have its thread open: Codex sees to that.
 func (r *router) startCodex(ctx context.Context, i startIntent, msg messaging, in startIn) (start, error) {

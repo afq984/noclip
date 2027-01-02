@@ -19,7 +19,11 @@ const processBinding = ` FROM box_processes p JOIN box_starts s USING(box,instan
 	AND b.runtime_dir=?6 AND b.phase='running' AND i.retired_at IS NULL
 	AND i.revision=b.launch_revision AND s.revision=i.revision AND s.outcome='started'`
 
-const agentBinding = processBinding + ` AND s.kind='agent' AND s.harness ` + inRuns
+var agentBinding string
+
+func agentBindingSQL() string {
+	return processBinding + ` AND s.kind='agent' AND s.harness ` + inRuns
+}
 
 // Watch reports exit independently of the pipes. A failed wait can
 // authorize cleanup but can never become proof of a known exit.

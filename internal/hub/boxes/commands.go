@@ -60,8 +60,7 @@ func (m *Manager) AgentCommands(ctx context.Context, box, agent string) (list []
 		err = json.Unmarshal([]byte(said), &list)
 	}
 	if usual := codecs[harness].commands; err == nil && len(list) == 0 && usual != nil {
-		b, _ := json.Marshal(usual())
-		err = json.Unmarshal(b, &list)
+		list = usual()
 	}
 	return cutList(list), err
 }

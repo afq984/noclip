@@ -25,8 +25,13 @@ var agyModes = []string{agyFullAccess}
 
 func agyCodec() codec {
 	return codec{
+		harness: Harness{
+			Kind: "agy", Name: "Antigravity", Modes: agyModes, Places: []string{"host", "box"},
+			Models: true, RereadsLogin: new(false), ModelNextTurn: true, AsSet: true,
+			TerminalOnly: []string{"clear", "new", "reset"}, FolderPrograms: true, Files: true,
+		},
 		line: agy.LineVersion, text: agy.PromptText, decode: agy.DecodeRead, suspends: agy.Suspends, stderr: agy.Stderr,
-		payload: agy.PayloadVersion, offered: true, assigns: true, first: "handshake", last: "session",
+		payload: agy.PayloadVersion, offered: true, inheritsEffort: true, assigns: true, first: "handshake", last: "session",
 		view: &stepView, doing: agy.ActivityOf, recent: agy.Recent.At, began: agyBegan, launch: (*router).startAgy, step: (*router).agyStep, match: matchAgy,
 		earlyRefusal: true, offsetRefusal: true, opens: true, dispatch: agyTakesNext,
 		modes: []string{agyAsks, agyFullAccess}, noAsk: agyFullAccess,
@@ -37,6 +42,7 @@ func agyCodec() codec {
 		setModel: func(id, session string, use modelUse) (inputLine, error) {
 			return agyLine(agy.ModelLine(id, session, use.Model, use.Effort))
 		},
+		validModel: agy.ValidModel,
 		turnsDown: func(ctx context.Context, db *sql.DB, w *input) (string, error) {
 			p, err := waitingPick(ctx, db, *w)
 			if err != nil || p.state != "refused" {

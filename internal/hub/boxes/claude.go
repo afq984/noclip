@@ -11,8 +11,48 @@ import (
 
 	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/boxes/claude"
 )
+
+// ClaudeModes are what a Claude Code agent can be started in, the default first.
+var ClaudeModes = []string{claude.ModeNoAsk}
+
+func claudeCodec() codec {
+	return codec{
+		harness: Harness{
+			Kind: "claude", Name: "Claude Code", Agents: true, Modes: ClaudeModes, Places: []string{"host", "box"},
+			Models: true, RereadsLogin: new(true), MidTurn: true, Files: true,
+			Commands: []string{"clear", "new", "reset", "compact", "model", "effort"},
+			Terminal: []string{"claude", "--resume"}, FolderPrograms: true, Continues: true,
+		},
+		line: claude.LineVersion, text: claude.LineText, decode: claude.DecodeRead, suspends: claude.Suspends, stderr: claude.Stderr,
+		payload: claude.PayloadVersion, turnEnd: claudeTurnEnd, offered: true,
+		needsSessionScan: true, legacyStartRow: true, initOnAdmission: true,
+		view: &unbound, doing: claude.ActivityOf, modes: ClaudeModes, noAsk: claude.ModeNoAsk,
+		first: "initialize", last: "initialize", step: func(r *router, ctx context.Context, k child, _ string) (input, error) {
+			return r.initialize(ctx, k)
+		},
+		launch: func(r *router, ctx context.Context, i startIntent, scan registryScan, msg messaging, in startIn) (start, error) {
+			return r.startClaude(ctx, i, scan, msg, in)
+		},
+		dispatch: func(ctx context.Context, c *sql.Conn, g *gate, w *input, turn string) (bool, error) {
+			return g.mayDispatch(ctx, c, *w, turn)
+		},
+		interrupt: func(w input, _, _ string) (inputLine, error) { return interruptLine(w.child, w.request, false) },
+		stop: func(w input, p adapter.Checkpoint, session, turn string) (inputLine, bool, error) {
+			cancel, ok := claude.StopFlags(p, session, turn)
+			if !ok {
+				return inputLine{}, false, nil
+			}
+			line, err := interruptLine(w.child, w.request, cancel)
+			return line, true, err
+		},
+		refuse: func(id string, p permission) (inputLine, error) {
+			return claudeLine(claude.RefuseLine(id, p.request, p.reason))
+		},
+	}
+}
 
 // The helper reports session IDs held by live processes in this box's PID
 // domain with matching start times. A partial report can still prove a hold.

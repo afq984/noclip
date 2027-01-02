@@ -137,7 +137,7 @@ func (x *connection) hostTables() (bool, error) {
 
 // hostSessions is the conversation keys of the host's agents, which aren't this
 // computer's to list, shown as theirs or not. None says a stretch.
-const hostSessions = "SELECT d.harness||'/'||d.session " + boxes.HostConversations
+var hostSessions = "SELECT d.harness||'/'||d.session " + boxes.HostConversations
 
 // hostKeys is hostSessions, for the files.
 func (x *connection) hostKeys() (map[string]bool, error) {

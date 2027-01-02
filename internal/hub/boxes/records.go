@@ -154,7 +154,7 @@ type CreateRequest struct {
 	Folders    *FolderBrowser
 }
 
-func unknownHarness(h string) bool { return h != "claude" && h != "codex" && h != "agy" }
+func unknownHarness(h string) bool { return !runs(h) }
 
 // Only a committed insert returns true and may prepare a fresh home.
 // A retry returns the current box, even if creation is still incomplete.

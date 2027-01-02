@@ -177,10 +177,10 @@ func (r *router) admission(ctx context.Context, m *Manager, b box, pass outputPa
 		err = c.QueryRowContext(ctx, `SELECT CASE WHEN p.input_state='closing' THEN 'its input isn''t closed'
 			WHEN p.last_input_id<?7 THEN 'the box took a write that isn''t saved'
 			WHEN p.stdout_consumed<>?8 OR p.stderr_consumed<>?9 OR p.exit_code IS NOT ?10 OR p.exit_unknown<>?11 THEN 'its saved output or exit changed'
-			ELSE '' END, p.input_state='open', s.harness='claude' AND p.startup='waiting' AND p.last_input_id=0 AND p.input_state='open'
+			ELSE '' END, p.input_state='open', s.harness `+inInitOnAdmission+` AND p.startup='waiting' AND p.last_input_id=0 AND p.input_state='open'
 			AND p.exit_code IS NULL AND NOT p.exit_unknown AND `+noFault+agentInput+`
 			AND s.revision=i.revision
-			AND (s.harness<>'claude' OR p.startup<>'waiting' OR
+			AND (s.harness NOT `+inInitOnAdmission+` OR p.startup<>'waiting' OR
 				p.last_input_id=0 AND NOT EXISTS (SELECT 1 FROM box_requests WHERE box=?1 AND job=?4 AND kind='initialize') OR
 				p.last_input_id=1 AND EXISTS (SELECT 1 FROM box_requests r JOIN box_inputs w USING(box,source,request_key)
 					WHERE r.box=?1 AND r.job=?4 AND r.kind='initialize' AND r.source='hub' AND r.request_key='init:'||?4
