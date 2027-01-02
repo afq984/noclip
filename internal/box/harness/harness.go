@@ -8,13 +8,16 @@ const (
 	Antigravity = "agy"
 )
 
-// Entry describes one installation. Relative paths start at the user's home.
-// With neither Versions nor Under, the command must itself be a regular file.
+// Entry describes one installation. Its paths start at the user's home.
+// With neither Versions nor Releases, the command must itself be a regular file.
 type Entry struct {
 	Name     string
 	Command  string
 	Versions string // mount this folder read-only and require the target directly inside it
-	Under    string // require the target below this already mounted system folder
+	// Releases requires the target in the bin folder of a folder directly inside this one. Only that
+	// bin folder is mounted, read-only at Bin, and the command is a link into it: the program finds
+	// the others it runs beside itself, by where its own file is.
+	Releases, Bin string
 	// LoginFiles are fixed relative paths in one folder, used in the login copy's shell command. Of
 	// several, a login can have any, and a copy has exactly the same ones.
 	LoginFiles []string
@@ -34,7 +37,8 @@ var Table = []Entry{
 		LoginFiles: []string{".claude/.credentials.json"}, LoginRenews: "refreshToken",
 	},
 	{
-		Name: Codex, Command: "/usr/bin/codex", Under: "/usr/lib/openai-codex",
+		Name: Codex, Command: ".local/bin/codex",
+		Releases: ".codex/packages/standalone/releases", Bin: ".codex/packages/standalone/current/bin",
 		LoginFiles: []string{".codex/auth.json"}, LoginRenews: "refresh_token",
 	},
 	{

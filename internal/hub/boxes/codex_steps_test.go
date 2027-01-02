@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/afq984/noclip/internal/box/client"
-	"github.com/afq984/noclip/internal/box/harness"
 	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/box/wire"
 	"github.com/afq984/noclip/internal/hub"
@@ -62,16 +61,10 @@ done
 echo bye >&2
 `
 
-// withCodex puts fakeCodex in the place of Codex. A fleet reads which it is, so this
-// comes before it.
+// withCodex has the hub's own ops program do what Codex's agents need of a home. A fleet
+// has fakeCodex in the place of Codex, and reads which ops it has, so this comes before it.
 func withCodex(t *testing.T) {
 	t.Helper()
-	command := filepath.Join(t.TempDir(), "codex")
-	check(t, os.WriteFile(command, []byte(fakeCodex), 0700))
-	original := harness.Table
-	t.Cleanup(func() { harness.Table = original })
-	harness.Table = append(slices.DeleteFunc(slices.Clone(original), func(e harness.Entry) bool { return e.Name == harness.Codex }),
-		harness.Entry{Name: harness.Codex, Command: command})
 	opsAre(t, testbin.RequireBinary(t, "NOCLIP_OPS_BIN"))
 }
 

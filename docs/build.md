@@ -23,7 +23,7 @@ The Codex settings test builds local repositories, submodules and worktrees with
 `/usr/bin/getent` from glibc to check name service lookups. The two-file presentation
 test uses GNU diffutils (`diff`). The default suite needs neither jj nor an installed
 Codex. Checks named `TestInstalledCodex…` require an explicit test selection and
-`/usr/bin/codex`.
+the standalone install at `~/.local/bin/codex`.
 Browser tests also need fonts that the system's fontconfig can find, at least a
 sans-serif and a monospace face. The app ships its interface font. Code uses the
 system's monospace font. On Arch Linux, `noto-fonts` and `ttf-liberation` are
@@ -129,10 +129,8 @@ Codex and Antigravity and a real browser against a stand-in for their model APIs
 steps of `.claude/skills/verify/steps.mjs` and those in `web/verify/steps` (`--test_arg=--step=NAME`
 or `=FILE` tries some alone). Put your file outside `/tmp`, which the test cannot see, and use
 `--nocache_test_results` because Bazel does not track edits to that file. It needs `/usr/bin/bwrap`, util-linux's `unshare`,
-`mount` and `setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces with
-overlayfs, and the kernel's dummy network interface (the browser reports itself offline with
-only loopback). noclip starts Codex from `/usr/bin/codex`, so the test puts the pinned one
-there for itself; Codex needn't be installed. It runs as the user who runs
+`setsid`, iproute2's `ip`, unprivileged user, mount and network namespaces, and the kernel's
+dummy network interface (the browser reports itself offline with only loopback). It runs as the user who runs
 Bazel, so it starts inside a namespace where that user's home, runtime folder and buses are
 absent and `systemctl` is a stand-in; it fails before starting anything if they are not. Each
 of its parts is a shard. `//web/verify:systemctl_test` tests the stand-in. See the [verify skill](../.claude/skills/verify/SKILL.md)

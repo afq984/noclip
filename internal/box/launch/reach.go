@@ -30,8 +30,12 @@ func Reached(c Config, paths []string) (reached []string, err error) {
 	journals := filepath.Join(c.State, "boxes")
 	mounts := []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", c.Programs, filepath.Join(c.Data, "boxes"), journals}
 	for _, in := range harness.Table {
-		if in.Under == "" {
-			mounts = append(mounts, filepath.Join(c.Home, in.Command))
+		command := filepath.Join(c.Home, in.Command)
+		mounts = append(mounts, command)
+		if in.Releases != "" {
+			if target, err := filepath.EvalSymlinks(command); err == nil {
+				mounts = append(mounts, filepath.Dir(target))
+			}
 		}
 		if in.Versions != "" {
 			mounts = append(mounts, filepath.Join(c.Home, in.Versions))

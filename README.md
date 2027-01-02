@@ -64,8 +64,8 @@ See what noclip [promises and doesn't](docs/decisions.md#security-promises).
 You need:
 
 - Linux x86-64 with systemd, and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`.
-- The agents you want, logged in: Claude Code at `~/.local/bin/claude`, Codex at `/usr/bin/codex`, Antigravity at
-  `~/.local/bin/agy`. Boxes need [these layouts](docs/design/boxes.md#mounts).
+- The agents you want, logged in: Claude Code at `~/.local/bin/claude`, Codex at `~/.local/bin/codex`, Antigravity
+  at `~/.local/bin/agy`. Boxes need [these layouts](docs/design/boxes.md#mounts).
 - For boxes: bubblewrap, passt, nftables, util-linux, `/dev/net/tun` and unprivileged user namespaces.
   `/etc/resolv.conf` must be a [supported layout](docs/build.md#host-resolver-for-boxes).
 - An HTTPS address for the app. These steps use [Tailscale Serve](https://tailscale.com/kb/1312/serve).

@@ -18,7 +18,7 @@ import { continueHere, send, steps, until } from "../../.claude/skills/verify/st
 
 const here = import.meta.dirname;
 const { NOCLIP_ROOT: root, NOCLIP_OUT: out, NOCLIP_REAL_HOME: realHome, NOCLIP_REAL_UID: uid, NOCLIP_BIN: noclip,
-  NOCLIP_CLAUDE: claude, NOCLIP_AGY: agy, NOCLIP_CODEX: codexBin, NOCLIP_CHROMIUM_BIN: chrome, NOCLIP_WEB_DIST: dist } = process.env;
+  NOCLIP_CLAUDE: claude, NOCLIP_AGY: agy, NOCLIP_CODEX: codex, NOCLIP_CHROMIUM_BIN: chrome, NOCLIP_WEB_DIST: dist } = process.env;
 
 // Before anything is started: nothing of the user's may be in reach.
 async function reached() {
@@ -41,9 +41,6 @@ async function reached() {
   const links = Object.keys(os.networkInterfaces()).filter((name) => name !== "lo" && name !== "verify0");
   if (links.length) wrong.push(`the network is in reach: ${links.join(", ")}`);
   if (!fs.readFileSync("/proc/1/cmdline", "utf8").includes("bwrap")) wrong.push("the processes aren't in a namespace of their own");
-  // The path noclip starts (internal/box/harness).
-  const [there, pinned] = ["/usr/bin/codex", codexBin].map((file) => fs.statSync(file, { throwIfNoEntry: false }));
-  if (!pinned || there?.ino !== pinned.ino || there?.dev !== pinned.dev) wrong.push("/usr/bin/codex isn't the pinned Codex");
   return wrong;
 }
 const wrong = await reached();
@@ -151,15 +148,15 @@ async function relay(to) {
   return { port: server.address().port, reach };
 }
 
-console.log(execFileSync("/usr/bin/codex", ["--version"], { encoding: "utf8" }).trim());
 const api = await standin();
 const port = await freePort();
 const front = await relay(port);
 const sessions = { big: randomUUID(), small: randomUUID() };
 const env = process.env;
-const [big, small] = execFileSync("bash", [path.join(here, "home.sh"), home, path.join(stage, "web"), claude, agy, process.execPath,
+const [big, small] = execFileSync("bash", [path.join(here, "home.sh"), home, path.join(stage, "web"), claude, fs.realpathSync(codex), agy, process.execPath,
   path.join(here, "../../.claude/skills/verify/conversation.mjs"), String(api.address().port), `127.0.0.1:${port}`,
   String(front.port), String(mib), sessions.big, sessions.small], { encoding: "utf8" }).trim().split(" ").map(Number);
+console.log(execFileSync(path.join(home, ".local/bin/codex"), ["--version"], { encoding: "utf8" }).trim());
 
 const log = fs.openSync(path.join(out, "hub.log"), "w");
 const hub = spawn(noclip, ["serve"], { cwd: home, env, stdio: ["ignore", log, log] });

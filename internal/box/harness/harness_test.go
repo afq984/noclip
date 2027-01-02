@@ -25,6 +25,11 @@ func TestTable(t *testing.T) {
 		if h.Command == "" {
 			t.Errorf("%s: harness has empty command", h.Name)
 		}
+		for _, p := range []string{h.Command, h.Versions, h.Releases, h.Bin} {
+			if p != "" && (!filepath.IsLocal(p) || filepath.Clean(p) != p) {
+				t.Errorf("%s: %q is not a clean path in the home", h.Name, p)
+			}
+		}
 		if len(h.LoginFiles) == 0 {
 			t.Errorf("%s: harness has no login files", h.Name)
 		}

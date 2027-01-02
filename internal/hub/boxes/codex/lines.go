@@ -61,7 +61,7 @@ func Command(home string, s Start) (client.Command, error) {
 		}
 		search = s.Programs + ":" + search
 	}
-	args := []string{h.Command, "app-server", "--stdio"}
+	args := []string{path.Join(home, h.Command), "app-server", "--stdio"}
 	if s.FullAccess {
 		if s.Project != "" {
 			key, _ := json.Marshal(s.Project)

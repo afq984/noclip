@@ -283,13 +283,18 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
 | `/host/<full path>` | each bind-mounted folder of the host | read-only or read-write, as chosen (Bind mounts) |
 | `/run/noclip/state` | `$XDG_STATE_HOME/noclip/boxes/<id>/` | read-write (journals) |
 
-- **The harnesses must be mounted.** A box with only `/usr` can run Codex (`/usr/bin/codex`), but not Claude Code or
-  Antigravity, which live in `~/.local/bin`.
+- **The harnesses must be mounted.** They live in the user's home, which a box doesn't have.
 - **Read-only harness mounts stop self-updates inside a box.** The user's own install still updates outside.
 - **A mounted file stays the old version.** When the host replaces a file by renaming over it, a file mount keeps the
   old file and a folder mount shows the new one (measured). So a harness mounted as a file, such as
   `~/.local/bin/agy`, updates in a box when the box restarts. A harness whose own folder holds only its versions, such
   as Claude Code's, can be mounted by folder, and new agents then get the new version.
+- **Of Codex, a box gets the `bin` folder of one release.** Codex finds the programs it runs, `codex-code-mode-host`
+  and `codex-exec-server`, beside its own file (`/proc/self/exe`): with only the file mounted at `~/.local/bin/codex` it
+  looks for them in `~/.local/bin` (measured with 0.180.0). So that folder is mounted, and the command is a link into it,
+  as its installer makes. Nothing else of `~/.codex` is mounted: not the login, and not the release's other folders,
+  whose `bwrap` and `rg` a box has only from `/usr`. The folder in the box names no version, so the link stays the same
+  from start to start. A box gets a new release when it restarts.
 - **The hub's binary is never mounted.** The box-side programs live in a folder of their own, so the isolation promise
   ("never reaches … the hub's … binary") holds. Each file has a versioned name, and the hub names the exact one to run.
 - **Keep the hub's state out of every mount.** Box state sits beside the hub's (`$XDG_STATE_HOME/noclip/`), so only
@@ -306,11 +311,14 @@ Code's) use them, and so does noclip's own gate when agents develop noclip in a 
   | Harness | Command | May resolve to | Read-only mounts |
   |---|---|---|---|
   | Claude Code (`claude`) | `~/.local/bin/claude` | a file directly inside `~/.local/share/claude/versions/` | the command's target at the command's path, and that versions folder |
-  | Codex (`codex`) | `/usr/bin/codex` | a file below `/usr/lib/openai-codex/` | none: `/usr` is already mounted |
+  | Codex (`codex`) | `~/.local/bin/codex` | `bin/codex` in a folder directly inside `~/.codex/packages/standalone/releases/` | that `bin` folder, at `~/.codex/packages/standalone/current/bin`, and a link to its `codex` at the command's path |
   | Antigravity (`agy`) | `~/.local/bin/agy` | itself, a regular file | that file |
 
   Anything else is refused before any box folder is created; a harness installed elsewhere waits for its own entry.
-  A versions folder, and the programs folder, may hold only executable files: no folders, links or sockets.
+  A versions folder, a release's `bin` folder and the programs folder may hold only executable files: no folders,
+  links or sockets. bubblewrap makes the link to Codex in the box's home, where the box can replace it. The launcher
+  refuses to start the box with anything else at its place, or with a link on the way there, which could lead
+  bubblewrap to write outside the box's home.
 - **The hub's binary is reserved:** `~/.local/bin/noclip` (the unit's path, whether or not it exists), the
   launcher's own running executable, and every path in the settings' `protect`.
 - **The launcher refuses, at every start,** a read-only source or one of the box's own folders that:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -77,6 +78,19 @@ func realAgentNamespace(t *testing.T) bool {
 		}
 		args = append(args, "--ro-bind", path, item.path)
 		env = append(env, item.key+"="+item.path)
+	}
+	if strings.HasPrefix(t.Name(), "TestInstalled") {
+		u, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin, err := filepath.EvalSymlinks(filepath.Join(u.HomeDir, ".local/bin/codex"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := stdioHome + "/.codex/packages/standalone/current"
+		args = append(args, "--ro-bind", filepath.Dir(filepath.Dir(bin)), current,
+			"--symlink", current+"/bin/codex", stdioHome+"/.local/bin/codex")
 	}
 	pattern := strings.Split(t.Name(), "/")
 	for i, name := range pattern {

@@ -63,6 +63,9 @@ func newFleet(t *testing.T, n int) *fleet {
 	f.onAgents()
 	check(t, os.MkdirAll(filepath.Join(f.s.Home, ".codex"), 0700))
 	check(t, os.WriteFile(filepath.Join(f.s.Home, ".codex/auth.json"), []byte("{}"), 0600)) // the boxes' home too
+	codex := filepath.Join(f.s.Home, ".local/bin/codex")
+	check(t, os.MkdirAll(filepath.Dir(codex), 0700))
+	check(t, os.WriteFile(codex, []byte(fakeCodex), 0700))
 	f.s.Unit = func(_ context.Context, id, op string) (string, error) { return f.unit(id, op) }
 	f.s.Prepare = func(context.Context, string, []string, SaveFolder) ([]string, error) { return nil, nil }
 	f.s.Publish = func(id string, want launch.Settings, _ bool) error { return f.s.Republish(id, want, nil) }

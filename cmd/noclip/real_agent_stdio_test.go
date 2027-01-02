@@ -37,8 +37,9 @@ type rpcObject = map[string]any
 func TestRealCodexStdio(t *testing.T) { checkStdio(t, os.Getenv("NOCLIP_CODEX_BIN")) }
 
 // Opt in with --test_arg=-test.run=^TestInstalledCodexStdio$ on the
-// real_agent_codex_test target. The same namespace hides the real home.
-func TestInstalledCodexStdio(t *testing.T) { checkStdio(t, "/usr/bin/codex") }
+// real_agent_codex_test target. Of the real home, the namespace has only the release that
+// ~/.local/bin/codex leads to.
+func TestInstalledCodexStdio(t *testing.T) { checkStdio(t, stdioHome+"/.local/bin/codex") }
 
 func checkStdio(t *testing.T, bin string) {
 	if !codexScenario(t) {
@@ -238,7 +239,7 @@ func checkStdio(t *testing.T, bin string) {
 func TestRealCodexUntrusted(t *testing.T) { checkUntrusted(t, os.Getenv("NOCLIP_CODEX_BIN")) }
 
 // Opt in as with TestInstalledCodexStdio.
-func TestInstalledCodexUntrusted(t *testing.T) { checkUntrusted(t, "/usr/bin/codex") }
+func TestInstalledCodexUntrusted(t *testing.T) { checkUntrusted(t, stdioHome+"/.local/bin/codex") }
 
 func checkUntrusted(t *testing.T, bin string) {
 	if !codexScenario(t) {

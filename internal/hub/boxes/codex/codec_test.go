@@ -256,7 +256,7 @@ func TestBounds(t *testing.T) {
 func TestCommandAndLines(t *testing.T) {
 	s := Start{Folder: "/work", Programs: "/run/programs"}
 	cmd, err := Command("/home/test", s)
-	if err != nil || cmd.Dir != "/work" || strings.Join(cmd.Args, " ") != "/usr/bin/codex app-server --stdio" || !strings.Contains(strings.Join(cmd.Env, " "), "HOME=/home/test") {
+	if err != nil || cmd.Dir != "/work" || strings.Join(cmd.Args, " ") != "/home/test/.local/bin/codex app-server --stdio" || !strings.Contains(strings.Join(cmd.Env, " "), "HOME=/home/test") {
 		t.Fatal(cmd, err)
 	}
 	if !strings.Contains(strings.Join(cmd.Env, " "), "PATH=/run/programs:/usr/local/bin:/usr/bin:/bin") {
@@ -596,7 +596,7 @@ func TestHostFolderSettings(t *testing.T) {
 				t.Fatal(err)
 			}
 			cmd, err := Command(home, Start{Folder: sub, Thread: threadID, FullAccess: true, Project: project})
-			want := []string{"/usr/bin/codex", "app-server", "--stdio"}
+			want := []string{home + "/.local/bin/codex", "app-server", "--stdio"}
 			if tc.want {
 				want = append(want, "-c", fmt.Sprintf(`projects={%q={trust_level="trusted"}}`, root))
 			}

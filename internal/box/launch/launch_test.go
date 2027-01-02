@@ -99,14 +99,15 @@ func mustLink(t *testing.T, target, link string) {
 }
 
 // layoutAt builds a stand-in host under root and a config for box b1 on it,
-// with two harnesses installed as on the hub's computer: a command linking
-// into its folder of versions (claude), and a command that is a file (agy).
+// with the harnesses installed as on the hub's computer: a command linking
+// into its folder of versions (claude), one linking to a release's bin folder
+// (codex), and a command that is a file (agy).
 func layoutAt(t *testing.T, root string) Config {
 	home := root + "/home"
 	c := Config{ID: "b1", Bwrap: "/usr/bin/bwrap", Home: home, Runtime: root + "/run",
 		Data: home + "/.local/share/noclip", State: home + "/.local/state/noclip",
 		Programs: home + "/.local/share/noclip/box-programs", Program: "noclip-box-1",
-		Harnesses: []string{"claude", "agy"},
+		Harnesses: []string{"claude", "agy", "codex"},
 		Protected: []string{root + "/bin/noclip", home + "/.config/noclip"}}
 	mkfile(t, c.Programs+"/noclip-box-1", 0700)
 	mkfile(t, root+"/bin/noclip", 0700)
@@ -116,6 +117,13 @@ func layoutAt(t *testing.T, root string) Config {
 	mkfile(t, home+"/.local/share/claude/versions/2.0", 0700)
 	mustLink(t, "../share/claude/versions/2.0", home+"/.local/bin/claude")
 	mkfile(t, home+"/.local/bin/agy", 0700)
+	codex := home + "/.codex/packages/standalone"
+	mkfile(t, codex+"/releases/1.0/bin/codex", 0700)
+	mkfile(t, codex+"/releases/1.0/bin/codex-exec-server", 0700)
+	mkfile(t, codex+"/releases/1.0/codex-package.json", 0600)
+	mkfile(t, home+"/.codex/auth.json", 0600)
+	mustLink(t, codex+"/releases/1.0", codex+"/current")
+	mustLink(t, codex+"/current/bin/codex", home+"/.local/bin/codex")
 	return c
 }
 
@@ -145,46 +153,22 @@ func TestValidID(t *testing.T) {
 	}
 }
 
-func TestHarnessTable(t *testing.T) {
+// A harness that isn't installed is refused by name, before a box is made.
+func TestCheckHarness(t *testing.T) {
 	c := layout(t)
-	codex, _ := harness.Lookup("codex")
-	if codex.Command != "/usr/bin/codex" || codex.Under != "/usr/lib/openai-codex" || codex.Versions != "" {
-		t.Fatalf("unexpected Codex installation: %+v", codex)
-	}
-	// Give the system installation a stand-in root. Its command is checked
-	// but needs no mount beyond the one for /usr.
-	root := filepath.Dir(c.Home)
-	codex.Command = root + codex.Command
-	codex.Under = root + codex.Under
-	target := codex.Under + "/bin/codex"
-	mkfile(t, target, 0700)
-	mustLink(t, target, codex.Command)
-	original := harness.Table
-	t.Cleanup(func() { harness.Table = original })
-	harness.Table = []harness.Entry{codex}
-	c.Harnesses = []string{"codex"}
-	if err := CheckHarness(c.Home, "codex"); err != nil {
-		t.Error(err)
-	}
-	args, err := prepare(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dest := range []string{codex.Command, codex.Under, target} {
-		if slices.Contains(args, dest) {
-			t.Errorf("extra system harness mount at %s", dest)
+	for _, h := range harness.Table {
+		if err := CheckHarness(c.Home, h.Name); err != nil {
+			t.Error(err)
+		}
+		command := filepath.Join(c.Home, h.Command)
+		if err := os.Remove(command); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckHarness(c.Home, h.Name); err == nil || !strings.Contains(err.Error(), command+": no such file") {
+			t.Errorf("without %s: %v", command, err)
 		}
 	}
-	if err := os.Remove(target); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepare(c); err == nil || !strings.Contains(err.Error(), codex.Command) {
-		t.Errorf("missing system command: %v", err)
-	}
-	if err := CheckHarness(c.Home, "codex"); err == nil || !strings.Contains(err.Error(), codex.Command) {
-		t.Errorf("missing system command: %v", err)
-	}
-	if err := CheckHarness(c.Home, "claude"); err == nil {
+	if err := CheckHarness(c.Home, "antigravity"); err == nil {
 		t.Error("one that isn't in the table")
 	}
 }
@@ -270,9 +254,12 @@ func TestPrepare(t *testing.T) {
 		"--proc /proc | --dev /dev | --tmpfs /dev/shm | --tmpfs /tmp | --ro-bind-fd " + c.Programs + " /run/noclip/bin" +
 			" | --bind-fd " + c.Data + "/boxes/b1/home " + c.Home +
 			" | --bind-fd " + c.State + "/boxes/b1 /run/noclip/state" +
+			// Of Codex, only the bin folder of its release, and a link to it.
+			" | --ro-bind-fd " + c.Home + "/.codex/packages/standalone/releases/1.0/bin " + c.Home + "/.codex/packages/standalone/current/bin" +
 			" | --ro-bind-fd " + c.Home + "/.local/bin/agy " + c.Home + "/.local/bin/agy" +
 			// The command is mounted from its target, at its own path.
 			" | --ro-bind-fd " + c.Home + "/.local/share/claude/versions/2.0 " + c.Home + "/.local/bin/claude" +
+			" | --symlink " + c.Home + "/.codex/packages/standalone/current/bin/codex " + c.Home + "/.local/bin/codex" +
 			" | --ro-bind-fd " + c.Home + "/.local/share/claude/versions " + c.Home + "/.local/share/claude/versions" +
 			" | --remount-ro /run | --chdir " + c.Home,
 	} {
@@ -308,6 +295,7 @@ type refusal struct {
 func TestPrepareRefuses(t *testing.T) {
 	src := func(c *Config) string { return filepath.Dir(c.Home) + "/src" }
 	versions := func(c *Config) string { return c.Home + "/.local/share/claude/versions" }
+	codex := func(c *Config) string { return c.Home + "/.codex/packages/standalone" }
 	cases := []refusal{
 		{"bad ID", "invalid box ID", func(t *testing.T, c *Config) { c.ID = "../b1" }},
 		{"program path", "invalid box program", func(t *testing.T, c *Config) { c.Program = "../noclip" }},
@@ -357,6 +345,42 @@ func TestPrepareRefuses(t *testing.T) {
 			os.Remove(c.Home + "/.local/bin/agy")
 			os.MkdirAll(c.Home+"/.local/bin/agy", 0700)
 		}},
+		{"codex leading outside its releases", "not where its installation does", func(t *testing.T, c *Config) {
+			mkfile(t, src(c)+"/1.0/bin/codex", 0700)
+			os.Remove(codex(c) + "/current")
+			mustLink(t, src(c)+"/1.0", codex(c)+"/current")
+		}},
+		{"codex leading out of its releases by ..", "not where its installation does", func(t *testing.T, c *Config) {
+			mkfile(t, c.Home+"/.codex/packages/bin/codex", 0700)
+			os.Remove(codex(c) + "/current")
+			mustLink(t, "releases/1.0/../../..", codex(c)+"/current")
+		}},
+		{"codex's releases reached through a link", "not where its installation does", func(t *testing.T, c *Config) {
+			os.Rename(codex(c)+"/releases", src(c)+"/releases")
+			mustLink(t, src(c)+"/releases", codex(c)+"/releases")
+		}},
+		{"codex's bin folder reached through a link", "not where its installation does", func(t *testing.T, c *Config) {
+			os.Rename(codex(c)+"/releases/1.0/bin", src(c)+"/bin")
+			mustLink(t, src(c)+"/bin", codex(c)+"/releases/1.0/bin")
+		}},
+		{"codex beside its bin folder", "not where its installation does", func(t *testing.T, c *Config) {
+			mkfile(t, codex(c)+"/releases/1.0/codex", 0700)
+			os.Remove(c.Home + "/.local/bin/codex")
+			mustLink(t, codex(c)+"/releases/1.0/codex", c.Home+"/.local/bin/codex")
+		}},
+		{"codex leading to another program of its release", "not where its installation does", func(t *testing.T, c *Config) {
+			os.Remove(c.Home + "/.local/bin/codex")
+			mustLink(t, codex(c)+"/current/bin/codex-exec-server", c.Home+"/.local/bin/codex")
+		}},
+		{"codex's bin folder holding a link to its login", "only executable files", func(t *testing.T, c *Config) {
+			mustLink(t, "../../../../../auth.json", codex(c)+"/releases/1.0/bin/login")
+		}},
+		{"codex's bin folder holding a folder", "only executable files", func(t *testing.T, c *Config) {
+			os.MkdirAll(codex(c)+"/releases/1.0/bin/sub", 0700)
+		}},
+		{"a protected path in codex's bin folder", "would reach protected", func(t *testing.T, c *Config) {
+			c.Protected = append(c.Protected, codex(c)+"/releases/1.0/bin/agent.sock")
+		}},
 		{"a missing harness", "no such file", func(t *testing.T, c *Config) { os.Remove(c.Home + "/.local/bin/agy") }},
 		// The unit's hub binary is always reserved, whatever protect says.
 		{"the unit's hub binary as agy, by a link", "not where its installation does", func(t *testing.T, c *Config) {
@@ -375,6 +399,7 @@ func TestPrepareRefuses(t *testing.T) {
 		{"the unit's hub binary in the programs folder, before it exists", "/.local/bin/noclip", func(t *testing.T, c *Config) {
 			os.Remove(c.Home + "/.local/bin/claude")
 			os.Remove(c.Home + "/.local/bin/agy")
+			os.Remove(c.Home + "/.local/bin/codex")
 			mkfile(t, c.Home+"/.local/bin/noclip-box-1", 0700)
 			c.Programs, c.Harnesses, c.Protected = c.Home+"/.local/bin", nil, nil
 		}},
@@ -537,18 +562,9 @@ func TestFolderMoved(t *testing.T) {
 }
 
 // Prepare returns only the descriptors it names: the one it opened only to
-// check a harness installed below a system folder is closed.
+// check the command of a harness whose folder is mounted is closed.
 func TestPrepareCloses(t *testing.T) {
 	c := layout(t)
-	root := filepath.Dir(c.Home)
-	mkfile(t, root+"/system/lib/tool/bin/tool", 0700)
-	mustLink(t, root+"/system/lib/tool/bin/tool", root+"/system/bin/tool")
-	original := harness.Table
-	t.Cleanup(func() { harness.Table = original })
-	harness.Table = append(original, harness.Entry{
-		Name: "system-tool", Command: root + "/system/bin/tool", Under: root + "/system/lib/tool",
-	})
-	c.Harnesses = append(c.Harnesses, "system-tool")
 	open := func() []string {
 		entries, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
@@ -595,23 +611,34 @@ func TestReserved(t *testing.T) {
 	}
 }
 
-// The table's rule for a harness whose command leads below a system folder,
-// as Codex's does; the hub's computer can't be given one in a test.
-func TestInstallCheck(t *testing.T) {
-	codex, _ := harness.Lookup("codex")
-	exe := filepath.Join(t.TempDir(), "codex")
-	mkfile(t, exe, 0700)
-	info, _ := os.Stat(exe)
-	for target, ok := range map[string]bool{"/usr/lib/openai-codex/bin/codex": true, "/usr/lib/openai-codex": false,
-		"/usr/lib/openai-codex-x/codex": false, "/usr/bin/codex": false} {
-		err := checkCommand(codex, "/home/u", "/usr/bin/codex", object{path: target, info: info})
-		if (err == nil) != ok {
-			t.Errorf("codex leading to %s: %v", target, err)
-		}
-	}
-	notExec, _ := os.Stat(t.TempDir())
-	if err := checkCommand(codex, "/home/u", "/usr/bin/codex", object{path: "/usr/lib/openai-codex/bin/codex", info: notExec}); err == nil {
-		t.Error("codex leading to a folder passed")
+// The link to Codex in the box's home: an earlier start's is left, and nothing
+// else may be there, or lead bubblewrap elsewhere on the way.
+func TestBoxLink(t *testing.T) {
+	const at = "/.local/bin/codex"
+	target := func(c Config) string { return c.Home + "/.codex/packages/standalone/current/bin/codex" }
+	for name, tc := range map[string]struct {
+		leave func(t *testing.T, c Config, home string)
+		want  string
+	}{
+		"an earlier start's": {func(t *testing.T, c Config, home string) { mustLink(t, target(c), home+at) }, ""},
+		"another link":       {func(t *testing.T, c Config, home string) { mustLink(t, "/usr/bin/true", home+at) }, "something else at"},
+		"a file":             {func(t *testing.T, c Config, home string) { mkfile(t, home+at, 0700) }, "something else at"},
+		"a link on the way": {func(t *testing.T, c Config, home string) {
+			mustLink(t, filepath.Dir(c.Home)+"/src", home+"/.local/bin")
+		}, "symbolic link at"},
+		"a link on the way to the folder": {func(t *testing.T, c Config, home string) {
+			mustLink(t, filepath.Dir(c.Home)+"/src", home+"/.codex/packages/standalone/current")
+		}, "symbolic link at"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := layout(t)
+			c.Harnesses = []string{"codex"} // no other mount is on the way
+			tc.leave(t, c, c.Data+"/boxes/b1/home")
+			_, err := prepare(c)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Errorf("Prepare = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

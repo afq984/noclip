@@ -2,8 +2,7 @@
 // test runs as the user's own account, where their noclip may run: in here there is no /run (so
 // no user manager, no bus and no runtime folder), no home but Bazel's cache, a /tmp of its own,
 // no network but loopback, and `systemctl` is the stand-in wherever it stood. The processes are
-// in a namespace of their own: when this one ends, however it ends, all of them do. The pinned
-// Codex stands where noclip starts it from, whether or not this computer has one.
+// in a namespace of their own: when this one ends, however it ends, all of them do.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -70,23 +69,13 @@ args.push("--clearenv", ...Object.entries(env).flatMap(([name, value]) => ["--se
 // A level above the sandbox, which the test can't change:
 // The network, its own, with loopback and one interface that leads nowhere, as with loopback
 // alone Chromium holds itself offline.
-// Codex, at /usr/bin/codex and /usr/lib/openai-codex as its package installs it: noclip starts
-// that path only. Overlays put the two names there where the computer has none.
 const above = `set -e
 ip link set lo up
 ip link add verify0 type dummy
 ip addr add 192.0.2.1/24 dev verify0
 ip link set verify0 up
-mount -t tmpfs none /mnt
-mkdir -p /mnt/bin /mnt/lib/openai-codex
-ln -s ../lib/openai-codex/bin/codex /mnt/bin/codex
-mount -t overlay overlay -o lowerdir=/mnt/bin:/usr/bin /usr/bin
-mount -t overlay overlay -o lowerdir=/mnt/lib:/usr/lib /usr/lib
-mount --bind "$1" /usr/lib/openai-codex
-shift
 exec /usr/bin/bwrap "$@"`;
-const codex = path.dirname(path.dirname(fs.realpathSync(file("NOCLIP_CODEX"))));
-const jail = spawn("/usr/bin/unshare", ["--user", "--map-root-user", "--net", "--mount", "/bin/bash", "-c", above,
-  "bash", codex, ...args], { stdio: "inherit", env: { ...process.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } });
+const jail = spawn("/usr/bin/unshare", ["--user", "--map-root-user", "--net", "/bin/bash", "-c", above,
+  "bash", ...args], { stdio: "inherit", env: { ...process.env, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } });
 jail.on("error", (error) => { console.log(`FAIL  the test needs /usr/bin/unshare: ${error.message}`); process.exit(1); });
 jail.on("exit", (code) => process.exit(code ?? 1));

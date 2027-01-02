@@ -69,18 +69,7 @@ func newAsked(t *testing.T, kind, login string, answers map[string]string) *aske
 	}
 	program := fmt.Sprintf(fakeAsked, a.said, cmp.Or(questions[kind].heard[0], "none"), id)
 	entry, _ := harness.Lookup(kind)
-	if filepath.IsAbs(entry.Command) {
-		was := harness.Table
-		t.Cleanup(func() { harness.Table = was })
-		harness.Table = slices.Clone(was)
-		entry.Command = filepath.Join(t.TempDir(), kind)
-		harness.Table[slices.IndexFunc(was, func(e harness.Entry) bool { return e.Name == kind })] = entry
-	}
-	command := entry.Command
-	if !filepath.IsAbs(command) {
-		command = filepath.Join(a.home, command)
-	}
-	for path, text := range map[string]string{command: program, filepath.Join(a.home, entry.LoginFiles[0]): login} {
+	for path, text := range map[string]string{filepath.Join(a.home, entry.Command): program, filepath.Join(a.home, entry.LoginFiles[0]): login} {
 		check(t, os.MkdirAll(filepath.Dir(path), 0700))
 		check(t, os.WriteFile(path, []byte(text), 0700))
 	}

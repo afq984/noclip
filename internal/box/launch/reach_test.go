@@ -83,20 +83,24 @@ func testReached(t *testing.T, root string) {
 		c.Programs + "/absent":            true,
 		c.Data + "/boxes/other/home/file": true,
 		c.Home + "/.local/bin/agy":        true,
-		c.Home + "/.local/share/claude/versions/2.0": true,
-		c.Home + "/.local/share/claude/other":        false,
-		home + "/dist":                               true, // as written, though the link leads outside
-		home + "/dist/file":                          true,
-		root + "/into/file":                          true, // after links are followed
-		root + "/two":                                true,
-		root + "/two/file":                           true, // a link in the middle of the path
-		root + "/relative":                           true,
-		root + "/dotdot":                             true,
-		root + "/missing":                            true,
-		root + "/c0":                                 true,
-		root + "/c16":                                false, // past the box's link
-		root + "/loop":                               true,
-		root + "/spin":                               false,
+		c.Home + "/.local/share/claude/versions/2.0":                true,
+		c.Home + "/.local/share/claude/other":                       false,
+		c.Home + "/.local/bin/codex":                                true,
+		c.Home + "/.codex/packages/standalone/releases/1.0/bin/new": true,
+		c.Home + "/.codex/packages/standalone/releases/1.0/new":     false,
+		c.Home + "/.codex/auth.json":                                false,
+		home + "/dist":                                              true, // as written, though the link leads outside
+		home + "/dist/file":                                         true,
+		root + "/into/file":                                         true, // after links are followed
+		root + "/two":                                               true,
+		root + "/two/file":                                          true, // a link in the middle of the path
+		root + "/relative":                                          true,
+		root + "/dotdot":                                            true,
+		root + "/missing":                                           true,
+		root + "/c0":                                                true,
+		root + "/c16":                                               false, // past the box's link
+		root + "/loop":                                              true,
+		root + "/spin":                                              false,
 	} {
 		var want []string
 		if reached {

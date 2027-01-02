@@ -4,6 +4,7 @@ go_test(
     name = "escape_test",
     srcs = [
         "binds_test.go",
+        "codex_test.go",
         "dns_test.go",
         "escape_test.go",
         "file_test.go",
@@ -18,9 +19,15 @@ go_test(
         "//cmd/noclip-api",
         "//cmd/noclip-box",
         "//cmd/noclip-ops",
+        "@codex_cli_linux_amd64//:bin/codex",
+        "@codex_cli_linux_amd64//:bin/codex-code-mode-host",
+        "@codex_cli_linux_amd64//:bin/codex-exec-server",
     ],  # keep
     env = {
         "NOCLIP_BOX_BIN": "$(rootpath //cmd/noclip-box)",
+        "NOCLIP_CODEX_BIN": "$(rootpath @codex_cli_linux_amd64//:bin/codex)",
+        "NOCLIP_CODEX_CODE_MODE_HOST": "$(rootpath @codex_cli_linux_amd64//:bin/codex-code-mode-host)",
+        "NOCLIP_CODEX_EXEC_SERVER": "$(rootpath @codex_cli_linux_amd64//:bin/codex-exec-server)",
         "NOCLIP_MSG_BIN": "$(rootpath //cmd/noclip-api)",
         "NOCLIP_OPS_BIN": "$(rootpath //cmd/noclip-ops)",
     },  # keep
@@ -34,6 +41,7 @@ go_test(
         "//internal/hub/boxes/folder",
         "//internal/hub/boxes/ops",
         "//internal/msgwire",
+        "//internal/testbin",
         "//internal/transcript/conv",
         "@org_golang_x_sys//unix",
     ],

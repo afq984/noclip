@@ -221,8 +221,8 @@ func prepareWith(c Config, checked func()) (args []string, fds []int, err error)
 	}
 	// The harnesses live in the home, so they come after it.
 	args, fds = arguments(c, slices.Concat(system, own, harnesses, binds))
-	// Descriptors opened only to check, such as a system harness's command,
-	// end here.
+	// Descriptors opened only to check, such as the command of a harness whose
+	// folder is mounted, end here.
 	for _, fd := range s.opened {
 		if !slices.Contains(fds, fd) {
 			unix.Close(fd)
@@ -381,8 +381,18 @@ func (s *setup) sources(c Config) (system, harnesses []mount, err error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if in.Under != "" {
-			continue // already in a system folder
+		if in.Releases != "" {
+			dir, err := s.open(filepath.Dir(obj.path), unix.O_DIRECTORY|unix.O_NOFOLLOW)
+			if err != nil {
+				return nil, nil, fmt.Errorf("harness %s: %w", name, err)
+			}
+			if err := s.exported(dir, filepath.Dir(obj.path), c.Home); err != nil {
+				return nil, nil, err
+			}
+			bin := filepath.Join(c.Home, in.Bin)
+			harnesses = append(harnesses, mount{kind: "--ro-bind-fd", src: dir.path, fs: dir.fs, dest: bin, obj: dir},
+				mount{kind: "--symlink", src: filepath.Join(bin, filepath.Base(obj.path)), dest: command, obj: object{fd: -1}})
+			continue
 		}
 		if err := s.exported(obj, command, c.Home); err != nil {
 			return nil, nil, err
@@ -495,9 +505,7 @@ func (s *setup) command(userHome, home, name string) (in harness.Entry, command 
 	if !ok {
 		return in, "", obj, fmt.Errorf("unknown harness %q", name)
 	}
-	if command = in.Command; !filepath.IsAbs(command) {
-		command = filepath.Join(userHome, command)
-	}
+	command = filepath.Join(userHome, in.Command)
 	if obj, err = s.open(command, 0); err != nil {
 		return in, command, obj, fmt.Errorf("harness %s: %w", name, err)
 	}
@@ -535,8 +543,10 @@ func checkCommand(in harness.Entry, home, command string, obj object) error {
 	switch {
 	case in.Versions != "":
 		ok = filepath.Dir(obj.path) == filepath.Join(home, in.Versions)
-	case in.Under != "":
-		ok = obj.path != in.Under && within(obj.path, in.Under)
+	case in.Releases != "":
+		bin := filepath.Dir(obj.path)
+		ok = filepath.Base(obj.path) == filepath.Base(in.Command) && filepath.Base(bin) == "bin" &&
+			filepath.Dir(filepath.Dir(bin)) == filepath.Join(home, in.Releases)
 	default:
 		ok = obj.path == filepath.Join(home, in.Command)
 	}
@@ -602,6 +612,13 @@ func (s *setup) ownFolders(c Config, sources []mount) ([]mount, error) {
 	for _, d := range dests {
 		if err := homeLinks(own[0].src, c.Home, d, dests); err != nil {
 			return nil, err
+		}
+	}
+	for _, m := range sources {
+		if m.kind == "--symlink" && within(m.dest, c.Home) {
+			if err := homeLink(own[0].src, c.Home, m, dests); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return own, nil
@@ -806,6 +823,25 @@ func homeLinks(home, homePath, dest string, others []string) error {
 		if info.Mode()&fs.ModeSymlink != 0 {
 			return fmt.Errorf("the box's home has a symbolic link at %s; remove it to start the box", inside)
 		}
+	}
+	return nil
+}
+
+// homeLink requires that bubblewrap can make the link m in the box's home:
+// no link on the way there, and nothing at its place but the same link, which
+// an earlier start made.
+func homeLink(home, homePath string, m mount, others []string) error {
+	if err := homeLinks(home, homePath, filepath.Dir(m.dest), others); err != nil {
+		return err
+	}
+	host := filepath.Join(home, strings.TrimPrefix(m.dest, homePath))
+	if _, err := os.Lstat(host); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if target, err := os.Readlink(host); err != nil || target != m.src {
+		return fmt.Errorf("the box's home has something else at %s; remove it to start the box", m.dest)
 	}
 	return nil
 }
