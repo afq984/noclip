@@ -527,11 +527,17 @@ box stops reading and reports that the journals are full. A child blocks when it
 quota and memory shortages also pause reading and trigger retries. Persistent I/O errors report a gap.
 The hub drains and confirms both streams even after a child exits.
 
+A stream at a limit of its own is reported as paused, not full. Full is about the whole box, and a stream can be
+both. The box counts from the last confirmation, which can trail what the hub saved. So for a suspended agent's
+paused stream the hub confirms what it saved, and the stream goes on. Only 64 MiB of unread output ends the agent,
+after the box has said where that begins. An ended agent's paused stream may have more in its pipe, so the hub
+doesn't take its end as known.
+
 The box advances a change counter for output, status changes, starts, exits and removals. The first list page
 can wait for a higher counter or a timeout. It takes the counter before scanning. Each process entry includes
-the end offset, EOF, gaps and space pressure for each stream. The hub reads the streams that advanced, pages
-by the last process number without waiting again, and uses the first page's counter for the next wait. A change
-during the scan therefore wakes the next wait.
+the end offset, EOF, gaps, space pressure and a pause for each stream. The hub reads the streams that advanced,
+pages by the last process number without waiting again, and uses the first page's counter for the next wait. A
+change during the scan therefore wakes the next wait.
 
 The hub can forget an exited command once it no longer needs the record. This discards the input history and
 unread output, returns space to the shared budget and wakes blocked readers. The box closes both read ends

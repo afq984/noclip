@@ -572,8 +572,9 @@ type leftOpen struct {
 const mostPiped = 1 << 20
 
 // readLimit ends that wait, from when the process was found gone. The end can't
-// be marked while the box reads full, which is about the space all its processes
-// share: a neighbour that writes on keeps it so.
+// be marked while the stream is paused at its own limit, or while the box reads
+// full, which is about the space all its processes share: a neighbour that writes
+// on keeps it so.
 var readLimit = 30 * time.Second
 
 // readToItsEnd is whether an ended process's open output has been waited for
@@ -595,7 +596,7 @@ func (x *liveLoop) readToItsEnd(a *liveAgent, p wire.Process, got readProgress) 
 			if now.End-then >= mostPiped {
 				return then + mostPiped, true
 			}
-			return now.End, !now.Full || read.Stalled
+			return now.End, !now.Full && !now.Paused || read.Stalled
 		}
 		out, readOut := upTo(was.out, p.Stdout, got.Stdout)
 		diag, readDiag := upTo(was.err, p.Stderr, got.Stderr)

@@ -542,6 +542,10 @@ func TestUnreadLimit(t *testing.T) {
 	for _, n := range []int64{unreadLimit - 2, unreadLimit - 1} {
 		s.Stderr.End = n
 		ch = p.visit(t, prev, s)
+		if n == unreadLimit-1 { // the box is asked first
+			p.reply(t, "stdout", 1, 0, "", false)
+			p.reply(t, "stderr", n, 0, "", false)
+		}
 		prev = finishPass(t, ch, false)
 		a, err := readAgent(t.Context(), p.db, p.b.ID, firstLine)
 		check(t, err)
@@ -553,6 +557,115 @@ func TestUnreadLimit(t *testing.T) {
 			t.Fatal(a.Driver)
 		}
 	}
+}
+
+// suspendedUnconfirmed has the agent suspended by the read that saved its first
+// line, so that the box never heard of that line being saved.
+func suspendedUnconfirmed(t *testing.T, p *releasePeer) outputPass {
+	t.Helper()
+	ch := p.visit(t, outputPass{}, wire.Process{Stdout: wire.Stream{End: int64(len(streamMore))}})
+	p.reply(t, "stdout", 0, 0, streamMore, false)
+	p.wantRead(t, "stderr", 0, 0)
+	check(t, wire.Write(p.c, wire.Reply{Error: "gap: read failed"}))
+	pass := finishPass(t, ch, false)
+	if got := pass.seen[p.k]; !got.Capped || got.savedOut != int64(len(streamMore)) {
+		t.Fatalf("not suspended with its first line saved: %+v", got)
+	}
+	p.status(t, p.k, "ready/open")
+	return pass
+}
+
+// holds answers the hub's question with where the box's output begins.
+func (p *releasePeer) holds(t *testing.T, end, first int64) {
+	t.Helper()
+	p.wantRead(t, "stdout", end, int64(len(streamMore)))
+	check(t, wire.Write(p.c, wire.Reply{First: first}))
+}
+
+// The box pauses a stream by what was confirmed, before the hub counts as much
+// unread. The hub confirms what it saved, and stops the agent at the limit alone.
+func TestUnreadLimitEarlyPause(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "suspended", true: "restored"}[restart], func(t *testing.T) {
+			p := readyPeer(t)
+			n := int64(len(streamMore))
+			prev := suspendedUnconfirmed(t, p)
+			if restart {
+				p.restart(t)
+				p.watch, prev = nil, outputPass{}
+			}
+			s := wire.Process{Stdout: wire.Stream{End: unreadLimit, Paused: true}}
+			ch := p.visit(t, prev, s)
+			p.holds(t, unreadLimit, n)
+			prev = finishPass(t, ch, true)
+			p.status(t, p.k, "ready/open")
+
+			// Now the stream goes on. It is asked about once more, at the limit.
+			s.Stdout = wire.Stream{End: unreadLimit + n - 1}
+			prev = finishPass(t, p.visit(t, prev, s), false)
+			p.status(t, p.k, "ready/open")
+			s.Stdout = wire.Stream{End: unreadLimit + n, Paused: true}
+			ch = p.visit(t, prev, s)
+			p.holds(t, unreadLimit+n, n)
+			finishPass(t, ch, false)
+			p.status(t, p.k, "ready/closing")
+		})
+	}
+}
+
+// A pause the watch saw may have ended by the time a later read in the same visit
+// suspends the agent.
+func TestUnreadLimitStalePause(t *testing.T) {
+	p := readyPeer(t)
+	n := int64(len(streamMore))
+	ch := p.visit(t, outputPass{}, wire.Process{Stdout: wire.Stream{End: unreadLimit, Paused: true}})
+	p.reply(t, "stdout", 0, 0, streamMore, false)
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.wantRead(t, "stdout", n, n) // which makes room
+	check(t, wire.Write(p.c, wire.Reply{Error: "gap: read failed", First: n}))
+	p.reply(t, "stderr", 0, 0, "", false)
+	p.holds(t, unreadLimit, n)
+	finishPass(t, ch, true)
+	p.status(t, p.k, "ready/open")
+}
+
+// Discarding for a full box can seem to fail, and still reach the box after the
+// next watch. What the hub then counts as unread is gone, and doesn't stop the agent.
+func TestUnreadLimitLateDiscard(t *testing.T) {
+	p := readyPeer(t)
+	n := int64(len(streamMore))
+	const dropped = unreadLimit / 2
+	prev := suspendedUnconfirmed(t, p)
+	ch := p.visit(t, prev, wire.Process{Stdout: wire.Stream{End: dropped, Full: true}})
+	var q wire.Request
+	check(t, wire.Read(p.c, &q))
+	if q.Op != "read" || q.Offset != dropped || q.Consumed != dropped {
+		t.Fatalf("got %+v, want all discarded", q)
+	}
+	check(t, p.c.Close()) // the box has the request, and the hub no answer
+	p.c = nil
+	prev = finishPass(t, ch, false)
+
+	s := wire.Process{Stdout: wire.Stream{End: unreadLimit + n, Paused: true}}
+	failed := func(first int64) {
+		t.Helper()
+		p.wantRead(t, "stdout", s.Stdout.End, n)
+		check(t, wire.Write(p.c, wire.Reply{Error: "gap: read failed", First: first}))
+	}
+	ch = p.visit(t, prev, s)
+	failed(0) // which doesn't say that it's gone
+	prev = finishPass(t, ch, false)
+	p.status(t, p.k, "ready/open")
+	ch = p.visit(t, prev, s)
+	p.holds(t, s.Stdout.End, dropped)
+	prev = finishPass(t, ch, true)
+	p.status(t, p.k, "ready/open")
+	// At the limit a journal that failed, but says where the rest begins, will do.
+	s.Stdout = wire.Stream{End: dropped + unreadLimit, Paused: true}
+	ch = p.visit(t, prev, s)
+	failed(dropped)
+	finishPass(t, ch, false)
+	p.status(t, p.k, "ready/closing")
 }
 
 // A restored database can be many journal lengths behind both pipes.
@@ -571,14 +684,20 @@ func TestUnreadLimitAfterGap(t *testing.T) {
 
 	s.Stdout.End += unreadLimit / 2
 	s.Stderr.End += unreadLimit/2 - 1
+	first := func() {
+		t.Helper()
+		p.wantRead(t, "stdout", s.Stdout.End, 0)
+		check(t, wire.Write(p.c, wire.Reply{First: old}))
+		p.wantRead(t, "stderr", s.Stderr.End, 0)
+		check(t, wire.Write(p.c, wire.Reply{First: old}))
+	}
 	ch = p.visit(t, outputPass{}, s)
-	p.wantRead(t, "stdout", s.Stdout.End, 0)
-	check(t, wire.Write(p.c, wire.Reply{First: old}))
-	p.wantRead(t, "stderr", s.Stderr.End, 0)
-	check(t, wire.Write(p.c, wire.Reply{First: old}))
+	first()
 	prev := finishPass(t, ch, false)
 	p.status(t, p.k, "ready/open")
 	s.Stderr.End++
-	finishPass(t, p.visit(t, prev, s), false)
+	ch = p.visit(t, prev, s)
+	first()
+	finishPass(t, ch, false)
 	p.status(t, p.k, "ready/closing")
 }

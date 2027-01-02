@@ -17,6 +17,7 @@ func TestReadToItsEnd(t *testing.T) {
 	type look struct {
 		end, read int64
 		full, due bool // due: the time is up
+		paused    bool // at its own limit
 		late      bool // so is the limit
 		want      bool
 	}
@@ -25,6 +26,7 @@ func TestReadToItsEnd(t *testing.T) {
 		"last bytes came later":        {{end: 100, read: 100}, {end: 150, read: 100, due: true}, {end: 150, read: 150, want: true}},
 		"came later, the command logs": {{end: 100, read: 100}, {end: 150, read: 100, due: true}, {end: 900, read: 150, want: true}},
 		"the box had stopped reading":  {{end: 100, read: 100, full: true}, {end: 100, read: 100, full: true, due: true}, {end: 150, read: 100}, {end: 150, read: 150, want: true}},
+		"its stream was paused":        {{end: 100, read: 100, paused: true}, {end: 100, read: 100, paused: true, due: true}, {end: 150, read: 100}, {end: 150, read: 150, want: true}},
 		"the command floods":           {{end: 100, read: 100}, {end: 100 + 3*mib, read: 100 + mib - 1, full: true, due: true}, {end: 100 + 9*mib, read: 100 + mib, full: true, want: true}},
 		"past the limit, last bytes":   {{end: 100, read: 100}, {end: 9 * mib, read: 100 + mib - 1, late: true}, {end: 9 * mib, read: 100 + mib, want: true}},
 		"past the limit, a lot unread": {{end: 9 * mib, read: 100}, {end: 9 * mib, read: 3 * mib, late: true}, {end: 9 * mib, read: 9 * mib, want: true}},
@@ -43,7 +45,7 @@ func TestReadToItsEnd(t *testing.T) {
 				was.since = was.since.Add(-2 * readLimit)
 				x.left["j-1"] = was
 			}
-			s := wire.Stream{End: l.end, Full: l.full}
+			s := wire.Stream{End: l.end, Full: l.full, Paused: l.paused}
 			got := readProgress{Stdout: streamProgress{End: l.read}, Stderr: streamProgress{End: l.read}}
 			if done := x.readToItsEnd(a, wire.Process{Stdout: s, Stderr: s}, got); done != l.want {
 				t.Errorf("%s: look %d: %v", name, i, done)

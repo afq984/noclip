@@ -182,9 +182,19 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 		if got.automatic || !got.Capped {
 			continue
 		}
-		over := r.overLimit(ctx, k, &got, p)
+		// The box counts from the last confirmation, which can trail the saved
+		// offset, and so can pause a stream before the limit here.
+		early := p.Stdout.Paused && got.Stdout.first < got.savedOut || p.Stderr.Paused && got.Stderr.first < got.savedErr
+		if !early && r.held(k, got, p) < unreadLimit {
+			continue
+		}
+		sure := r.confirmSaved(ctx, k, &got, p)
 		pass.seen[k] = got
-		if !over {
+		if !sure {
+			continue // in doubt leave the agent suspended
+		}
+		if r.held(k, got, p) < unreadLimit {
+			pass.More = pass.More || early
 			continue
 		}
 		if err := r.limitUnread(ctx, k); err != nil {
@@ -218,45 +228,36 @@ func (r *router) readBox(ctx context.Context, known []child, prev outputPass, co
 // Keep those offsets intact for admission and loss accounting.
 const unreadLimit = 64 << 20
 
-func (r *router) overLimit(ctx context.Context, k child, got *readProgress, p wire.Process) bool {
-	first := func(name string, stream streamProgress, saved int64) int64 {
+// held is how much of a suspended agent's unread output the box has, as far as it has said.
+func (r *router) held(k child, got readProgress, p wire.Process) int64 {
+	left := func(name string, end, saved int64, stream streamProgress) int64 {
 		if to, ok := r.dropped.Load(agentFailure{k, name}); ok {
 			saved = max(saved, to.(int64))
 		}
-		return max(saved, stream.first)
+		return max(0, end-max(saved, stream.first))
 	}
-	full := func() bool {
-		out := max(0, p.Stdout.End-first("stdout", got.Stdout, got.savedOut))
-		diag := max(0, p.Stderr.End-first("stderr", got.Stderr, got.savedErr))
-		return out >= unreadLimit-diag
-	}
-	if !full() {
-		return false
-	}
-	if !got.restored {
-		return true
-	}
-	// A restored suspension skipped both reads. Ask at the watched ends
-	// without acknowledging anything. In doubt leave the agent suspended.
+	return left("stdout", p.Stdout.End, got.savedOut, got.Stdout) + left("stderr", p.Stderr.End, got.savedErr, got.Stderr)
+}
+
+// confirmSaved confirms again what is saved of a suspended agent's output, and
+// asks where the rest begins. Neither the watch nor the last visit can tell: a
+// confirmation that seemed to fail can still have reached the box.
+func (r *router) confirmSaved(ctx context.Context, k child, got *readProgress, p wire.Process) bool {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	confirm := func(name string, end int64, stream *streamProgress) bool {
+	confirm := func(name string, end, saved int64, stream *streamProgress) bool {
 		if end == 0 {
 			return true
 		}
-		out, err := r.client.Read(ctx, k.Process, name, end, 0)
-		if gap, ok := errors.AsType[*client.GapError](err); ok {
-			stream.first = gap.First
-			return true
+		out, err := r.client.Read(ctx, k.Process, name, end, saved)
+		// A failed journal may not say where the rest begins, and then First is 0.
+		if gap, ok := errors.AsType[*client.GapError](err); ok && gap.First > 0 {
+			out.First, err = gap.First, nil
 		}
-		stream.first = out.First
+		stream.first = max(stream.first, out.First)
 		return err == nil
 	}
-	if !confirm("stdout", p.Stdout.End, &got.Stdout) || !confirm("stderr", p.Stderr.End, &got.Stderr) {
-		return false
-	}
-	got.restored = false
-	return full()
+	return confirm("stdout", p.Stdout.End, got.savedOut, &got.Stdout) && confirm("stderr", p.Stderr.End, got.savedErr, &got.Stderr)
 }
 
 func (r *router) limitUnread(ctx context.Context, k child) error {

@@ -149,7 +149,10 @@ type Stream struct {
 	End  int64 `json:"end"`
 	EOF  bool  `json:"eof,omitempty"`
 	Gap  bool  `json:"gap,omitempty"`
-	Full bool  `json:"full,omitempty"` // reading paused at the cap or for a storage retry
+	Full bool  `json:"full,omitempty"` // reading paused at the cap of all streams or for a storage retry
+
+	// Reading paused at this stream's own cap, which leaves the others room.
+	Paused bool `json:"paused,omitempty"`
 }
 
 type Process struct {
