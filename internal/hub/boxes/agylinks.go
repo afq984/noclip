@@ -124,17 +124,31 @@ func (r *router) linkPrompt(ctx context.Context, a *liveAgent, look string) (fou
 	var message, call string
 	var words []byte
 	var above sql.NullInt64
-	err = r.local.db.DB.QueryRowContext(ctx, `SELECT a.hub_id,r.request_key,r.line_id,a.words,coalesce(a.message,''),coalesce(a.call,''),a.above
-		FROM agy_prompts a JOIN box_requests r USING(box,hub_id) WHERE a.box=? AND a.hub_id=CAST(? AS INTEGER) AND a.line IS NULL`,
-		w.Box, id).Scan(&w.HubID, &w.Key, &w.LineID, &words, &message, &call, &above)
+	var shared bool
+	err = r.local.db.DB.QueryRowContext(ctx, `SELECT a.hub_id,r.request_key,r.line_id,a.words,coalesce(a.message,''),coalesce(a.call,''),a.above,
+		coalesce((SELECT n.above IS a.above FROM box_inputs j CROSS JOIN box_requests q USING(box,source,request_key)
+			CROSS JOIN agy_prompts n USING(box,hub_id)
+			WHERE (j.box,j.instance,j.process)=(i.box,i.instance,i.process) AND j.input_id<i.input_id AND n.answer IS NULL
+			ORDER BY j.input_id DESC LIMIT 1),0)
+		FROM agy_prompts a JOIN box_requests r USING(box,hub_id) JOIN box_inputs i USING(box,source,request_key)
+		WHERE a.box=? AND a.hub_id=CAST(? AS INTEGER) AND a.line IS NULL`,
+		w.Box, id).Scan(&w.HubID, &w.Key, &w.LineID, &words, &message, &call, &above, &shared)
 	if err == sql.ErrNoRows { // found meanwhile
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	l, err := from.Resolve(ctx, w.LineID, message, call)
+	// Output from the preceding prompt can arrive after this write. Even
+	// identical words cannot distinguish steers that share a file position.
+	var l agy.Link
+	if !shared {
+		l, err = from.Resolve(ctx, w.LineID, message, call)
+		if len(words) > 0 && !bytes.Equal(l.Words[:], words) {
+			l = agy.Link{}
+		}
+	}
 	if err == nil && strings.HasSuffix(look, " over") && above.Valid && (l.Line == "" || l.Idx <= above.Int64) {
-		l, err = r.onlyPrompt(ctx, w, from, above.Int64, words)
+		l, err = r.onlyPrompt(ctx, w, from, above.Int64, words, shared)
 	}
 	if err != nil || l.Line == "" {
 		return false, err
@@ -143,7 +157,8 @@ func (r *router) linkPrompt(ctx context.Context, a *liveAgent, look string) (fou
 		// The table wants something that the row was found by: itself, if nothing led to it.
 		done, err := c.ExecContext(ctx, `UPDATE agy_prompts SET session=?3,trajectory=?4,turn=?5,idx=?6,key=?7,line=?8,
 			message=CASE WHEN call IS NULL THEN coalesce(message,'step-'||?6) END
-			WHERE box=?1 AND hub_id=?2 AND line IS NULL AND ?6>coalesce(above,-1)`,
+			WHERE box=?1 AND hub_id=?2 AND line IS NULL AND ?6>coalesce(above,-1)
+			AND NOT EXISTS (SELECT 1 FROM agy_prompts used WHERE used.box=?1 AND used.session=?3 AND used.trajectory=?4 AND used.idx=?6)`,
 			w.Box, w.HubID, a.session, l.Trajectory, l.Turn, l.Idx, l.Key, l.Line)
 		if err != nil {
 			return err
@@ -164,15 +179,18 @@ const nextAbove = `SELECT n.above FROM box_inputs i JOIN box_requests r USING(bo
 
 // onlyPrompt is the row of w, whose turn is over, if no other message came into the file between it
 // and the run's next one, and it has the words that were written. A Link without a line is none.
-func (r *router) onlyPrompt(ctx context.Context, w input, from agy.Source, above int64, words []byte) (l agy.Link, err error) {
+func (r *router) onlyPrompt(ctx context.Context, w input, from agy.Source, above int64, words []byte, shared bool) (l agy.Link, err error) {
 	all, err := from.Prompts(ctx, above)
 	if err != nil {
 		return l, err
 	}
 	// Asked after the read, so that a message written meanwhile is in neither.
+	if shared {
+		return r.sharedPrompts(ctx, w, above, all)
+	}
 	var next sql.NullInt64
 	err = r.local.db.DB.QueryRowContext(ctx, nextAbove, w.Box, w.Instance, w.Process, w.HubID).Scan(&next)
-	if len(all) > 1 && (err == sql.ErrNoRows || err == nil && next.Valid && next.Int64 == above) {
+	if err == nil && next.Valid && next.Int64 == above {
 		return r.sharedPrompts(ctx, w, above, all)
 	}
 	if err == nil {
@@ -270,8 +288,9 @@ func (r *router) sharedPrompts(ctx context.Context, w input, above int64, all []
 		return l, err
 	}
 	defer rows.Close()
-	n := 0
+	n, seen := 0, 0
 	for rows.Next() {
+		seen++
 		var pos sql.NullInt64
 		var words []byte
 		var id uint64
@@ -280,9 +299,22 @@ func (r *router) sharedPrompts(ctx context.Context, w input, above int64, all []
 			return agy.Link{}, err
 		}
 		if !pos.Valid || pos.Int64 != above {
-			break
+			if n != 0 {
+				break
+			}
+			// A later group may already be in the file. Its first write
+			// bounds the rows that can belong to this group.
+			if !pos.Valid || pos.Int64 < above {
+				return agy.Link{}, nil
+			}
+			for len(all) > 0 && all[0].Idx > pos.Int64 {
+				all = all[1:]
+			}
+			continue
 		}
-		if n >= len(all) || n == 8 || n > 0 && !earlier {
+		// The ninth input is only a boundary check. A group extending
+		// beyond the eight candidates might have more rows still to come.
+		if n >= len(all) || seen == 9 || n > 0 && !earlier {
 			return agy.Link{}, nil
 		}
 		sum := sha256.Sum256([]byte(all[n].Text))

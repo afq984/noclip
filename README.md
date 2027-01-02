@@ -15,7 +15,7 @@ noclip is early software, built from source.
 - **Agents:** start one in a folder with a first message, rename it, stop it. A message to a stopped agent resumes it.
   The list shows which need you. They keep running when the hub restarts.
 - **Conversations:** read answers and tool steps as they happen, interrupt a turn, and write while the agent works. Your
-  message goes in between two steps, or after the turn for Antigravity and Codex's `/compact` and `/review`. You can
+  message goes in between two steps. Codex's `/compact` and `/review` wait until the turn ends. You can
   answer questions from Claude Code and Antigravity, and pick each agent's model and effort.
 - **Files:** attach pictures and text files, browse folders from a conversation, open files and comment on their lines.
 - **Boxes:** create, start, stop and delete them and choose their agents; with Host agents on, also bind-mount host

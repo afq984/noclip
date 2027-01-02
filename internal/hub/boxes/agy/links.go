@@ -20,6 +20,7 @@ import (
 type Link struct {
 	Idx                         int64
 	Trajectory, Turn, Key, Line string
+	Words                       [sha256.Size]byte // digest of the user text found by Resolve
 }
 
 // Sent is a message that the hub wrote and has no Link for yet: its row is above the step Above and
@@ -57,8 +58,13 @@ func (r *Reader) lineOf(idx int64, s step, trajectory string) string {
 	if l.Idx == idx && l.Trajectory == trajectory && s.key != "" && l.Key == s.key && l.Turn == s.turn && s.turn != "" && uuid.MatchString(l.Line) {
 		return l.Line
 	}
-	for _, m := range slices.Backward(r.Sent) { // the same words twice: a row is the last one's that it can be
+	for i, m := range slices.Backward(r.Sent) {
 		if at, ok := r.guessed[[2]string{trajectory, m.Line}]; ok && at == idx {
+			// With identical steers at the same position only the ordered
+			// group can say which sender owns this row.
+			if i > 0 && r.Sent[i-1].Above == m.Above && r.Sent[i-1].Words == m.Words {
+				return ""
+			}
 			return m.Line
 		}
 	}
@@ -162,6 +168,7 @@ func (s Source) Resolve(ctx context.Context, line, message, call string) (Link, 
 					return Link{}, nil
 				}
 				link.Idx, link.Key, link.Line = raw.Idx, row.key, line
+				link.Words = sha256.Sum256([]byte(row.Events[0].User.Text))
 			}
 		}
 		if b.Top || boundary {

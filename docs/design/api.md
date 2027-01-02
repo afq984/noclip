@@ -785,8 +785,8 @@ hidden while another conversation is on screen: the harness has the message.
   ended instead. The Interrupt then reads failed · `turn_changed`, and that turn's own result says that it was interrupted.
   The message isn't lost: it stays in the conversation, marked as interrupted by the user, and the model reads it with the
   next message, but doesn't answer it before.
-  Antigravity gets the next message only after the turn's result. If that says anything but "cancelled" after an
-  Interrupt was written, the Interrupt may still end the next turn. So the agent is suspended, `output_unusable`, and
+  Antigravity takes messages during a turn until an Interrupt is written. The hub then holds new messages.
+  If the latest prompt's result says anything but "cancelled", the Interrupt may still end the next turn. So the agent is suspended, `output_unusable`, and
   goes on after a Stop and a Resume.
 - **`hit`** on the Interrupt's state names what it ended then: the `promptUid` of each message in that turn, also another
   device's or agent's, but only the last 4. It comes with a later `version` than `turn_changed`, as only that turn's result says that it was
@@ -1409,8 +1409,8 @@ the agent in its own list, never by what a box says. `conv.more`, and a `parent`
   `not_found`, `queue_full` and `rate_limited` can pass by themselves: while the conversation is on screen the app
   asks again, after 1 s, then twice as long each time, up to 30 s. The others it doesn't repeat.
 - **`mid?: true`** on a `user` event: the harness took the message while a turn ran, so it starts no turn. Claude Code's
-  file says so (a `queued_command` attachment). Codex's rows don't, and Antigravity takes a message only between turns,
-  so neither marks any. Without it the message counts as one that starts a turn.
+  file says so (a `queued_command` attachment). Neither Codex nor Antigravity marks such rows in its file,
+  so the hub omits `mid` for both. Without it the message counts as one that starts a turn.
 - **`from` says a message isn't all the user's:** `from?: { agent?: string; name?: string; event?: string; mixed?: true }` on a `user` event. What one
   agent sends another, or starts one with, is a prompt like the user's own in Claude Code's file. noclip puts a line above
   it that begins `[noclip] ` and says that the message is every line that starts with `>`, and marks every line of the

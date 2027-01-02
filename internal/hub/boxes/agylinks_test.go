@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/client"
 	"github.com/afq984/noclip/internal/box/launch"
 )
 
@@ -549,5 +550,71 @@ func TestAgySteerLinks(t *testing.T) {
 		if got != want {
 			t.Errorf("step %d linked to %s, want %s", idx, got, want)
 		}
+	}
+}
+
+// Two writes precede the first row. The driver sees the first reply while
+// the second prompt is current, even for two identical messages.
+func TestAgyDelayedPrompt(t *testing.T) {
+	for _, second := range []string{"two", "one"} {
+		t.Run(second, func(t *testing.T) {
+			ctx := t.Context()
+			p := newAgyPeer(t)
+			p.paired(t, "device")
+			check(t, p.claim(t, p.k.startKey, thread1))
+			p.exec(t, "UPDATE box_processes SET startup='ready'")
+			r := router{local: localRecords{db: p.db, id: launch.HostID}, home: t.TempDir()}
+			a := liveAgent{child: p.k, session: thread1}
+			file := newAgySteps(t, r.home, thread1, "WAL")
+			write := func(text string) input {
+				t.Helper()
+				p.holdFor(t, p.k, "x", text)
+				heads, err := p.holdHeads(ctx, p.b)
+				check(t, err)
+				w, send, err := p.promote(ctx, heads[0], &gate{above: r.agyAbove(ctx, heads[0])})
+				if err != nil || !send {
+					t.Fatalf("promote %q: %v %v", text, send, err)
+				}
+				check(t, p.settleInput(ctx, w, client.Written))
+				return w
+			}
+			link := func(w input, look string, want bool) {
+				t.Helper()
+				found, err := r.linkPrompt(ctx, &a, fmt.Sprint(w.HubID, " ", look))
+				if err != nil || found != want {
+					t.Fatalf("link %d: %v %v, want %v", w.HubID, found, err, want)
+				}
+			}
+			one, two := write("one"), write(second)
+			file.asks(0, "one")
+			file.says(1, 3, "busy")
+			p.writes(t, p.k, agyChunk(thread1, 1, "busy"))
+			if count(t, p.db, "agy_prompts WHERE message='step-1'") != 1 {
+				t.Fatal("missing early evidence")
+			}
+			link(two, "step-1", false)
+			p.writes(t, p.k, acpReply("session/prompt", one.LineID, `{"stopReason":"end_turn"}`))
+			link(one, "over", false)
+			file.turn++
+			file.asks(2, second)
+			p.writes(t, p.k, acpReply("session/prompt", two.LineID, `{"stopReason":"end_turn"}`))
+			// A newer group is in the file before the links are looked up.
+			three := write("three")
+			file.turn++
+			// Even an unambiguous output step must agree with the saved words.
+			file.asks(3, "in a terminal")
+			file.says(4, 3, "other")
+			p.writes(t, p.k, agyChunk(thread1, 4, "other"))
+			link(three, "step-4", false)
+			link(two, "step-1 over", true)
+			link(one, "over", true)
+			for idx, want := range map[int]string{0: one.LineID, 2: two.LineID} {
+				var got string
+				check(t, p.db.DB.QueryRow("SELECT line FROM agy_prompts WHERE idx=?", idx).Scan(&got))
+				if got != want {
+					t.Fatalf("step %d linked to %s, want %s", idx, got, want)
+				}
+			}
+		})
 	}
 }

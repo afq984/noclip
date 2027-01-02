@@ -64,6 +64,13 @@ would have asked whether to trust the folder (**measured**). There is no setting
 agent in a folder is to trust what is in it. New agent says so while Antigravity is picked for the host
 (`folderPrograms` in [api.md](api.md)). It says the same of Claude Code and [Codex](adapter-codex.md).
 
+**Messages during a turn.** Each new `session/prompt` takes effect at the next model invocation. A running tool or
+text stream continues. ACP immediately replies `end_turn` to the previous prompt, even across several consecutive
+messages (**measured** with 1.6.4 and 1.6.7). The hub counts that reply as delivery. Only the newest result settles
+waits and can send a turn-end notice. A natural finish racing a successful write looks the same, so the hub groups
+the prompts when the newer write was saved first. A pending model or effort change, a question or its answer in
+progress, or an Interrupt holds further messages until the turn ends.
+
 **When it asks.** `ask_question` ends the turn, and the next prompt is the answer, whatever it says. The question and its
 choices are in the protocol and in the conversation's file before the answer (**measured** with 1.6.4 and 1.6.6), and
 the page has them from the file, also after a restart of the hub ([ux.md](ux.md), 5.1).
@@ -79,11 +86,13 @@ result. Should a later version of Antigravity write it otherwise, the turn would
 be on the page.
 
 **Who sent a message.** Antigravity's file doesn't say, so the page takes it from the hub, which finds each message's row
-by what the turn did. That takes until the first word or call of the answer. Until then the first row with the words of
+by what the turn did and checks its text. When several messages share a file position, the rows must match the
+messages in order. This can take until the turn ends. Until then the first row with the words of
 the message counts as it, so the page has the message once and as its sender's. Where the hub can't tell, the row says
 "sender unknown", as for a message typed in the program's own terminal.
 
-**Updates and going back.** An agent runs on through both, also in the middle of an answer or with a question open. A
+**Updates and going back.** Before reverting to a hub without mid-turn delivery, let active steers finish. An older
+hub can suspend an agent on an unread early reply and show superseded messages as unconfirmed. A
 version that doesn't offer Antigravity still shows its agents and can stop them, but it writes to none and resumes none:
 the page says that it can't with this version. What was sent before waits, and goes out once when a version that offers
 them is back; the question can be answered then. An agent saved with `default` still asks after an update, after the way

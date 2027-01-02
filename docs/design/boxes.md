@@ -1401,8 +1401,9 @@ What box work relies on about each harness, and ideas for the box tools' layout.
     until then, the text goes as a first prompt.
 - **A message sent mid-turn, per harness:**
   - **Claude Code** queues it natively.
-  - **Antigravity** holds the second prompt but ends the first turn early. So noclip holds the message itself, to
-    keep turn ends clear (ACP probe trace, `TestRealAgyACPInterruption-steer`).
+  - **Antigravity** takes it at the next model invocation without interrupting the current tool or text stream.
+    ACP answers the preceding prompt immediately. Only the latest prompt's result ends the combined turn
+    ([adapter-agy.md](adapter-agy.md)).
   - **Codex's** `turn/steer` keeps the turn but restarts the model response with the new input. noclip sends it
     between two steps, where there is no response to cut off ([adapter-codex.md](adapter-codex.md), Turns).
 - **Antigravity resume:** its ACP session showed in the terminal app's `/resume` list, but continuing it wasn't

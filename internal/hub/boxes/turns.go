@@ -79,7 +79,9 @@ func ReadTurns(ctx context.Context, db *store.Store, box, job string, n int64) (
 	}
 	// An Interrupt of a turn that ended since says nothing of the run's end.
 	if err = db.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM box_requests r WHERE r.box=? AND r.job=? AND (r.kind IN ('stop','drain')
-		OR r.kind='interrupt' AND NOT EXISTS (SELECT 1 FROM box_starts s JOIN box_events e INDEXED BY box_event_turn
+		OR r.kind='interrupt' AND NOT EXISTS (SELECT 1 FROM box_inputs i WHERE i.box=r.box AND i.source=r.source
+			AND i.request_key=r.request_key AND i.outcome='notWritten')
+		AND NOT EXISTS (SELECT 1 FROM box_starts s JOIN box_events e INDEXED BY box_event_turn
 			ON e.box=s.box AND e.instance=s.instance AND e.process=s.process AND e.kind='result' AND e.turn=r.turn AND e.decision='applied'
 			WHERE s.box=r.box AND s.job=r.job)))`, box, job).Scan(&t.Stopped); err != nil {
 		return t, err

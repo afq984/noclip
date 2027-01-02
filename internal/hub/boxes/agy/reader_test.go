@@ -304,6 +304,9 @@ func TestSentRow(t *testing.T) {
 	is(161, "") // it was there before the one, and has other words than the other
 	r.Sent = []Sent{{id(1), 160, words(0)}}
 	is(161, id(1))
+	r.Sent = append(r.Sent, Sent{id(3), 160, words(0)})
+	is(161, "")
+	r.Sent = r.Sent[:1]
 	again(162) // as in a terminal
 	is(162, "")
 	is(161, id(1))

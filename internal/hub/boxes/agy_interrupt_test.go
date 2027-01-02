@@ -286,3 +286,20 @@ func TestAgyInterruptSteer(t *testing.T) {
 	p.later(t, "done delivered acknowledged")
 	p.goesOn(t, true, "")
 }
+
+func TestAgyUnwrittenInterruptBeforeSteer(t *testing.T) {
+	p := newAgyInterruptPeer(t)
+	got := p.press(t, p.turn)
+	<-p.writes
+	p.want(t, got, "sending")
+	p.reply <- "notWritten"
+	p.settled(t)
+	w := p.reserves(t, p.k)
+	check(t, p.settleInput(t.Context(), w, client.Written))
+	p.c.writes(t, p.k, p.result("end_turn"), acpReply("session/prompt", w.LineID, `{"stopReason":"refusal"}`))
+	turns, err := ReadTurns(t.Context(), p.db, p.k.Box, p.k.Job, 1)
+	check(t, err)
+	if turns.Stopped || turns.Last != "failed" {
+		t.Fatalf("unwritten interrupt masked failure: %+v", turns)
+	}
+}
