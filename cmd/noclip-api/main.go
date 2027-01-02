@@ -169,11 +169,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			last = errors.New(a.Message)
 		case a.Error == msgwire.Unknown:
 			last, maybe = errors.New(a.Message), true
+		case explicitKey && (a.Error == msgwire.BadToken || a.Error == "bad_request" && a.Message != msgwire.KeyConflict):
+			return fail(unsure, "The retry was refused (%s) %s", a.Message, priorSave)
 		case maybe && !readOnly && a.Error == msgwire.BadToken:
 			// Who asks is checked before the key, so this doesn't say
 			// what became of the earlier attempt.
 			return fail(unsure, "%s\n%s", a.Message, mayBeSaved(q, explicitKey))
-		case maybe && !readOnly && (q.V != msgwire.Version || len(q.Text) > 16<<10) && a.Error == "bad_request":
+		case maybe && !readOnly && (q.V != msgwire.Version || len(q.Text) > 16<<10) && a.Error == "bad_request" && a.Message != msgwire.KeyConflict:
 			// An older hub after a rollback rejects newer versions or a large prompt before looking up the key,
 			// so qualify its refusal instead of printing "Nothing was sent." bare.
 			return fail(unsure, "the retry was refused (%s)\n%s", a.Message, mayBeSaved(q, explicitKey))
@@ -193,13 +195,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 	if maybe && !readOnly {
 		return fail(unsure, "no answer from noclip (%v). %s", last, mayBeSaved(q, explicitKey))
 	}
+	if explicitKey {
+		return fail(unsure, "No answer from noclip (%v). %s", last, priorSave)
+	}
 	return fail(unreached, "noclip didn't answer for %s (%v). Nothing was saved. Try again later, or end your turn and tell the user.",
 		t.patience, last)
 }
 
+const priorSave = "This attempt saved nothing. An earlier request with this key may have been saved. Retry with the same --key and identical input."
+
 func mayBeSaved(q msgwire.Request, explicitKey bool) string {
 	if explicitKey {
-		return "It may be saved. Retry with the same --key and identical input."
+		return "This attempt or an earlier one with this key may have been saved. Retry with the same --key and identical input."
 	}
 	op := q.Op
 	if op == "present" {

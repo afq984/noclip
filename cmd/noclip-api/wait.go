@@ -82,11 +82,16 @@ func (w waitOptions) poll(socket string, line []byte, ids []string, out, errs io
 	}
 	code := timedOut
 	for pause := t.pause; ; pause = min(2*pause, 2*time.Second) {
-		until := time.Now().Add(min(t.reply, 10*time.Second))
-		if w.timeout == 0 {
-			until = time.Now().Add(min(t.reply, time.Second))
-		}
-		if w.timeout > 0 && deadline.Before(until) {
+		now := time.Now()
+		until := now.Add(min(t.reply, 10*time.Second))
+		final := w.timeout >= 0 && !now.Before(deadline)
+		switch {
+		case w.timeout == 0:
+			until = now.Add(min(t.reply, time.Second))
+		case final:
+			// Take one last snapshot after the backoff reaches the deadline.
+			until = now.Add(min(t.reply, 100*time.Millisecond))
+		case w.timeout > 0 && deadline.Before(until):
 			until = deadline
 		}
 		a, _, err := exchange(socket, line, until)
@@ -117,14 +122,14 @@ func (w waitOptions) poll(socket string, line []byte, ids []string, out, errs io
 			fmt.Fprintln(errs, "noclip-api:", a.Message)
 			return refused
 		}
-		if w.timeout >= 0 {
-			time.Sleep(min(pause, time.Until(deadline)))
-			if !time.Now().Before(deadline) {
-				break
-			}
-		} else {
-			time.Sleep(pause)
+		if final {
+			break
 		}
+		delay := pause
+		if w.timeout > 0 {
+			delay = min(delay, time.Until(deadline))
+		}
+		time.Sleep(delay)
 	}
 	if asJSON {
 		if err := writeJSON(out, struct {

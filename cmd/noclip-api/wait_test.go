@@ -90,3 +90,52 @@ func TestPollDeadline(t *testing.T) {
 		t.Fatal(code, out, errs)
 	}
 }
+
+func TestExplicitKeyUncertainty(t *testing.T) {
+	for name, answer := range map[string]string{
+		"absent": "", "lost": "", "busy": `{"error":"busy"}`, "token": `{"error":"token","message":"expired"}`, "rollback": `{"error":"bad_request","message":"bad version"}`, "size": `{"error":"bad_request","message":"too long"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "s")
+			if name != "absent" {
+				if answer != "" {
+					answer += "\n"
+				}
+				listen(t, path, always(answer))
+			}
+			args := []string{"send", "starter", "--key", "again"}
+			text := "x"
+			if name == "size" {
+				text = strings.Repeat("x", 16385)
+			} else {
+				args = append(args, "--json")
+			}
+			code, _, errs := command(path, text, timing{50 * time.Millisecond, 100 * time.Millisecond, 10 * time.Millisecond}, args...)
+			if code != unsure || !strings.Contains(errs, "earlier") || !strings.Contains(errs, "same --key") {
+				t.Fatal(code, errs)
+			}
+		})
+	}
+	h := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
+		if i == 0 {
+			return ""
+		}
+		return `{"error":"bad_request","message":"` + msgwire.KeyConflict + `"}` + "\n"
+	})
+	if code, _, errs := command(h.path, "x", quick, "send", "starter", "--key=k", "--json"); code != refused || !strings.Contains(errs, msgwire.KeyConflict) {
+		t.Fatal(code, errs)
+	}
+}
+
+func TestLastPoll(t *testing.T) {
+	h := listen(t, filepath.Join(t.TempDir(), "s"), func(i int) string {
+		if i == 0 {
+			return `{"ok":true,"turns":[{"receipt":"a","state":"running"}]}` + "\n"
+		}
+		return `{"ok":true,"turns":[{"receipt":"a","state":"completed","settled":true}]}` + "\n"
+	})
+	code, out, _ := command(h.path, "", timing{time.Minute, time.Second, 2 * time.Second}, "wait", "a", "--timeout", "1")
+	if code != done || !strings.Contains(out, "completed") || len(h.got()) != 2 {
+		t.Fatal(code, out)
+	}
+}

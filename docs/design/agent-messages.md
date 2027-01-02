@@ -67,7 +67,7 @@ even after a hub restart or receiver resume. Changing the request under a saved 
   default. Until a harness that takes one has told its list, any name is taken: the harness judges it, and a wrong one
   fails the turn.
 - `effort` is one of the levels listed for the model (or for `default` when no model is named and the harness lists a
-  `default` entry, as Claude Code does), or left out. An explicit `effort` requires `v: 2` and is validated even when
+  `default` entry, as Claude Code does), or left out. An explicit `effort` requires `v: 2` or `v: 3` and is validated even when
   `model` is omitted and inherited from the starter; without `effort`, Codex and Antigravity inherit the starter's
   chosen effort along with its model. On Codex and Antigravity (`AsSet`), `"default"` is never accepted as a model name.
   On Antigravity, an explicit `effort` always requires a saved model list offering that model and effort (and the
@@ -112,7 +112,7 @@ The answer has a `turns` array in request order. Each row gives `receipt`, `agen
 A question needs another message. A later turn leaves that question's receipt settled.
 
 The command exits 0 when any turn settles, or all with `--all`. It waits indefinitely by default.
-`--timeout SEC` takes whole seconds. Zero checks once. On timeout the command exits 124 and shows all
+`--timeout SEC` takes whole seconds. Zero checks once. At a positive deadline the command allows up to 100 ms for a final snapshot. On timeout the command exits 124 and shows all
 last observed states, using `unknown` if no poll succeeded. Waiting and timing out never cancel work.
 JSON output gives `turns` and `timedOut`.
 
@@ -350,7 +350,7 @@ each of these cases), and neither another box's nor the host's (`TestEscape`). `
 | 1 | The hub refused. Nothing was saved. |
 | 2 | Wrong use, a text that can't be sent, or no messages here. The hub wasn't asked. |
 | 3 | The hub wasn't reached, or was busy, for 60 s. Nothing was saved. |
-| 4 | A request went out and no answer says what became of it. It may be saved, and retrying with a new key may deliver it twice. |
+| 4 | This or an earlier attempt may have saved the request. With an explicit key, even an unreachable hub, an invalid token or a rollback refusal leaves that possibility open. Reuse the same key and identical input. |
 | 124 | The wait condition was unmet at timeout. |
 
 Except for `wait`, the command retries every half second while the hub is away.

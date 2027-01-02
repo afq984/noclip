@@ -40,6 +40,9 @@ const (
 	Unknown = "unknown" // it may be saved
 )
 
+// KeyConflict is also the wording older hubs use for a definitive key conflict.
+const KeyConflict = "This key was used for another request. Nothing was sent."
+
 // BadToken refuses who asks, so it says nothing about an earlier attempt.
 const BadToken = "token"
 

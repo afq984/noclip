@@ -89,7 +89,7 @@ var refusals = []struct {
 	{ErrQueueFull, "limit", "8 messages from agents already wait for that agent, so this one wasn't sent. End your turn instead of sending it again."},
 	{ErrNotOffered, "bad_request", "That name, harness, model or effort can't be used. Nothing was started."},
 	{ErrFolder, "bad_request", "An agent can't start in that folder. Nothing was started."},
-	{ErrKeyReused, "bad_request", "This key was used for another request. Nothing was sent."},
+	{ErrKeyReused, "bad_request", msgwire.KeyConflict},
 	{ErrCallerGone, "not_allowed", "Your run is over or being stopped. Nothing was sent."},
 }
 
@@ -105,11 +105,14 @@ var folderSays = map[string]string{
 func (x *msgServer) saved(ctx context.Context, agent string, r AgentRequest) msgwire.Answer {
 	a, run := msgwire.Answer{OK: true, Agent: agent}, AgentRun{Box: x.box, Agent: agent}
 	x.changed()
-	x.m.store.DB.QueryRowContext(ctx, "SELECT "+ShownName+",d.job FROM box_drivers d WHERE d.box=? AND d.agent=?", x.box, agent).Scan(&a.Name, &run.Run)
 	a.Receipt, _ = r.record()
-	// A retry can arrive after a resume. Only the original request names the right run.
-	x.m.store.DB.QueryRowContext(ctx, `SELECT r.job FROM box_sends m JOIN box_requests r USING(box,hub_id)
- WHERE m.box=? AND m.device_id=? AND m.rid=?`, x.box, agentSource+r.Agent, a.Receipt).Scan(&a.Run)
+	// A held message moves to the successor run only once that run is ready.
+	err := x.m.store.DB.QueryRowContext(ctx, `SELECT `+ShownName+`,d.job,r.job FROM box_sends m JOIN box_requests r USING(box,hub_id)
+	JOIN box_drivers d ON d.box=m.box AND d.agent=m.agent
+	WHERE m.box=? AND m.device_id=? AND m.rid=?`, x.box, agentSource+r.Agent, a.Receipt).Scan(&a.Name, &run.Run, &a.Run)
+	if err != nil {
+		return x.fault(asker{agent: r.Agent}, err)
+	}
 	if r.To == "" && x.m.agents.Changed != nil {
 		x.m.agents.Changed(run)
 	}
@@ -154,8 +157,7 @@ func (x *msgServer) mayWrite(ctx context.Context, me asker, r AgentRequest) (str
 	}
 	pair := []string{x.box + "/" + me.agent, x.box + "/" + r.To}
 	slices.Sort(pair)
-	return x.count(me, strings.Join(pair, " "), r.Key, fmt.Sprintf("%d messages between you and %s in the last hour, so this one wasn't sent. "+
-		"End your turn and tell the user.", hourly, cmp.Or(name, r.To)), pair...)
+	return x.count(me, strings.Join(pair, " "), r.Key, fmt.Sprintf("%d messages between you and %s in the last hour, so this one wasn't sent.", hourly, cmp.Or(name, r.To)), pair...)
 }
 
 // mayStart counts all starts that one agent of the user's set off, directly or
@@ -170,7 +172,7 @@ func (x *msgServer) mayStart(ctx context.Context, me asker, r AgentRequest) (str
 	}
 	first = x.box + "/" + first
 	return x.count(me, "starts "+first, r.Key, fmt.Sprintf("You and the agents that belong with you started %d others in the last hour, "+
-		"so this one wasn't started. End your turn and tell the user.", hourly), first, x.box+"/"+me.agent)
+		"so this one wasn't started.", hourly), first, x.box+"/"+me.agent)
 }
 
 func (x *msgServer) count(me asker, what, key, message string, agents ...string) (string, error) {
