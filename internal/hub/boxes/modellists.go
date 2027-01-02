@@ -11,13 +11,17 @@ import (
 	"log"
 	"slices"
 
+	"github.com/afq984/noclip/internal/hub"
 	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 )
 
-// maxOffered caps a harness's saved model list in harness_lists so four harnesses
-// (plus the legacy duplicate of Claude Code's list on hub.Box) still fit within
-// the 128 KiB agents.snapshot/delta frame budget and 256 KiB msgwire.MaxAnswer.
+// maxOffered caps a harness's saved model list in harness_lists.
 const maxOffered = 24 << 10
+
+// maxBoxBytes caps a serialized hub.Box so a single-box agents.snapshot/page/delta
+// frame stays well below api/outbound.go's 128 KiB hard limit (leaving 8 KiB for
+// envelope metadata).
+const maxBoxBytes = 120 << 10
 
 // offered is a harness's list. A damaged one offers nothing, and the log says so: agents start
 // without one.
@@ -75,49 +79,45 @@ func addOffered(ctx context.Context, c *sql.Conn, k child, payload []byte) error
 }
 
 // saveOffered saves what a harness told when it was asked for its models. Only its server's answer
-// takes one out. Without that it's the list built into the program, which has the newer words for
-// the models that it names.
+// takes one out. Without that it's the list built into the program, which updates the entries it
+// names and adds new ones within the remaining budget without evicting previously saved models.
 func saveOffered(ctx context.Context, c *sql.Conn, harness string, told []adapter.Model, server bool) error {
-	var had []adapter.Model
-	if !server {
-		var err error
-		if had, _, err = readOffered(ctx, c, harness); err != nil {
-			return err
-		}
+	if server {
+		return writeOffered(ctx, c, harness, joined(told, nil), true)
 	}
-	return writeOffered(ctx, c, harness, joined(told, had), server)
+	had, _, err := readOffered(ctx, c, harness)
+	if err != nil {
+		return err
+	}
+	return writeOffered(ctx, c, harness, mergeBuiltIn(told, had), false)
 }
 
-// joined is the first list and after it what only the other one has, bounded to maxOffered.
-// When the deduplicated list exceeds maxOffered, descriptions are dropped from the end
-// before any model is omitted.
-func joined(first, other []adapter.Model) (list []adapter.Model) {
+func modelJSONSize(m adapter.Model) int {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return maxOffered + 1
+	}
+	return len(b) + 1 // entry plus comma or closing bracket
+}
+
+func dedupeModels(first, other []adapter.Model) (list []adapter.Model) {
 	seen := make(map[string]bool, len(first)+len(other))
 	for _, m := range slices.Concat(first, other) {
-		if seen[m.Value] {
-			continue
+		if !seen[m.Value] {
+			seen[m.Value] = true
+			list = append(list, m)
 		}
-		seen[m.Value] = true
-		list = append(list, m)
 	}
-	return cutOffered(list)
+	return list
 }
 
-func cutOffered(list []adapter.Model) []adapter.Model {
+func shedDescriptions(list []adapter.Model) (total int, sizes []int) {
 	if len(list) == 0 {
-		return list
+		return 0, nil
 	}
-	size := func(m adapter.Model) int {
-		b, err := json.Marshal(m)
-		if err != nil {
-			return maxOffered + 1
-		}
-		return len(b) + 1 // entry plus comma or closing bracket
-	}
-	total := 1 // opening bracket
-	sizes := make([]int, len(list))
+	total, sizes = 1, make([]int, len(list)) // opening bracket
 	for i, m := range list {
-		sizes[i] = size(m)
+		sizes[i] = modelJSONSize(m)
 		total += sizes[i]
 	}
 	for i := len(list) - 1; i >= 0 && total > maxOffered; i-- {
@@ -125,15 +125,181 @@ func cutOffered(list []adapter.Model) []adapter.Model {
 			continue
 		}
 		list[i].Description = ""
-		next := size(list[i])
+		next := modelJSONSize(list[i])
 		total += next - sizes[i]
 		sizes[i] = next
+	}
+	return total, sizes
+}
+
+// joined is the first list and after it what only the other one has, bounded to maxOffered.
+// When the deduplicated list exceeds maxOffered, descriptions are dropped from the end
+// before any model is omitted.
+func joined(first, other []adapter.Model) []adapter.Model {
+	list := dedupeModels(first, other)
+	total, sizes := shedDescriptions(list)
+	for len(list) > 0 && total > maxOffered {
+		total -= sizes[len(list)-1]
+		list = list[:len(list)-1]
+	}
+	return list
+}
+
+// mergeBuiltIn merges a non-server (built-in) list into the previously saved list had.
+// Saved identities in had are never evicted for new built-in entries: descriptions are shed
+// first, then trailing built-in-only additions are dropped, and bloated updates revert to
+// their prior saved entries before ever truncating saved models.
+func mergeBuiltIn(told, had []adapter.Model) []adapter.Model {
+	if len(had) == 0 {
+		return joined(told, nil)
+	}
+	hadByVal := make(map[string]adapter.Model, len(had))
+	for _, m := range had {
+		if _, dup := hadByVal[m.Value]; !dup {
+			hadByVal[m.Value] = m
+		}
+	}
+	list := dedupeModels(told, had)
+	total, sizes := shedDescriptions(list)
+	for i := len(list) - 1; i >= 0 && total > maxOffered; i-- {
+		if _, saved := hadByVal[list[i].Value]; saved {
+			continue
+		}
+		total -= sizes[i]
+		list, sizes = slices.Delete(list, i, i+1), slices.Delete(sizes, i, i+1)
+	}
+	for i := len(list) - 1; i >= 0 && total > maxOffered; i-- {
+		prev := hadByVal[list[i].Value]
+		prev.Description = ""
+		if next := modelJSONSize(prev); next < sizes[i] {
+			list[i], total, sizes[i] = prev, total+next-sizes[i], next
+		}
 	}
 	for len(list) > 0 && total > maxOffered {
 		total -= sizes[len(list)-1]
 		list = list[:len(list)-1]
 	}
 	return list
+}
+
+// fitBoxModels bounds v's serialized JSON to maxBoxBytes by shedding model descriptions
+// across harnesses before trimming selectable entries, keeping v.Models in sync.
+func fitBoxModels(v *hub.Box) {
+	if len(v.ModelsOf) == 0 && len(v.Models) == 0 {
+		return
+	}
+	raw, err := json.Marshal(*v)
+	if err != nil || len(raw) <= maxBoxBytes {
+		return
+	}
+	legacy := ""
+	if len(v.Models) > 0 {
+		for _, h := range Harnesses() {
+			if h.Agents && len(v.ModelsOf[h.Kind]) > 0 {
+				legacy = h.Kind
+				break
+			}
+		}
+	}
+	modelsOf := make(map[string][]hub.ModelChoice, len(v.ModelsOf))
+	var kinds, extra []string
+	seen := make(map[string]bool, len(v.ModelsOf))
+	for _, h := range Harnesses() {
+		if list := v.ModelsOf[h.Kind]; len(list) > 0 {
+			modelsOf[h.Kind], kinds, seen[h.Kind] = slices.Clone(list), append(kinds, h.Kind), true
+		}
+	}
+	for k, list := range v.ModelsOf {
+		if !seen[k] && len(list) > 0 {
+			modelsOf[k], extra = slices.Clone(list), append(extra, k)
+		}
+	}
+	slices.Sort(extra)
+	kinds, v.ModelsOf = append(kinds, extra...), modelsOf
+	syncLegacy := func() {
+		if legacy != "" {
+			v.Models = v.ModelsOf[legacy]
+		}
+	}
+	syncLegacy()
+
+	choiceSize := func(c hub.ModelChoice) int {
+		b, err := json.Marshal(c)
+		if err != nil {
+			return maxBoxBytes
+		}
+		return len(b) + 1
+	}
+	weight := func(k string) int {
+		if k == legacy {
+			return 2
+		}
+		return 1
+	}
+	sizes, totals, maxLen := make(map[string][]int, len(kinds)), make(map[string]int, len(kinds)), 0
+	for _, k := range kinds {
+		list := v.ModelsOf[k]
+		maxLen = max(maxLen, len(list))
+		s := make([]int, len(list))
+		for i, c := range list {
+			s[i] = choiceSize(c)
+			totals[k] += s[i]
+		}
+		sizes[k] = s
+	}
+
+	// Stage 1: shed descriptions round-robin from the tail across harnesses.
+	excess := len(raw) - maxBoxBytes
+	for idx := maxLen - 1; idx >= 0 && excess > 0; idx-- {
+		for j := len(kinds) - 1; j >= 0 && excess > 0; j-- {
+			k, list := kinds[j], v.ModelsOf[kinds[j]]
+			if idx >= len(list) || list[idx].Description == "" {
+				continue
+			}
+			list[idx].Description = ""
+			next := choiceSize(list[idx])
+			diff := sizes[k][idx] - next
+			sizes[k][idx], totals[k], excess = next, totals[k]-diff, excess-weight(k)*diff
+		}
+	}
+	syncLegacy()
+	if raw, err = json.Marshal(*v); err != nil || len(raw) <= maxBoxBytes {
+		return
+	}
+
+	// Stage 2: trim trailing entries from the largest weighted harness list until within budget.
+	for excess = len(raw) - maxBoxBytes; len(v.ModelsOf) > 0; {
+		best, bestBytes := "", 0
+		for _, k := range kinds {
+			if len(v.ModelsOf[k]) > 0 {
+				if w := weight(k) * totals[k]; w >= bestBytes {
+					best, bestBytes = k, w
+				}
+			}
+		}
+		if best == "" {
+			return
+		}
+		list := v.ModelsOf[best]
+		last := len(list) - 1
+		removed := sizes[best][last]
+		totals[best], sizes[best], excess = totals[best]-removed, sizes[best][:last], excess-weight(best)*removed
+		if last == 0 {
+			delete(v.ModelsOf, best)
+		} else {
+			v.ModelsOf[best] = list[:last]
+		}
+		if len(v.ModelsOf) == 0 {
+			v.ModelsOf = nil
+		}
+		syncLegacy()
+		if excess <= 0 {
+			if raw, err = json.Marshal(*v); err != nil || len(raw) <= maxBoxBytes {
+				return
+			}
+			excess = len(raw) - maxBoxBytes
+		}
+	}
 }
 
 func writeOffered(ctx context.Context, c *sql.Conn, harness string, list []adapter.Model, asked bool) error {

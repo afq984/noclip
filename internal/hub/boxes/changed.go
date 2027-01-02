@@ -75,6 +75,7 @@ func (m *Manager) changed(id string, now *found) {
 			r.mu.Unlock()
 		}
 	}
+	fitBoxModels(&b)
 	m.tell(b)
 }
 

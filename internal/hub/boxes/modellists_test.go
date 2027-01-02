@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -209,4 +211,194 @@ func TestSixtyModelBudget(t *testing.T) {
 
 	t.Logf("60-model sizes: compact=%dB, moderate(80B desc)=%dB, heavy(256B raw=%dB -> saved=%dB), 4-harness box realistic=%dB, worst=%dB",
 		compactBytes, moderateBytes, len(rawHeavy), heavyBytes, len(realBoxJSON), len(worstBoxJSON))
+}
+
+// Non-server (built-in) refreshes must never evict previously saved server models,
+// even when built-in + saved combined exceeds the 24 KiB maxOffered budget.
+func TestNonServerMergePreservesSavedModels(t *testing.T) {
+	f := newFixture(t)
+	efforts := []string{"low", "medium", "high", "xhigh"}
+
+	// 50 previously saved server models (26-byte IDs and labels, no descriptions).
+	saved := make([]adapter.Model, 50)
+	for i := range saved {
+		saved[i] = adapter.Model{
+			Value:   fmt.Sprintf("saved-server-model-id-%04d", i),
+			Name:    fmt.Sprintf("Saved Server Model No %04d", i),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "codex", saved, true)
+	}))
+
+	// 100 distinct built-in models (64-byte IDs and labels, no descriptions); combined > 24 KiB.
+	builtIn := make([]adapter.Model, 100)
+	for i := range builtIn {
+		builtIn[i] = adapter.Model{
+			Value:   fmt.Sprintf("builtin-model-%04d-%s", i, strings.Repeat("v", 45)),
+			Name:    fmt.Sprintf("Built-in Model %04d %s", i, strings.Repeat("n", 44)),
+			Efforts: efforts,
+			Usual:   "high",
+		}
+	}
+	combined, err := json.Marshal(append(slices.Clone(builtIn), saved...))
+	check(t, err)
+	if len(combined) <= maxOffered {
+		t.Fatalf("combined size = %d, want > %d to exercise overflow", len(combined), maxOffered)
+	}
+
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "codex", builtIn, false)
+	}))
+	var raw string
+	check(t, f.db.DB.QueryRow("SELECT list FROM harness_lists WHERE harness='codex'").Scan(&raw))
+	if len(raw) > maxOffered {
+		t.Fatalf("saved list = %d bytes, exceeds maxOffered %d", len(raw), maxOffered)
+	}
+	got, asked, err := readOffered(t.Context(), f.db.DB, "codex")
+	check(t, err)
+	if asked {
+		t.Fatal("non-server refresh marked asked=true")
+	}
+	present := make(map[string]bool, len(got))
+	for _, m := range got {
+		present[m.Value] = true
+	}
+	for _, want := range saved {
+		if !present[want.Value] {
+			t.Fatalf("non-server merge evicted previously saved model %q (retained %d total)", want.Value, len(got))
+		}
+	}
+	if len(got) <= len(saved) {
+		t.Fatalf("expected additional built-in models in remaining budget, got only %d total", len(got))
+	}
+
+	// Bloated overlapping built-in updates for the same 50 saved IDs must also evict zero saved models.
+	bloated := make([]adapter.Model, len(saved))
+	longEfforts := make([]string, 16)
+	for i := range longEfforts {
+		longEfforts[i] = fmt.Sprintf("effort-%02d-%s", i, strings.Repeat("e", 30))
+	}
+	for i, m := range saved {
+		bloated[i] = adapter.Model{
+			Value:       m.Value,
+			Name:        strings.Repeat("N", 64),
+			Description: strings.Repeat("D", 256),
+			Efforts:     longEfforts,
+			Usual:       longEfforts[0],
+		}
+	}
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "codex", bloated, false)
+	}))
+	gotBloated, _, err := readOffered(t.Context(), f.db.DB, "codex")
+	check(t, err)
+	present = make(map[string]bool, len(gotBloated))
+	for _, m := range gotBloated {
+		present[m.Value] = true
+	}
+	for _, want := range saved {
+		if !present[want.Value] {
+			t.Fatalf("bloated non-server update evicted saved model %q", want.Value)
+		}
+	}
+
+	// Authoritative server=true replacement still removes obsolete models.
+	replacement := []adapter.Model{{Value: "only-now", Name: "Only Now"}}
+	check(t, f.db.Tx(t.Context(), func(c *sql.Conn) error {
+		return saveOffered(t.Context(), c, "codex", replacement, true)
+	}))
+	afterServer, asked, err := readOffered(t.Context(), f.db.DB, "codex")
+	check(t, err)
+	if !asked || len(afterServer) != 1 || afterServer[0].Value != "only-now" {
+		t.Fatalf("server replacement = (%+v, asked=%v), want [only-now], true", afterServer, asked)
+	}
+}
+
+// Verify fitBoxModels enforces maxBoxBytes on populated boxes (including 64 max-length
+// bind mounts and 3/4 harnesses with 60-100 models), shedding descriptions across harnesses
+// before trimming any selectable model, while keeping v.Models synchronized with v.ModelsOf["claude"].
+func TestFitBoxModelsBudget(t *testing.T) {
+	efforts := []string{"low", "medium", "high", "xhigh"}
+	makeChoices := func(prefix string, n, idLen, nameLen, descLen int) []hub.ModelChoice {
+		out := make([]hub.ModelChoice, n)
+		desc := strings.Repeat("d", descLen)
+		for i := range n {
+			id := fmt.Sprintf("%s-%03d-%s", prefix, i, strings.Repeat("x", max(0, idLen-len(prefix)-5)))
+			name := fmt.Sprintf("%s %03d %s", prefix, i, strings.Repeat("N", max(0, nameLen-len(prefix)-5)))
+			out[i] = hub.ModelChoice{Value: id, Name: name, Description: desc, Efforts: efforts, DefaultEffort: "high"}
+		}
+		return out
+	}
+	var mounts []hub.BindMount
+	for i := range 32 {
+		p := fmt.Sprintf("/work/%02d/%s", i, strings.Repeat("a", 246))
+		mounts = append(mounts, hub.BindMount{Path: p, At: "/mnt/host" + p, Write: true})
+		r := fmt.Sprintf("/old/%02d/%s", i, strings.Repeat("b", 247))
+		mounts = append(mounts, hub.BindMount{Path: r, At: "/mnt/host" + r, State: "removed"})
+	}
+
+	// Case 1: 3-harness box with 60 Claude + 100 Codex + 100 Agy + 64 bind mounts (> 128 KiB raw).
+	claudeList := makeChoices("c", 60, 26, 46, 256)
+	codexList := makeChoices("x", 100, 26, 26, 256)
+	agyList := makeChoices("a", 100, 102, 62, 0)
+	v := hub.Box{
+		Box: "b-1", Label: "Heavy", Phase: "running",
+		Harnesses:  []string{"claude", "codex", "agy"},
+		BindMounts: mounts,
+		Models:     claudeList,
+		ModelsOf:   map[string][]hub.ModelChoice{"claude": claudeList, "codex": codexList, "agy": agyList},
+	}
+	before, err := json.Marshal(v)
+	check(t, err)
+	if len(before) <= 128<<10 {
+		t.Fatalf("raw 3-harness box = %d bytes, expected > 128 KiB to reproduce overflow", len(before))
+	}
+	fitBoxModels(&v)
+	after, err := json.Marshal(v)
+	check(t, err)
+	if len(after) > maxBoxBytes {
+		t.Fatalf("fitted 3-harness box = %d bytes, exceeds maxBoxBytes %d", len(after), maxBoxBytes)
+	}
+	if len(v.ModelsOf["claude"]) != 60 || len(v.ModelsOf["codex"]) != 100 || len(v.ModelsOf["agy"]) != 100 {
+		t.Fatalf("description shedding should preserve all 260 selectable models, got claude=%d codex=%d agy=%d",
+			len(v.ModelsOf["claude"]), len(v.ModelsOf["codex"]), len(v.ModelsOf["agy"]))
+	}
+	if !reflect.DeepEqual(v.Models, v.ModelsOf["claude"]) {
+		t.Fatal("v.Models diverged from v.ModelsOf[\"claude\"]")
+	}
+
+	// Case 2: Extreme 4-harness description-free overflow forces Stage 2 fair tail trimming.
+	huge := func(p string) []hub.ModelChoice { return makeChoices(p, 100, 102, 62, 0) }
+	cHuge := huge("c")
+	v4 := hub.Box{
+		Box: "b-2", Label: "Extreme", Phase: "running",
+		Harnesses:  []string{"claude", "codex", "agy", "extra"},
+		BindMounts: mounts,
+		Models:     cHuge,
+		ModelsOf:   map[string][]hub.ModelChoice{"claude": cHuge, "codex": huge("x"), "agy": huge("a"), "extra": huge("g")},
+	}
+	before4, err := json.Marshal(v4)
+	check(t, err)
+	if len(before4) <= 128<<10 {
+		t.Fatalf("raw 4-harness box = %d bytes, expected > 128 KiB", len(before4))
+	}
+	fitBoxModels(&v4)
+	after4, err := json.Marshal(v4)
+	check(t, err)
+	if len(after4) > maxBoxBytes {
+		t.Fatalf("fitted 4-harness box = %d bytes, exceeds maxBoxBytes %d", len(after4), maxBoxBytes)
+	}
+	if !reflect.DeepEqual(v4.Models, v4.ModelsOf["claude"]) {
+		t.Fatal("v4.Models diverged from v4.ModelsOf[\"claude\"]")
+	}
+	for _, k := range []string{"claude", "codex", "agy", "extra"} {
+		if len(v4.ModelsOf[k]) == 0 {
+			t.Errorf("harness %q completely emptied during fair trimming", k)
+		}
+	}
+	t.Logf("fitBoxModels: 3-harness %dB -> %dB (all 260 models kept); 4-harness extreme %dB -> %dB",
+		len(before), len(after), len(before4), len(after4))
 }

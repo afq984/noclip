@@ -282,6 +282,22 @@ func TestAskModelsEnds(t *testing.T) {
 	a.gone()
 }
 
+// A model-capable harness without a proactive discovery probe returns ErrNoModels.
+func TestAskModelsWithoutProbe(t *testing.T) {
+	m, _ := manager(t)
+	was := codecs["agy"]
+	t.Cleanup(func() { codecs["agy"] = was })
+	noProbe := was
+	noProbe.askModels = nil
+	codecs["agy"] = noProbe
+	if !report("agy").Models {
+		t.Fatal("expected agy to advertise Models=true")
+	}
+	if err := m.AskModels(t.TempDir(), "agy"); !errors.Is(err, ErrNoModels) {
+		t.Fatalf("AskModels without probe = %v, want ErrNoModels", err)
+	}
+}
+
 // gone says that no home is left.
 func (a *askedHarness) gone() {
 	a.t.Helper()

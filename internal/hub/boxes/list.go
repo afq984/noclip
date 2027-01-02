@@ -102,7 +102,9 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 	}
 	if last != nil {
 		v.Reason, v.Agent, v.Why = last.Reason, last.Agent, last.Why
-		return r.withExit(ctx, b, v)
+		v, err = r.withExit(ctx, b, v)
+		fitBoxModels(&v)
+		return v, err
 	}
 	switch b.Phase {
 	case "creating":
@@ -120,7 +122,9 @@ func (r records) view(ctx context.Context, id string, last *found) (hub.Box, err
 			}
 		}
 	}
-	return r.withExit(ctx, b, v)
+	v, err = r.withExit(ctx, b, v)
+	fitBoxModels(&v)
+	return v, err
 }
 
 // kind marks the host in the app's list. A box has none.

@@ -3,13 +3,20 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afq984/noclip/internal/box/launch"
 	"github.com/afq984/noclip/internal/hub"
+	"github.com/afq984/noclip/internal/hub/boxes"
+	"github.com/afq984/noclip/internal/hub/boxes/adapter"
 	"github.com/afq984/noclip/internal/hub/state"
+	"github.com/afq984/noclip/internal/hub/store"
 	"github.com/coder/websocket"
 )
 
@@ -314,4 +321,144 @@ func TestResumeOwedMoreThanTheList(t *testing.T) {
 	if m := read(t, c); get[string](m, "t") != "agents.snapshot" {
 		t.Fatal(get[string](m, "t"))
 	}
+}
+
+// Verify that a running box with 32 active + 32 removed 256-byte bind mounts and
+// full 60-100 model lists across harnesses stays below outbound.go's 128 KiB
+// hard frame limit through boxes.Listed, state.Registry, pages(), and outbound.
+func TestBoxSnapshotBudgetWithBindMountsAndModels(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.OpenWithBoxes(filepath.Join(dir, "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	home := filepath.Join(dir, "home")
+	conf := filepath.Join(dir, "config")
+	data := filepath.Join(dir, "data")
+	runtime := filepath.Join(dir, "runtime")
+	stateDir := filepath.Join(dir, "boxstate")
+
+	efforts := []string{"low", "medium", "high", "xhigh"}
+	makeModels := func(prefix string, n, idLen, nameLen, descLen int) string {
+		desc := strings.Repeat("d", descLen)
+		out := make([]adapter.Model, n)
+		for i := range n {
+			out[i] = adapter.Model{
+				Value:       fmt.Sprintf("%s-%03d-%s", prefix, i, strings.Repeat("x", max(0, idLen-len(prefix)-5))),
+				Name:        fmt.Sprintf("%s %03d %s", prefix, i, strings.Repeat("N", max(0, nameLen-len(prefix)-5))),
+				Description: desc,
+				Efforts:     efforts,
+				Usual:       "high",
+			}
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	// Populate a running box with all 3 harnesses near the 24 KiB saved budget
+	// (60 Claude + 100 Codex + 100 Agy models) plus 32 configured and 32 removed
+	// 256-byte bind mounts.
+	if _, err := db.DB.Exec(`
+		INSERT INTO boxes(id,label,created_at,home,config_home,data_home,runtime_dir,state_dir,phase,create_device,create_key,create_label,create_harnesses)
+			VALUES('b-1','Heavy Box',1,?,?,?,?,?,'creating','dev','k','Heavy Box','["claude","codex","agy"]')`,
+		home, conf, data, runtime, stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`
+		INSERT INTO box_settings(box,revision,program,harnesses,picks,state_dir,protect)
+			VALUES('b-1',1,'p','["claude","codex","agy"]','[]',?,'[]')`, stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec(`
+		UPDATE boxes SET phase='running',desired_revision=1,launch_revision=1 WHERE id='b-1';
+		INSERT INTO box_instances(box,instance,revision,protocol,first_seen_at) VALUES('b-1','i-1',1,1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	for harness, list := range map[string]string{
+		"claude": makeModels("c", 60, 26, 46, 256),
+		"codex":  makeModels("x", 100, 26, 26, 256),
+		"agy":    makeModels("a", 100, 102, 62, 0),
+	} {
+		if _, err := db.DB.Exec(`INSERT INTO harness_lists(harness,list,asked) VALUES(?,?,1)`, harness, list); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var configured []launch.Bind
+	var reported []launch.BindMount
+	for i := range launch.MaxBinds {
+		p := fmt.Sprintf("/work/%02d/%s", i, strings.Repeat("a", 246))
+		configured = append(configured, launch.Bind{Path: p, Write: true})
+		r := fmt.Sprintf("/old/%02d/%s", i, strings.Repeat("b", 247))
+		reported = append(reported, launch.BindMount{Bind: launch.Bind{Path: r}, Given: true})
+	}
+	if err := launch.WriteBindMounts(conf, "b-1", configured); err != nil {
+		t.Fatal(err)
+	}
+	reportPath := launch.BindReportPath(runtime, "b-1")
+	if err := os.MkdirAll(filepath.Dir(reportPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reportJSON, err := json.Marshal(launch.BindReport{Invocation: "inv-1", Mounts: reported})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reportPath, reportJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	gotBoxes, err := boxes.Listed(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotBoxes) != 1 {
+		t.Fatalf("got %d boxes, want 1", len(gotBoxes))
+	}
+	box := gotBoxes[0]
+	if len(box.BindMounts) != 2*launch.MaxBinds {
+		t.Fatalf("got %d bind mounts, want %d", len(box.BindMounts), 2*launch.MaxBinds)
+	}
+	if len(box.ModelsOf["claude"]) != 60 || len(box.ModelsOf["codex"]) != 100 || len(box.ModelsOf["agy"]) != 100 {
+		t.Fatalf("expected all 260 selectable models preserved, got claude=%d codex=%d agy=%d",
+			len(box.ModelsOf["claude"]), len(box.ModelsOf["codex"]), len(box.ModelsOf["agy"]))
+	}
+	if !reflect.DeepEqual(box.Models, box.ModelsOf["claude"]) {
+		t.Fatal("box.Models diverged from box.ModelsOf[\"claude\"]")
+	}
+
+	// Verify pagination, outbound 128 KiB hard limit, and live WebSocket resume delivery.
+	s := state.Snapshot{T: "agents.snapshot", Epoch: "epoch-test-1", V: 42, Boxes: gotBoxes, Agents: []hub.Agent{}}
+	out := newOutbound(nil)
+	for i, page := range pages(s) {
+		raw, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) > 128<<10 {
+			t.Fatalf("snapshot page %d is %d bytes, exceeds 128 KiB hard limit", i, len(raw))
+		}
+		if !out.pushTracked(page, 1, nil) {
+			t.Fatalf("outbound rejected snapshot page %d (%d bytes) with 4408", i, len(raw))
+		}
+	}
+
+	f := newAPI(t)
+	f.s.State.Box(box)
+	c := connect(t, f, websocket.CompressionDisabled)
+	c.SetReadLimit(128 << 10)
+	send(t, c, map[string]any{"t": "resume", "id": "r"})
+	m := read(t, c)
+	if get[string](m, "t") != "agents.snapshot" {
+		t.Fatalf("resume got %v, want agents.snapshot", m["t"])
+	}
+	frameRaw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("live WebSocket agents.snapshot frame with 64 bind mounts + 260 models: %d bytes (limit=%d)", len(frameRaw), 128<<10)
 }

@@ -591,6 +591,22 @@ func TestMessageModelsSixtyBudget(t *testing.T) {
 		t.Fatalf("noclip-api models response is %d bytes, exceeds msgwire.MaxAnswer %d", len(wireBytes), msgwire.MaxAnswer)
 	}
 
+	// Exercise the real noclip-api models --json CLI binary end-to-end against the 60-model socket reply.
+	code, cliOut, cliErr := f.command(t, host, "", "models", "--json")
+	if code != 0 || cliErr != "" {
+		t.Fatalf("noclip-api models --json exit %d stderr=%q", code, cliErr)
+	}
+	var cliGot struct {
+		Harnesses []msgwire.Harness `json:"harnesses"`
+	}
+	check(t, json.Unmarshal([]byte(cliOut), &cliGot))
+	if len(cliGot.Harnesses) != 3 || cliGot.Harnesses[2].Harness != "agy" || len(cliGot.Harnesses[2].Models) != 60 {
+		t.Fatalf("CLI models --json: %d harnesses, agy len=%d", len(cliGot.Harnesses), len(cliGot.Harnesses[2].Models))
+	}
+	if m := cliGot.Harnesses[2].Models[59]; m.Value != sixty[59].Value || m.DefaultEffort != "high" || len(m.Efforts) != 4 {
+		t.Fatalf("CLI model 59 mismatch: %+v", m)
+	}
+
 	// Worst-case 4 harnesses all filled to maxOffered (24 KiB each) in a single models reply.
 	heavy := joined(syntheticModels(60, 256), nil)
 	var wireModels []msgwire.Model

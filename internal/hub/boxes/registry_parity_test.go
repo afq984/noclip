@@ -194,7 +194,7 @@ func TestHarnessRegistryParity(t *testing.T) {
 			}
 		}
 
-		for _, good := range []string{"agent_commands", "codex_lists", "a1_b2"} {
+		for _, good := range []string{"agent_commands", "codex_lists", "a1_b2", "order"} {
 			if !validSQLTable(good) {
 				t.Errorf("validSQLTable(%q) = false, want true", good)
 			}
@@ -204,8 +204,9 @@ func TestHarnessRegistryParity(t *testing.T) {
 				t.Errorf("validSQLTable(%q) = true, want false", bad)
 			}
 		}
-		if !strings.Contains(agentCommandsQuery, "LEFT JOIN codex_lists ") {
-			t.Errorf("agentCommandsQuery missing codex_lists join: %q", agentCommandsQuery)
+		if !strings.Contains(agentCommandsQuery, `CASE d.harness WHEN 'codex' THEN x0.list END`) ||
+			!strings.Contains(agentCommandsQuery, `LEFT JOIN "codex_lists" x0`) {
+			t.Errorf("agentCommandsQuery missing harness-scoped quoted codex_lists join: %q", agentCommandsQuery)
 		}
 
 		// Verify loginPlaces derives harness folders from harness.Table in exact order.
@@ -225,16 +226,22 @@ func TestHarnessRegistryParity(t *testing.T) {
 		}
 		harness.Table = wasTable
 
-		var askIDs []string
-		for kind, c := range codecs {
-			if c.askModels != nil {
-				askIDs = append(askIDs, kind)
-			}
+		wantAskModels := map[string]bool{
+			harness.ClaudeCode:  true,
+			harness.Codex:       true,
+			harness.Antigravity: true,
 		}
-		slices.Sort(askIDs)
-		slices.Sort(modelIDs)
-		if !slices.Equal(askIDs, modelIDs) {
-			t.Errorf("codecs with askModels = %v, want %v (Harnesses with Models)", askIDs, modelIDs)
+		for _, id := range tableIDs {
+			c := codecs[id]
+			if c.askModels != nil && !c.harness.Models {
+				t.Errorf("codecs[%q] defines askModels but harness.Models is false", id)
+			}
+			wantAsk, listed := wantAskModels[id]
+			if !listed {
+				t.Errorf("codecs[%q] missing explicit askModels expectation in parity table", id)
+			} else if (c.askModels != nil) != wantAsk {
+				t.Errorf("codecs[%q].askModels != nil is %v, want %v", id, c.askModels != nil, wantAsk)
+			}
 		}
 	})
 

@@ -114,6 +114,7 @@ go_test(
         "//internal/hub/hubtest",
         "//internal/hub/notify",
         "//internal/hub/state",
+        "//internal/hub/store",
         "//internal/hub/uploads",
         "//internal/hub/webpush",
         "//internal/testtranscript",

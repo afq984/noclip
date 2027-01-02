@@ -15,21 +15,32 @@ import (
 var agentCommandsQuery string
 
 func agentCommandsSQL() string {
-	var cols, joins strings.Builder
-	seen := map[string]bool{}
+	return buildAgentCommandsSQL(harnesses, codecs)
+}
+
+func buildAgentCommandsSQL(list []Harness, reg map[string]codec) string {
+	var when, joins strings.Builder
+	aliasByTable := map[string]string{}
 	n := 0
-	for _, h := range harnesses {
-		table := codecs[h.Kind].commandsTable
-		if table == "" || seen[table] {
+	for _, h := range list {
+		table := reg[h.Kind].commandsTable
+		if table == "" {
 			continue
 		}
-		seen[table] = true
-		alias := fmt.Sprintf("x%d", n)
-		cols.WriteString(alias + ".list,")
-		joins.WriteString(" LEFT JOIN " + table + " " + alias + " USING(box,agent)")
-		n++
+		alias, ok := aliasByTable[table]
+		if !ok {
+			alias = fmt.Sprintf("x%d", n)
+			aliasByTable[table] = alias
+			joins.WriteString(` LEFT JOIN "` + table + `" ` + alias + ` USING(box,agent)`)
+			n++
+		}
+		when.WriteString(" WHEN '" + strings.ReplaceAll(h.Kind, "'", "''") + "' THEN " + alias + ".list")
 	}
-	return `SELECT d.harness,coalesce(` + cols.String() + `c.list,
+	custom := ""
+	if when.Len() > 0 {
+		custom = "CASE d.harness" + when.String() + " END,"
+	}
+	return `SELECT d.harness,coalesce(` + custom + `c.list,
 		(SELECT CAST(e.payload AS TEXT)->'commands' FROM box_requests r
 			JOIN box_events e INDEXED BY box_event_match ON e.box=r.box AND e.matched_hub_id=r.hub_id
 			WHERE r.box=d.box AND r.source='hub' AND r.request_key='init:'||d.job AND e.kind='control_ok'), '[]')
